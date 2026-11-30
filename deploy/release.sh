@@ -1,11 +1,32 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-revision=${SSH_ORIGINAL_COMMAND:-}
+deploy_request=${SSH_ORIGINAL_COMMAND:-}
+keys=()
+case "$deploy_request" in
+  db-env-v1:*|app-env-v2:*)
+    keys=(SPRING_DATASOURCE_URL SPRING_DATASOURCE_USERNAME SPRING_DATASOURCE_PASSWORD)
+    if [[ $deploy_request == app-env-v2:* ]]; then
+      keys+=(GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET)
+    fi
+    revision=${deploy_request#*:}
+    ;;
+  *) revision=$deploy_request ;;
+esac
 if [[ ! $revision =~ ^[a-f0-9]{40}$ ]]; then
   echo 'Expected a Git commit SHA' >&2
   exit 1
 fi
+
+for key in "${keys[@]}"; do
+  IFS= read -r encoded
+  value=$(printf '%s' "$encoded" | base64 -d)
+  if [[ -z $value ]]; then
+    printf 'Missing value for %s\n' "$key" >&2
+    exit 1
+  fi
+  export "$key=$value"
+done
 
 cd /opt/hype-be
 exec 9<>.release.lock

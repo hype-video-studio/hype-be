@@ -1,9 +1,16 @@
 services:
   hype-be:
     image: ${HYPE_BE_IMAGE:?HYPE_BE_IMAGE is required}
+    environment:
+      SPRING_DATASOURCE_URL: ${SPRING_DATASOURCE_URL:?SPRING_DATASOURCE_URL is required}
+      SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME:?SPRING_DATASOURCE_USERNAME is required}
+      SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD:?SPRING_DATASOURCE_PASSWORD is required}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?GOOGLE_CLIENT_ID is required}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:?GOOGLE_CLIENT_SECRET is required}
     restart: unless-stopped
     networks:
       - edge
+      - database
     healthcheck:
       test: ['CMD', 'curl', '--fail', '--silent', '--show-error', 'http://127.0.0.1:8080/actuator/health']
       interval: 5s
@@ -16,4 +23,6 @@ services:
 
 networks:
   edge:
+    external: true
+  database:
     external: true
