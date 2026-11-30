@@ -10,6 +10,7 @@ RUN apt-get update \
     && apt-get install --yes --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
+ENV SPRING_PROFILES_ACTIVE=production
 COPY --from=build /workspace/build/libs/*.jar app.jar
 USER 10001:10001
 EXPOSE 8080
