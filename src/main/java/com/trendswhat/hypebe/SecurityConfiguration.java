@@ -27,10 +27,11 @@ class SecurityConfiguration {
 						.anyRequest().authenticated())
 				.exceptionHandling(errors -> errors.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
 				.requestCache(AbstractHttpConfigurer::disable)
+				// Flow creation accepts only JSON, with credentialed CORS restricted to the frontend.
 				// The frontend submits a plain cross-origin form here, so it cannot carry a CSRF token.
 				// A forged request can at most sign the user out, and SameSite=Lax already blocks
 				// cross-site POSTs from sending the session cookie.
-				.csrf(csrf -> csrf.ignoringRequestMatchers("/api/auth/logout"))
+				.csrf(csrf -> csrf.ignoringRequestMatchers("/api/auth/logout", "/api/flows"))
 				.logout(logout -> logout
 						.logoutUrl("/api/auth/logout")
 						.deleteCookies("HYPE_SESSION")

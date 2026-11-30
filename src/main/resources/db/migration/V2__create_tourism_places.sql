@@ -1,0 +1,31 @@
+-- Source: Korea Tourism Organization, Korean Tourism Information Service (KorService2).
+-- Snapshot retrieved 2026-11-30 KST. Type 12: attractions, type 14: cultural facilities.
+CREATE TABLE tourism_places (
+    content_id INT UNSIGNED PRIMARY KEY,
+    content_type_id TINYINT UNSIGNED NOT NULL,
+    title VARCHAR(255) NOT NULL,
+    region_code VARCHAR(10),
+    district_code VARCHAR(10),
+    category_1 VARCHAR(16),
+    category_2 VARCHAR(16),
+    category_3 VARCHAR(16),
+    address VARCHAR(255),
+    address_detail VARCHAR(255),
+    zipcode VARCHAR(16),
+    longitude DECIMAL(22,18),
+    latitude DECIMAL(22,18),
+    phone VARCHAR(255),
+    homepage TEXT,
+    overview TEXT,
+    image_url TEXT,
+    thumbnail_url TEXT,
+    image_license VARCHAR(32),
+    source_modified_at DATETIME NOT NULL,
+    snapshot_date DATE NOT NULL,
+    source_listing JSON NOT NULL,
+    common_details JSON,
+    visit_info JSON,
+    additional_info JSON,
+    images JSON,
+    INDEX idx_tourism_places_region (region_code, district_code, content_type_id)
+) DEFAULT CHARACTER SET utf8mb4;
