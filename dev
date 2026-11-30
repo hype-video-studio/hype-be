@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+
+./gradlew classes --continuous </dev/null &
+watcher=$!
+trap 'kill "$watcher" 2>/dev/null || true' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+./gradlew bootRun "$@"
