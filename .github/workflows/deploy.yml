@@ -67,6 +67,8 @@ jobs:
           SPRING_DATASOURCE_URL: ${{ secrets.SPRING_DATASOURCE_URL }}
           SPRING_DATASOURCE_USERNAME: ${{ secrets.SPRING_DATASOURCE_USERNAME }}
           SPRING_DATASOURCE_PASSWORD: ${{ secrets.SPRING_DATASOURCE_PASSWORD }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
         run: |
           umask 077
           ssh_dir=$(mktemp -d)
@@ -76,8 +78,10 @@ jobs:
           : "${SPRING_DATASOURCE_URL:?Missing datasource URL}"
           : "${SPRING_DATASOURCE_USERNAME:?Missing datasource username}"
           : "${SPRING_DATASOURCE_PASSWORD:?Missing datasource password}"
+          : "${GOOGLE_CLIENT_ID:?Missing GOOGLE_CLIENT_ID}"
+          : "${GOOGLE_CLIENT_SECRET:?Missing GOOGLE_CLIENT_SECRET}"
           {
-            for value in "$SPRING_DATASOURCE_URL" "$SPRING_DATASOURCE_USERNAME" "$SPRING_DATASOURCE_PASSWORD"; do
+            for value in "$SPRING_DATASOURCE_URL" "$SPRING_DATASOURCE_USERNAME" "$SPRING_DATASOURCE_PASSWORD" "$GOOGLE_CLIENT_ID" "$GOOGLE_CLIENT_SECRET"; do
               printf '%s' "$value" | base64 -w 0
               printf '\n'
             done
@@ -85,7 +89,7 @@ jobs:
           } | ssh -T \
             -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes \
             -o "UserKnownHostsFile=$ssh_dir/known_hosts" -i "$ssh_dir/key" \
-            "$DEPLOY_TARGET" "db-env-v1:$GITHUB_SHA"
+            "$DEPLOY_TARGET" "app-env-v2:$GITHUB_SHA"
       - name: Verify public health
         if: steps.revision.outputs.current == 'true'
         run: |

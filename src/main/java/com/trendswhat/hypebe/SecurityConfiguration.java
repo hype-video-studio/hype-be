@@ -1,0 +1,51 @@
+package com.trendswhat.hypebe;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.config.Customizer;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.oauth2.client.oidc.userinfo.OidcUserService;
+import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
+import org.springframework.security.oauth2.core.OAuth2Error;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.HttpStatusEntryPoint;
+
+@Configuration(proxyBeanMethods = false)
+class SecurityConfiguration {
+
+	@Bean
+	SecurityFilterChain security(HttpSecurity http, Users users,
+			@Value("${app.cors.allowed-origin}") String frontend) throws Exception {
+		var google = new OidcUserService();
+		return http
+				.cors(Customizer.withDefaults())
+				.authorizeHttpRequests(auth -> auth
+						.requestMatchers("/actuator/health", "/actuator/health/**", "/error").permitAll()
+						.anyRequest().authenticated())
+				.exceptionHandling(errors -> errors.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
+				.requestCache(AbstractHttpConfigurer::disable)
+				// The frontend submits a plain cross-origin form here, so it cannot carry a CSRF token.
+				// A forged request can at most sign the user out, and SameSite=Lax already blocks
+				// cross-site POSTs from sending the session cookie.
+				.csrf(csrf -> csrf.ignoringRequestMatchers("/api/auth/logout"))
+				.logout(logout -> logout
+						.logoutUrl("/api/auth/logout")
+						.deleteCookies("HYPE_SESSION")
+						.logoutSuccessUrl(frontend + "/"))
+				.oauth2Login(login -> login
+						.userInfoEndpoint(info -> info.oidcUserService(request -> {
+							var user = google.loadUser(request);
+							if (user.getEmail() == null || !Boolean.TRUE.equals(user.getEmailVerified())) {
+								throw new OAuth2AuthenticationException(new OAuth2Error("unverified_email"));
+							}
+							users.recordLogin(user.getSubject(), user.getEmail());
+							return user;
+						}))
+						.defaultSuccessUrl(frontend + "/", true)
+						.failureUrl(frontend + "/#login-failed"))
+				.build();
+	}
+}

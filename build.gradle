@@ -21,12 +21,26 @@ dependencies {
 	implementation 'org.springframework.boot:spring-boot-starter-actuator'
 	implementation 'org.springframework.boot:spring-boot-starter-flyway'
 	implementation 'org.springframework.boot:spring-boot-starter-jdbc'
+	implementation 'org.springframework.boot:spring-boot-starter-security-oauth2-client'
 	implementation 'org.springframework.boot:spring-boot-starter-webmvc'
 	runtimeOnly 'com.mysql:mysql-connector-j'
 	runtimeOnly 'org.flywaydb:flyway-mysql'
 	testImplementation 'org.springframework.boot:spring-boot-starter-actuator-test'
 	testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.named('bootRun') {
+	def localConfig = file('.env.local')
+	if (localConfig.isFile()) {
+		def localEnv = new Properties()
+		localConfig.withReader('UTF-8') { localEnv.load(it) }
+		localEnv.each { key, value ->
+			if (!environment.containsKey(key)) {
+				environment key, value
+			}
+		}
+	}
 }
 
 tasks.named('test') {
