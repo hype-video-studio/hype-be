@@ -1,4 +1,6 @@
-package com.trendswhat.hypebe;
+package com.trendswhat.hypebe.auth.config;
+
+import com.trendswhat.hypebe.auth.repository.Users;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;

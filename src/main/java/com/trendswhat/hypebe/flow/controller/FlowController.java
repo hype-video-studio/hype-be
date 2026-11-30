@@ -1,10 +1,12 @@
-package com.trendswhat.hypebe;
+package com.trendswhat.hypebe.flow.controller;
 
 import java.util.UUID;
 
+import com.trendswhat.hypebe.auth.repository.Users;
+import com.trendswhat.hypebe.flow.repository.FlowRepository;
+
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -21,11 +23,11 @@ class FlowController {
 	record Prompt(String prompt) {}
 	record CreatedFlow(UUID id) {}
 
-	private final JdbcClient db;
+	private final FlowRepository flows;
 	private final Users users;
 
-	FlowController(JdbcClient db, Users users) {
-		this.db = db;
+	FlowController(FlowRepository flows, Users users) {
+		this.flows = flows;
 		this.users = users;
 	}
 
@@ -36,15 +38,13 @@ class FlowController {
 			throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
 		}
 		var id = UUID.randomUUID();
-		db.sql("INSERT INTO flow (id, prompt, user_id) VALUES (?, ?, ?)")
-				.params(id.toString(), input.prompt().strip(), users.profile(user.getSubject()).id()).update();
+		flows.insert(id, input.prompt().strip(), users.idForSubject(user.getSubject()));
 		return new CreatedFlow(id);
 	}
 
 	@GetMapping("/api/flows/{id}")
 	Prompt get(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user) {
-		return db.sql("SELECT prompt FROM flow WHERE id = ? AND user_id = ?")
-				.params(id.toString(), users.profile(user.getSubject()).id()).query(String.class).optional()
+		return flows.findPromptByIdAndOwner(id, users.idForSubject(user.getSubject()))
 				.map(Prompt::new)
 				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
 	}

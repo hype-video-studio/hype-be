@@ -1,4 +1,6 @@
-package com.trendswhat.hypebe;
+package com.trendswhat.hypebe.auth.controller;
+
+import com.trendswhat.hypebe.auth.repository.Users;
 
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.core.oidc.user.OidcUser;
