@@ -1,0 +1,19 @@
+services:
+  hype-be:
+    image: ${HYPE_BE_IMAGE:?HYPE_BE_IMAGE is required}
+    restart: unless-stopped
+    networks:
+      - edge
+    healthcheck:
+      test: ['CMD', 'curl', '--fail', '--silent', '--show-error', 'http://127.0.0.1:8080/actuator/health']
+      interval: 5s
+      timeout: 5s
+      retries: 6
+    logging:
+      options:
+        max-size: '10m'
+        max-file: '3'
+
+networks:
+  edge:
+    external: true

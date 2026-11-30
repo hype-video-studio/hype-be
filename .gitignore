@@ -3,3 +3,6 @@
 *.pem
 .env*
 !.env.example
+
+.gradle/
+build/
