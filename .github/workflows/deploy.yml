@@ -67,6 +67,7 @@ jobs:
           SPRING_DATASOURCE_URL: ${{ secrets.SPRING_DATASOURCE_URL }}
           SPRING_DATASOURCE_USERNAME: ${{ secrets.SPRING_DATASOURCE_USERNAME }}
           SPRING_DATASOURCE_PASSWORD: ${{ secrets.SPRING_DATASOURCE_PASSWORD }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
         run: |
@@ -78,10 +79,11 @@ jobs:
           : "${SPRING_DATASOURCE_URL:?Missing datasource URL}"
           : "${SPRING_DATASOURCE_USERNAME:?Missing datasource username}"
           : "${SPRING_DATASOURCE_PASSWORD:?Missing datasource password}"
+          : "${OPENAI_API_KEY:?Missing OPENAI_API_KEY}"
           : "${GOOGLE_CLIENT_ID:?Missing GOOGLE_CLIENT_ID}"
           : "${GOOGLE_CLIENT_SECRET:?Missing GOOGLE_CLIENT_SECRET}"
           {
-            for value in "$SPRING_DATASOURCE_URL" "$SPRING_DATASOURCE_USERNAME" "$SPRING_DATASOURCE_PASSWORD" "$GOOGLE_CLIENT_ID" "$GOOGLE_CLIENT_SECRET"; do
+            for value in "$SPRING_DATASOURCE_URL" "$SPRING_DATASOURCE_USERNAME" "$SPRING_DATASOURCE_PASSWORD" "$GOOGLE_CLIENT_ID" "$GOOGLE_CLIENT_SECRET" "$OPENAI_API_KEY"; do
               printf '%s' "$value" | base64 -w 0
               printf '\n'
             done
@@ -89,7 +91,7 @@ jobs:
           } | ssh -T \
             -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes \
             -o "UserKnownHostsFile=$ssh_dir/known_hosts" -i "$ssh_dir/key" \
-            "$DEPLOY_TARGET" "app-env-v2:$GITHUB_SHA"
+            "$DEPLOY_TARGET" "app-env-v3:$GITHUB_SHA"
       - name: Verify public health
         if: steps.revision.outputs.current == 'true'
         run: |

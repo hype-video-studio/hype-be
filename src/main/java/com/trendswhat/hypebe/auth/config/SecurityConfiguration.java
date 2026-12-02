@@ -33,7 +33,7 @@ class SecurityConfiguration {
 				// The frontend submits a plain cross-origin form here, so it cannot carry a CSRF token.
 				// A forged request can at most sign the user out, and SameSite=Lax already blocks
 				// cross-site POSTs from sending the session cookie.
-				.csrf(csrf -> csrf.ignoringRequestMatchers("/api/auth/logout", "/api/flows"))
+				.csrf(csrf -> csrf.ignoringRequestMatchers("/api/auth/logout", "/api/flows", "/api/flows/*/ideas"))
 				.logout(logout -> logout
 						.logoutUrl("/api/auth/logout")
 						.deleteCookies("HYPE_SESSION")

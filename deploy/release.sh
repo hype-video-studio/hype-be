@@ -4,10 +4,13 @@ set -euo pipefail
 deploy_request=${SSH_ORIGINAL_COMMAND:-}
 keys=()
 case "$deploy_request" in
-  db-env-v1:*|app-env-v2:*)
+  db-env-v1:*|app-env-v2:*|app-env-v3:*)
     keys=(SPRING_DATASOURCE_URL SPRING_DATASOURCE_USERNAME SPRING_DATASOURCE_PASSWORD)
-    if [[ $deploy_request == app-env-v2:* ]]; then
+    if [[ $deploy_request != db-env-v1:* ]]; then
       keys+=(GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET)
+    fi
+    if [[ $deploy_request == app-env-v3:* ]]; then
+      keys+=(OPENAI_API_KEY)
     fi
     revision=${deploy_request#*:}
     ;;

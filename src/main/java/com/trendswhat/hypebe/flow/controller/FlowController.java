@@ -1,6 +1,10 @@
 package com.trendswhat.hypebe.flow.controller;
 
 import java.util.UUID;
+import com.trendswhat.hypebe.flow.service.FlowIdeaService;
+import com.trendswhat.hypebe.flow.service.FlowIdeas;
+import org.springframework.http.ResponseEntity;
+import org.springframework.dao.CannotAcquireLockException;
 
 import com.trendswhat.hypebe.auth.repository.Users;
 import com.trendswhat.hypebe.flow.repository.FlowRepository;
@@ -25,10 +29,12 @@ class FlowController {
 
 	private final FlowRepository flows;
 	private final Users users;
+	private final FlowIdeaService ideas;
 
-	FlowController(FlowRepository flows, Users users) {
+	FlowController(FlowRepository flows, Users users, FlowIdeaService ideas) {
 		this.flows = flows;
 		this.users = users;
+		this.ideas = ideas;
 	}
 
 	@PostMapping(value = "/api/flows", consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -43,9 +49,17 @@ class FlowController {
 	}
 
 	@GetMapping("/api/flows/{id}")
-	Prompt get(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user) {
-		return flows.findPromptByIdAndOwner(id, users.idForSubject(user.getSubject()))
-				.map(Prompt::new)
+	FlowRepository.Flow get(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user) {
+		return flows.findByIdAndOwner(id, users.idForSubject(user.getSubject()))
 				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+	}
+
+	@PostMapping(value = "/api/flows/{id}/ideas", consumes = MediaType.APPLICATION_JSON_VALUE)
+	ResponseEntity<FlowIdeas> ideas(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user) {
+		try {
+			return ResponseEntity.ok(ideas.getOrGenerate(id, users.idForSubject(user.getSubject())));
+		} catch (CannotAcquireLockException busy) {
+			return ResponseEntity.accepted().build();
+		}
 	}
 }

@@ -5,6 +5,10 @@ import java.util.Optional;
 import java.util.UUID;
 
 import com.trendswhat.hypebe.auth.repository.Users;
+import com.trendswhat.hypebe.flow.service.TourismIdeaGenerator;
+import com.trendswhat.hypebe.flow.service.FlowIdeas;
+import org.springframework.dao.CannotAcquireLockException;
+import static org.mockito.Mockito.verifyNoInteractions;
 import com.trendswhat.hypebe.flow.repository.FlowRepository;
 
 import org.junit.jupiter.api.Test;
@@ -59,6 +63,9 @@ class HypeBeApplicationTests {
 	@MockitoBean
 	private FlowRepository flows;
 
+	@MockitoBean
+	private TourismIdeaGenerator generator;
+
 	@Test
 	void anonymousProfileRequiresAuthentication() throws Exception {
 		mvc.perform(get("/api/auth/me")).andExpect(status().isUnauthorized());
@@ -97,14 +104,37 @@ class HypeBeApplicationTests {
 		var id = UUID.randomUUID();
 		when(users.idForSubject("owner")).thenReturn(42L);
 		when(users.idForSubject("other")).thenReturn(43L);
-		when(flows.findPromptByIdAndOwner(id, 42L)).thenReturn(Optional.of("여행 영상"));
+		when(flows.findByIdAndOwner(id, 42L)).thenReturn(Optional.of(new FlowRepository.Flow("여행 영상", null)));
 
 		mvc.perform(get("/api/flows/{id}", id).session(signedIn("owner")))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.prompt").value("여행 영상"));
 		mvc.perform(get("/api/flows/{id}", id).session(signedIn("other")))
 				.andExpect(status().isNotFound());
-		verify(flows).findPromptByIdAndOwner(id, 43L);
+		verify(flows).findByIdAndOwner(id, 43L);
+	}
+
+	@Test
+	void returnsStoredIdeasWithoutCallingTheModel() throws Exception {
+		var id = UUID.randomUUID();
+		var cards = java.util.Arrays.stream(FlowIdeas.Kind.values())
+				.map(kind -> new FlowIdeas.Idea(kind, null, "제목", "첫 장면", null)).toList();
+		when(users.idForSubject("owner")).thenReturn(42L);
+		when(flows.lockForGeneration(id, 42L)).thenReturn(Optional.of(new FlowRepository.Flow("여행", cards)));
+		mvc.perform(post("/api/flows/{id}/ideas", id).session(signedIn("owner"))
+						.contentType(MediaType.APPLICATION_JSON))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.ideas[2].kind").value("kind3"));
+		verifyNoInteractions(generator);
+	}
+
+	@Test
+	void waitsForAnotherGenerationWithoutStartingOne() throws Exception {
+		var id = UUID.randomUUID();
+		when(users.idForSubject("owner")).thenReturn(42L);
+		when(flows.lockForGeneration(id, 42L)).thenThrow(new CannotAcquireLockException("busy"));
+		mvc.perform(post("/api/flows/{id}/ideas", id).session(signedIn("owner"))
+						.contentType(MediaType.APPLICATION_JSON)).andExpect(status().isAccepted());
+		verifyNoInteractions(generator);
 	}
 
 	@Test

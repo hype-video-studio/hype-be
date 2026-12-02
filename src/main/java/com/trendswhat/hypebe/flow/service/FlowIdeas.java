@@ -1,0 +1,27 @@
+package com.trendswhat.hypebe.flow.service;
+
+import java.util.List;
+
+public record FlowIdeas(List<Idea> ideas) {
+	public enum Kind { kind1, kind2, kind3 }
+	public record Idea(Kind kind, String topic, String title, String hook, Lyrics lyrics) {}
+	public record Lyrics(String title, String genre, List<String> lines) {
+		public Lyrics {
+			lines = List.copyOf(lines);
+			if (title == null || title.isBlank() || genre == null || genre.isBlank()
+					|| lines.size() != 3 || lines.stream().anyMatch(String::isBlank)) {
+				throw new IllegalArgumentException("Expected a song with three ten-second sections");
+			}
+		}
+	}
+
+	public FlowIdeas {
+		ideas = List.copyOf(ideas);
+		if (ideas.size() != 3 || ideas.stream().anyMatch(i -> i.kind() == null || i.title() == null
+				|| i.title().isBlank() || i.hook() == null || i.hook().isBlank())
+				|| ideas.stream().map(Idea::kind).distinct().count() != 3) {
+			throw new IllegalArgumentException("Expected three distinct, complete idea cards");
+		}
+		ideas = ideas.stream().sorted(java.util.Comparator.comparing(Idea::kind)).toList();
+	}
+}
