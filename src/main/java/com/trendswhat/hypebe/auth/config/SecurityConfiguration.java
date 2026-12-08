@@ -5,6 +5,7 @@ import com.trendswhat.hypebe.auth.repository.Users;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -14,6 +15,7 @@ import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.HttpStatusEntryPoint;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 
 @Configuration(proxyBeanMethods = false)
 class SecurityConfiguration {
@@ -35,7 +37,8 @@ class SecurityConfiguration {
 				// cross-site POSTs from sending the session cookie.
 				.csrf(csrf -> csrf
 						.ignoringRequestMatchers("/api/auth/logout", "/api/flows",
-								"/api/flows/{id}/studio/script", "/api/flows/{id}/studio/video", "/api/flows/{id}/studio/audio"))
+								"/api/flows/{id}/studio/script", "/api/flows/{id}/studio/video", "/api/flows/{id}/studio/audio")
+						.ignoringRequestMatchers(PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.DELETE, "/api/flows/{id}")))
 				.logout(logout -> logout
 						.logoutUrl("/api/auth/logout")
 						.deleteCookies("HYPE_SESSION")

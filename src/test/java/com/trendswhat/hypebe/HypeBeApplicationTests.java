@@ -6,6 +6,7 @@ import java.util.UUID;
 
 import com.trendswhat.hypebe.auth.repository.Users;
 import com.trendswhat.hypebe.flow.repository.FlowRepository;
+import com.trendswhat.hypebe.flow.repository.FlowRepository.RecentFlow;
 
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -35,6 +36,7 @@ import static org.springframework.http.HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN;
 import static org.springframework.http.HttpHeaders.ACCESS_CONTROL_REQUEST_HEADERS;
 import static org.springframework.http.HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD;
 import static org.springframework.http.HttpHeaders.ORIGIN;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -110,6 +112,58 @@ class HypeBeApplicationTests {
 		mvc.perform(get("/api/flows/{id}", id).session(signedIn("other")))
 				.andExpect(status().isNotFound());
 		verify(flows).findPromptByIdAndOwner(id, 43L);
+	}
+
+	@Test
+	void recentFlowsRequireSignInAndUseTheAuthenticatedOwner() throws Exception {
+		var id = UUID.randomUUID();
+		when(users.idForSubject("owner")).thenReturn(42L);
+		when(users.idForSubject("other")).thenReturn(43L);
+		when(flows.findRecentByOwner(42L, 13, 0L))
+				.thenReturn(List.of(new RecentFlow(id, "월정교", "REVIEW", 1)));
+		when(flows.findRecentByOwner(43L, 13, 0L)).thenReturn(List.of());
+
+		mvc.perform(get("/api/flows")).andExpect(status().isUnauthorized());
+		mvc.perform(get("/api/flows").session(signedIn("owner")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.items[0].id").value(id.toString()))
+				.andExpect(jsonPath("$.items[0].coverCutIndex").value(1))
+				.andExpect(jsonPath("$.hasMore").value(false));
+		mvc.perform(get("/api/flows").session(signedIn("other")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.items").isEmpty());
+	}
+
+	@Test
+	void recentFlowsReturnTheRequestedPageWithAHasMoreFlag() throws Exception {
+		when(users.idForSubject("owner")).thenReturn(42L);
+		var page = java.util.stream.IntStream.range(0, 13)
+				.mapToObj(index -> new RecentFlow(UUID.randomUUID(), "작업 " + index, null, null))
+				.toList();
+		when(flows.findRecentByOwner(42L, 13, 12L)).thenReturn(page);
+
+		mvc.perform(get("/api/flows").param("page", "2").session(signedIn("owner")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.items.length()").value(12))
+				.andExpect(jsonPath("$.hasMore").value(true));
+	}
+
+	@Test
+	void onlyTheAuthenticatedOwnerCanDeleteAFlow() throws Exception {
+		var id = UUID.randomUUID();
+		when(users.idForSubject("owner")).thenReturn(42L);
+		when(users.idForSubject("other")).thenReturn(43L);
+		when(flows.deleteByOwner(id, 42L)).thenReturn(true);
+
+		mvc.perform(delete("/api/flows/{id}", id)).andExpect(status().isUnauthorized());
+		mvc.perform(delete("/api/flows/{id}", id).session(signedIn("other")))
+				.andExpect(status().isNotFound());
+		mvc.perform(delete("/api/flows/{id}", id).session(signedIn("owner"))
+						.header(ORIGIN, "https://outside.example"))
+				.andExpect(status().isForbidden());
+		mvc.perform(delete("/api/flows/{id}", id).session(signedIn("owner")))
+				.andExpect(status().isNoContent());
+		verify(flows).deleteByOwner(id, 42L);
 	}
 
 	@Test

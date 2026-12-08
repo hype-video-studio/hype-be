@@ -26,7 +26,7 @@ class StudioRepository {
 	Optional<Studio.Job> find(UUID id, long owner) {
 		return db.sql("""
 				SELECT f.id, f.prompt, s.* FROM flow f LEFT JOIN flow_studio s ON s.flow_id = f.id
-				WHERE f.id = :id AND f.user_id = :owner
+				WHERE f.id = :id AND f.user_id = :owner AND f.deleted_at IS NULL
 				""").param("id", id.toString()).param("owner", owner).query(this::job).optional();
 	}
 
@@ -35,7 +35,7 @@ class StudioRepository {
 		db.sql("""
 				INSERT INTO flow_studio (flow_id, status, selection)
 				SELECT id, 'SCRIPT_PENDING', :selection FROM flow
-				WHERE id = :id AND user_id = :owner
+				WHERE id = :id AND user_id = :owner AND deleted_at IS NULL
 				ON DUPLICATE KEY UPDATE flow_id = flow_studio.flow_id
 				""").param("id", id.toString()).param("owner", owner)
 				.param("selection", json.writeValueAsString(selection)).update();
@@ -43,7 +43,7 @@ class StudioRepository {
 				UPDATE flow_studio s JOIN flow f ON s.flow_id = f.id
 				SET s.selection = :selection, s.status = 'SCRIPT_PENDING', s.next_run = CURRENT_TIMESTAMP(6),
 				    s.error_code = NULL, s.lease_until = NULL, s.lease_token = NULL
-				WHERE s.flow_id = :id AND f.user_id = :owner AND s.status = 'SCRIPT_FAILED'
+				WHERE s.flow_id = :id AND f.user_id = :owner AND f.deleted_at IS NULL AND s.status = 'SCRIPT_FAILED'
 				""").param("id", id.toString()).param("owner", owner)
 				.param("selection", json.writeValueAsString(selection)).update();
 	}
@@ -53,7 +53,7 @@ class StudioRepository {
 				UPDATE flow_studio s JOIN flow f ON s.flow_id = f.id
 				SET s.status = 'VIDEO_PENDING', s.assets = :assets, s.next_run = CURRENT_TIMESTAMP(6),
 				    s.error_code = NULL, s.lease_until = NULL, s.lease_token = NULL
-				WHERE s.flow_id = :id AND f.user_id = :owner
+				WHERE s.flow_id = :id AND f.user_id = :owner AND f.deleted_at IS NULL
 				  AND s.status = :status AND s.audio_upload <=> :upload
 				  AND s.script = CAST(:previous AS JSON)
 				""").param("id", job.id().toString()).param("owner", owner)
@@ -65,7 +65,7 @@ class StudioRepository {
 		return db.sql("""
 				UPDATE flow_studio s JOIN flow f ON s.flow_id = f.id
 				SET s.script = :script, s.status = 'REVIEW', s.assets = NULL, s.error_code = NULL
-				WHERE s.flow_id = :id AND f.user_id = :owner AND s.status = :status
+				WHERE s.flow_id = :id AND f.user_id = :owner AND f.deleted_at IS NULL AND s.status = :status
 				  AND s.script = CAST(:previous AS JSON) AND s.assets <=> CAST(:assets AS JSON)
 				""").param("script", json.writeValueAsString(script)).param("previous", job.savedScript())
 				.param("assets", job.assets().isEmpty() ? null : json.writeValueAsString(job.assets()))
@@ -76,7 +76,7 @@ class StudioRepository {
 		return db.sql("""
 				UPDATE flow_studio s JOIN flow f ON s.flow_id = f.id
 				SET s.audio_upload = :upload
-				WHERE s.flow_id = :id AND f.user_id = :owner
+				WHERE s.flow_id = :id AND f.user_id = :owner AND f.deleted_at IS NULL
 				  AND s.status IN ('REVIEW', 'VIDEO_FAILED')
 				  AND s.audio_upload <=> :previous
 				""").param("upload", upload).param("id", job.id().toString())
@@ -86,7 +86,7 @@ class StudioRepository {
 	Optional<Studio.Job> claim() {
 		var id = db.sql("""
 				SELECT s.flow_id FROM flow_studio s JOIN flow f ON f.id = s.flow_id
-				WHERE s.status IN ('SCRIPT_PENDING', 'VIDEO_PENDING')
+				WHERE f.deleted_at IS NULL AND s.status IN ('SCRIPT_PENDING', 'VIDEO_PENDING')
 				  AND s.next_run <= CURRENT_TIMESTAMP(6)
 				  AND (s.lease_until IS NULL OR s.lease_until < CURRENT_TIMESTAMP(6))
 				ORDER BY s.next_run, s.flow_id LIMIT 1
@@ -96,13 +96,13 @@ class StudioRepository {
 		if (db.sql("""
 				UPDATE flow_studio s JOIN flow f ON f.id = s.flow_id
 				SET s.lease_token = :token, s.lease_until = DATE_ADD(CURRENT_TIMESTAMP(6), INTERVAL 10 MINUTE)
-				WHERE s.flow_id = :id AND s.status IN ('SCRIPT_PENDING', 'VIDEO_PENDING')
+				WHERE s.flow_id = :id AND f.deleted_at IS NULL AND s.status IN ('SCRIPT_PENDING', 'VIDEO_PENDING')
 				  AND s.next_run <= CURRENT_TIMESTAMP(6)
 				  AND (s.lease_until IS NULL OR s.lease_until < CURRENT_TIMESTAMP(6))
 				""").param("token", token).param("id", id.get()).update() == 0) return Optional.empty();
 		return db.sql("""
 				SELECT f.id, f.prompt, s.* FROM flow_studio s JOIN flow f ON f.id = s.flow_id
-				WHERE s.flow_id = :id AND s.lease_token = :token
+				WHERE s.flow_id = :id AND s.lease_token = :token AND f.deleted_at IS NULL
 				""").param("id", id.get()).param("token", token).query(this::job).optional();
 	}
 
@@ -110,7 +110,7 @@ class StudioRepository {
 		return db.sql("""
 				UPDATE flow_studio s JOIN flow f ON f.id = s.flow_id
 				SET s.assets = :assets, s.lease_until = DATE_ADD(CURRENT_TIMESTAMP(6), INTERVAL 10 MINUTE)
-				WHERE s.flow_id = :id
+				WHERE s.flow_id = :id AND f.deleted_at IS NULL
 				  AND s.lease_token = :token AND s.lease_until >= CURRENT_TIMESTAMP(6)
 				""").param("assets", json.writeValueAsString(assets)).param("id", job.id().toString())
 				.param("token", job.leaseToken()).update() == 1;
@@ -120,7 +120,7 @@ class StudioRepository {
 		return db.sql("""
 				UPDATE flow_studio s JOIN flow f ON f.id = s.flow_id
 				SET s.script = :script, s.lease_until = DATE_ADD(CURRENT_TIMESTAMP(6), INTERVAL 10 MINUTE)
-				WHERE s.flow_id = :id AND s.status = 'SCRIPT_PENDING'
+				WHERE s.flow_id = :id AND f.deleted_at IS NULL AND s.status = 'SCRIPT_PENDING'
 				  AND s.lease_token = :token AND s.lease_until >= CURRENT_TIMESTAMP(6)
 				""").param("script", json.writeValueAsString(script)).param("id", job.id().toString())
 				.param("token", job.leaseToken()).update() == 1;
@@ -132,7 +132,7 @@ class StudioRepository {
 				SET s.status = :status, s.script = :script, s.error_code = :error,
 				    s.next_run = TIMESTAMPADD(SECOND, :delay, CURRENT_TIMESTAMP(6)),
 				    s.lease_token = NULL, s.lease_until = NULL
-				WHERE s.flow_id = :id
+				WHERE s.flow_id = :id AND f.deleted_at IS NULL
 				  AND s.lease_token = :token AND s.lease_until >= CURRENT_TIMESTAMP(6)
 				""").param("status", status.name()).param("script", script == null ? null : json.writeValueAsString(script))
 				.param("error", error).param("delay", delaySeconds).param("id", job.id().toString())
