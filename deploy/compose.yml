@@ -12,6 +12,9 @@ services:
       ACESTEP_API_KEY: ${ACESTEP_API_KEY:-}
       HF_TOKEN: ${HF_TOKEN:-}
       DATA_GO_KR_SERVICE_KEY: ${DATA_GO_KR_SERVICE_KEY:-}
+      STUDIO_MEDIA_PROVIDER: ${STUDIO_MEDIA_PROVIDER:-hf-ltx}
+      AGNES_API_KEY: ${AGNES_API_KEY:-}
+      AGNES_FREE_TRIAL_CONFIRMED: ${AGNES_FREE_TRIAL_CONFIRMED:-false}
     volumes:
       - studio-media:/app/build/studio-media
     restart: unless-stopped
