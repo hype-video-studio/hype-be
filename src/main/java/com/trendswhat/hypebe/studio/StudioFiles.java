@@ -78,6 +78,7 @@ class StudioFiles {
 					graphics.dispose();
 				}
 				if (!ImageIO.write(jpg, "jpg", temporary.toFile())) return false;
+				if (photo.contentHash() != null && !photo.contentHash().equals(fingerprint(temporary))) return false;
 				Files.move(temporary, destination, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
 				return true;
 			} finally {

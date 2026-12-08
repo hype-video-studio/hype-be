@@ -11,7 +11,6 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Predicate;
-import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
@@ -47,6 +46,7 @@ class StudioReferences {
 		for (int index = 0; index < cuts.size(); index++) {
 			var cut = cuts.get(index);
 			if (cut.photo() != null) {
+				if (!Files.isRegularFile(files.photo(flow, index, cut.photo()))) files.savePhoto(flow, cut.photo());
 				var found = reserve(flow, index, cut.photo(), urls, fingerprints);
 				cuts.set(index, cut.withPhoto(found));
 			}

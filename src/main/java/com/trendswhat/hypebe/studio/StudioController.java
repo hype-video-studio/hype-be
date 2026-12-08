@@ -254,9 +254,16 @@ class StudioController {
 	@GetMapping("/photos/{index}")
 	ResponseEntity<Resource> photo(@PathVariable UUID id, @PathVariable int index, @AuthenticationPrincipal OidcUser user) {
 		var job = load(id, users.idForSubject(user.getSubject()));
-		if (job.script() == null || index < 0 || index >= job.script().cuts().size()
-				|| job.script().cuts().get(index).photo() == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
-		return file(files.photo(id, index, job.script().cuts().get(index).photo()), MediaType.IMAGE_JPEG);
+		if (job.script() == null || index < 0 || index >= job.script().cuts().size()) {
+			throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+		}
+		var photo = job.script().cuts().get(index).photo();
+		if (photo == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+		var path = files.photo(id, index, photo);
+		if (!Files.isRegularFile(path) && !files.savePhoto(id, photo)) {
+			throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+		}
+		return file(path, MediaType.IMAGE_JPEG);
 	}
 
 	@GetMapping("/photos/{index}/choices")
