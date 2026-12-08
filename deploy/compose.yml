@@ -7,6 +7,13 @@ services:
       SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD:?SPRING_DATASOURCE_PASSWORD is required}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?GOOGLE_CLIENT_ID is required}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:?GOOGLE_CLIENT_SECRET is required}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ACESTEP_API_URL: ${ACESTEP_API_URL:-}
+      ACESTEP_API_KEY: ${ACESTEP_API_KEY:-}
+      HF_TOKEN: ${HF_TOKEN:-}
+      DATA_GO_KR_SERVICE_KEY: ${DATA_GO_KR_SERVICE_KEY:-}
+    volumes:
+      - studio-media:/app/build/studio-media
     restart: unless-stopped
     networks:
       - edge
@@ -26,3 +33,6 @@ networks:
     external: true
   database:
     external: true
+
+volumes:
+  studio-media:

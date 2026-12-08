@@ -14,6 +14,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextImpl;
@@ -44,7 +45,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(properties = {
 		"spring.autoconfigure.exclude=org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration",
 		"GOOGLE_CLIENT_ID=test-client",
-		"GOOGLE_CLIENT_SECRET=test-secret"
+		"GOOGLE_CLIENT_SECRET=test-secret",
+		"studio.worker.enabled=false"
 })
 @AutoConfigureMockMvc
 @Import(HypeBeApplicationTests.ApiProbe.class)
@@ -58,6 +60,9 @@ class HypeBeApplicationTests {
 
 	@MockitoBean
 	private FlowRepository flows;
+
+	@MockitoBean
+	private JdbcClient db;
 
 	@Test
 	void anonymousProfileRequiresAuthentication() throws Exception {

@@ -1,0 +1,70 @@
+package com.trendswhat.hypebe.studio;
+
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.prompt.ChatOptions;
+import org.springframework.ai.chat.prompt.Prompt;
+import tools.jackson.databind.ObjectMapper;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+class OpenAiScriptGeneratorTest {
+	@Test
+	void onlyEnablesTheConfiguredOpenAiScriptModelAtTheOfficialApi() {
+		assertTrue(OpenAiScriptGenerator.isOfficialEndpoint("https://api.openai.com/v1"));
+		assertTrue(OpenAiScriptGenerator.isOfficialEndpoint("https://api.openai.com/v1/"));
+		assertFalse(OpenAiScriptGenerator.isOfficialEndpoint("https://apihub.agnes-ai.com/v1"));
+		assertFalse(OpenAiScriptGenerator.isOfficialEndpoint("https://api.openai.com.example.com/v1"));
+		assertFalse(OpenAiScriptGenerator.isOfficialEndpoint("http://api.openai.com/v1"));
+	}
+
+	@Test
+	void cannotGenerateThroughAnOpenAiCompatibleEndpoint() {
+		var builder = mock(ChatClient.Builder.class);
+		var chat = mock(ChatClient.class);
+		when(builder.build()).thenReturn(chat);
+		var writer = new OpenAiScriptGenerator(builder, new ObjectMapper(),
+				"test-key", "https://apihub.agnes-ai.com/v1");
+
+		assertFalse(writer.available());
+		assertThrows(IllegalStateException.class, () -> writer.generate("경주 월정교", null));
+		verifyNoInteractions(chat);
+	}
+
+	@Test
+	void passesTheRealPlaceConstraintAndReadsTheStructuredStoryboard() {
+		var model = mock(ChatModel.class);
+		when(model.getOptions()).thenReturn(ChatOptions.builder().build());
+		when(model.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(new Generation(new AssistantMessage("""
+				{"title":"남천을 건너는 월정교","musicStyle":"","cuts":[
+				  {"title":"남천 건너","place":"경주 월정교","scene":"남천 건너 월정교 전체가 보인다.",
+				   "motion":"Slow push toward Woljeonggyo Bridge.","lyric":"","seconds":10,"continuePrevious":false}
+				]}
+				""")))));
+		var writer = new OpenAiScriptGenerator(ChatClient.builder(model), new ObjectMapper(),
+				"test-key", "https://api.openai.com/v1");
+		var selection = new Studio.Selection(Studio.IdeaKind.story, "경주 여행", "조용한 아침", Studio.AudioMode.SILENT);
+		var draft = writer.generate("경주 월정교만 보여주는 영상", selection);
+
+		var request = ArgumentCaptor.forClass(Prompt.class);
+		verify(model).call(request.capture());
+		assertTrue(request.getValue().getSystemMessage().getText().contains("every cut must keep that exact landmark"));
+		assertTrue(request.getValue().getUserMessage().getText().contains("경주 월정교만 보여주는 영상"));
+		assertEquals("경주 월정교", draft.cuts().getFirst().place());
+	}
+}
