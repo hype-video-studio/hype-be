@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 from threading import Lock
 import time
 import urllib.error
@@ -104,7 +105,7 @@ class VocalPlans:
         temporary.write_text(json.dumps(state), "utf-8")
         temporary.replace(path)
 
-    def resolve(self, identifier, start_synthesis=False):
+    def resolve(self, identifier, can_start_synthesis):
         with self.lock:
             path = self.directory / f"{identifier}.json"
             try:
@@ -119,7 +120,7 @@ class VocalPlans:
             status = job_status(self.upstream, identifier)
             if status != "done":
                 return status, None
-            if not start_synthesis:
+            if not can_start_synthesis():
                 return "pending", None
             with urllib.request.urlopen(f"{self.upstream}/job?id={identifier}&result=1", timeout=10) as response:
                 planned = json.load(response)
@@ -133,12 +134,32 @@ class VocalPlans:
             return "pending", None
 
 
-def handler_for(upstream, key, plans):
+def upstream_ready(upstream):
+    try:
+        with urllib.request.urlopen(upstream + "/health", timeout=3) as response:
+            return response.status == HTTPStatus.OK
+    except OSError:
+        return False
+
+
+def free_vram_at_least(required_mib):
+    if required_mib == 0:
+        return True
+    try:
+        command = ["nvidia-smi", "-i", "0", "--query-gpu=memory.free", "--format=csv,noheader,nounits"]
+        options = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+        result = subprocess.check_output(command, text=True, timeout=3, **options)
+        return int(result.strip()) >= required_mib
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+
+
+def handler_for(upstream, key, plans, minimum_vram_mib=0):
     def resolve(raw, start_synthesis=False):
         ticket = uuid.UUID(raw).hex
         prefix, identifier = ticket[:16], ticket[16:]
         if prefix == PLAN_PREFIX:
-            return plans.resolve(identifier, start_synthesis)
+            return plans.resolve(identifier, lambda: start_synthesis and free_vram_at_least(minimum_vram_mib))
         if prefix == TICKET_PREFIX:
             return job_status(upstream, identifier), identifier
         raise ValueError("Invalid Hype ACE-Step ticket")
@@ -175,6 +196,12 @@ def handler_for(upstream, key, plans):
                         raise ValueError
                     if not all(isinstance(value, str) and value.strip() for value in arguments):
                         raise ValueError
+                    if not upstream_ready(upstream):
+                        self.send_data(HTTPStatus.SERVICE_UNAVAILABLE, {"reason": "ACE_BRIDGE_NOT_READY"})
+                        return
+                    if not free_vram_at_least(minimum_vram_mib):
+                        self.send_data(HTTPStatus.TOO_MANY_REQUESTS)
+                        return
                     caption, lyrics, language = arguments
                     if lyrics == "[Instrumental]":
                         prefix, identifier = TICKET_PREFIX, submit(upstream, caption, lyrics, language)
@@ -206,7 +233,12 @@ def handler_for(upstream, key, plans):
                 return
             url = urllib.parse.urlsplit(self.path)
             if url.path == "/health":
-                self.send_data(HTTPStatus.OK)
+                if not upstream_ready(upstream):
+                    self.send_data(HTTPStatus.SERVICE_UNAVAILABLE)
+                elif not free_vram_at_least(minimum_vram_mib):
+                    self.send_data(HTTPStatus.TOO_MANY_REQUESTS)
+                else:
+                    self.send_data(HTTPStatus.OK)
                 return
             if url.path != "/v1/audio":
                 self.send_data(HTTPStatus.NOT_FOUND)
@@ -231,12 +263,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--upstream", default="http://127.0.0.1:18137")
     parser.add_argument("--port", type=int, default=8001)
+    parser.add_argument("--minimum-vram-mib", type=int, default=0)
     parser.add_argument("--state-dir", type=Path, default=Path.home() / ".cache/hype-toolchain/ace-gguf/bridge")
     args = parser.parse_args()
     os.umask(0o077)
     key = os.environ.get("ACESTEP_API_KEY", "")
+    if args.minimum_vram_mib < 0:
+        parser.error("--minimum-vram-mib must be non-negative")
     plans = VocalPlans(args.upstream, args.state_dir)
-    with ThreadingHTTPServer(("127.0.0.1", args.port), handler_for(args.upstream, key, plans)) as server:
+    with ThreadingHTTPServer(("127.0.0.1", args.port), handler_for(
+        args.upstream, key, plans, args.minimum_vram_mib
+    )) as server:
         server.serve_forever()
 
 

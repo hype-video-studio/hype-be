@@ -13,6 +13,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -40,6 +41,15 @@ class AceStepMusicGenerator implements MusicGenerator {
 
 	@Override
 	public String submit(Studio.Script script, Studio.AudioMode mode) {
+		// This check takes place before a generation request can reach the renderer.
+		try {
+			api.get().uri(base.resolve("health")).retrieve().toBodilessEntity();
+		} catch (RestClientResponseException ex) {
+			if (ex.getStatusCode().value() == 429) throw new MediaGenerator.QueueFull(StudioHttp.retryAfter(ex));
+			throw new MediaGenerator.Rejected();
+		} catch (RestClientException ex) {
+			throw new MediaGenerator.Rejected();
+		}
 		boolean vocal = mode == Studio.AudioMode.VOCAL;
 		var lyricsLines = script.cuts().stream().map(Studio.Cut::lyric)
 				.filter(line -> line != null && !line.isBlank()).collect(Collectors.joining("\n"));
@@ -95,6 +105,8 @@ class AceStepMusicGenerator implements MusicGenerator {
 			return response.path("data");
 		} catch (RestClientResponseException ex) {
 			if (ex.getStatusCode().value() == 429) throw new MediaGenerator.QueueFull(StudioHttp.retryAfter(ex));
+			if (path.equals("release_task") && ex.getStatusCode().value() == 503
+					&& ex.getResponseBodyAsString().contains("ACE_BRIDGE_NOT_READY")) throw new MediaGenerator.Rejected();
 			if (ex.getStatusCode().is4xxClientError()) throw new MediaGenerator.Rejected();
 			throw ex;
 		}
