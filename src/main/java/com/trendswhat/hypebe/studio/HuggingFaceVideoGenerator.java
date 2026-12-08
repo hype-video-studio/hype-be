@@ -9,6 +9,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -26,7 +27,9 @@ import tools.jackson.databind.ObjectMapper;
 @Component
 class HuggingFaceVideoGenerator implements MediaGenerator {
 	static final String HOST = "lightricks-ltx-video-distilled.hf.space";
-	private static final String GENERATE = "/gradio_api/call/image_to_video";
+	private static final String ORIGIN = "https://" + HOST;
+	private static final String ENDPOINT = "image_to_video";
+	private static final String GENERATE = "/gradio_api/call/" + ENDPOINT;
 	private final StudioFiles files;
 	private final ObjectMapper json;
 	private final RestClient api;
@@ -34,7 +37,7 @@ class HuggingFaceVideoGenerator implements MediaGenerator {
 	HuggingFaceVideoGenerator(StudioFiles files, ObjectMapper json, @Value("${studio.hugging-face.token}") String token) {
 		this.files = files;
 		this.json = json;
-		var client = StudioHttp.client(Duration.ofMinutes(3)).baseUrl("https://" + HOST);
+		var client = StudioHttp.client(Duration.ofMinutes(3)).baseUrl(ORIGIN).defaultHeader("Origin", ORIGIN);
 		if (!token.isBlank()) client.defaultHeader("Authorization", "Bearer " + token);
 		api = client.build();
 	}
@@ -59,6 +62,7 @@ class HuggingFaceVideoGenerator implements MediaGenerator {
 		int index = segment.shots().getFirst().cutIndex();
 		var cut = cuts.get(index);
 		try {
+			var function = queueFunction();
 			var body = new LinkedMultiValueMap<String, Object>();
 			body.add("files", new FileSystemResource(files.photo(flow, index, cut.photo())));
 			var upload = api.post().uri("/gradio_api/upload").contentType(MediaType.MULTIPART_FORM_DATA)
@@ -66,22 +70,48 @@ class HuggingFaceVideoGenerator implements MediaGenerator {
 			if (upload == null || !upload.path(0).isTextual()) throw new Rejected();
 			var image = Map.of("path", upload.path(0).asText(), "meta", Map.of("_type", "gradio.FileData"));
 			var data = Arrays.asList(cut.scene() + "\n" + cut.motion() + " Preserve the actual landmark and composition.",
-					"distortion, jitter, added objects, added text", image, null, 384, 576,
-					"image-to-video", segment.renderSeconds(), 9, 42, true, 1, false);
-			var response = api.post().uri(GENERATE).body(Map.of("data", data))
+					"distortion, jitter, added objects, added text", image, null, 576, 384,
+					"image-to-video", segment.renderSeconds(), 9, 42, false, 1, false);
+			var session = UUID.randomUUID().toString().replace("-", "");
+			var response = api.post().uri("/gradio_api/queue/join")
+					.body(Map.of("data", data, "fn_index", function.index(), "trigger_id", function.trigger(), "session_hash", session))
 					.retrieve().body(JsonNode.class);
 			var id = response == null ? "" : response.path("event_id").asText("");
 			if (!id.matches("[a-f0-9]{32}")) throw new IllegalStateException("Invalid Gradio event ID");
-			return id;
+			return session + "." + id;
 		} catch (RestClientResponseException ex) {
-			if (ex.getStatusCode().value() == 429) throw new QueueFull(StudioHttp.retryAfter(ex));
+			int status = ex.getStatusCode().value();
+			if (status == 429 || (status == 503
+					&& ex.getResponseBodyAsString().toLowerCase(Locale.ROOT).contains("queue is full"))) {
+				throw new QueueFull(StudioHttp.retryAfter(ex));
+			}
 			if (ex.getStatusCode().is4xxClientError()) throw new Rejected();
 			throw ex;
 		}
 	}
 
+	private record QueueFunction(int index, int trigger) {}
+
+	private QueueFunction queueFunction() {
+		var config = api.get().uri("/config").retrieve().body(JsonNode.class);
+		if (config != null) {
+			for (var node : config.path("dependencies")) {
+				if (ENDPOINT.equals(node.path("api_name").asText()) && node.path("queue").asBoolean()) {
+					int index = node.path("id").asInt(-1);
+					int trigger = node.path("targets").path(0).path(0).asInt(-1);
+					if (index >= 0 && trigger >= 0) return new QueueFunction(index, trigger);
+				}
+			}
+		}
+		throw new Rejected();
+	}
+
 	@Override
 	public String result(String ticket) {
+		if (ticket.matches("[a-f0-9]{32}\\.[a-f0-9]{32}")) {
+			return queueResult(ticket.substring(0, 32), ticket.substring(33));
+		}
+		if (!ticket.matches("[a-f0-9]{32}")) throw new Rejected();
 		return api.get().uri(GENERATE + "/{id}", ticket).exchange((request, response) -> {
 			if (!response.getStatusCode().is2xxSuccessful()) {
 				throw new RestClientResponseException("Could not retrieve Gradio task", response.getStatusCode(),
@@ -93,15 +123,42 @@ class HuggingFaceVideoGenerator implements MediaGenerator {
 					if (line.startsWith("event: ")) event = line.substring(7);
 					if (line.startsWith("data: ") && event.equals("error")) throw new TaskFailed();
 					if (line.startsWith("data: ") && event.equals("complete")) {
-						var item = json.readTree(line.substring(6)).path(0);
-						var url = item.path("video").path("url").asText(item.path("url").asText(""));
-						if (url.isBlank()) throw new Rejected();
-						return url;
+						return assetUrl(json.readTree(line.substring(6)));
 					}
 				}
 			}
 			return null;
 		});
+	}
+
+	private String queueResult(String session, String event) {
+		return api.get().uri("/gradio_api/queue/data?session_hash={session}", session).exchange((request, response) -> {
+			if (!response.getStatusCode().is2xxSuccessful()) {
+				throw new RestClientResponseException("Could not retrieve Gradio queue", response.getStatusCode(),
+						response.getStatusText(), response.getHeaders(), null, StandardCharsets.UTF_8);
+			}
+			try (var stream = new BufferedReader(new InputStreamReader(response.getBody(), StandardCharsets.UTF_8))) {
+				for (String line; (line = stream.readLine()) != null;) {
+					if (!line.startsWith("data: ")) continue;
+					var message = json.readTree(line.substring(6));
+					if (!event.equals(message.path("event_id").asText())) continue;
+					if (message.path("msg").asText().equals("process_completed")) {
+						if (!message.path("success").asBoolean()) throw new TaskFailed();
+						return assetUrl(message.path("output").path("data"));
+					}
+				}
+			}
+			return null;
+		});
+	}
+
+	private static String assetUrl(JsonNode result) {
+		var item = result.path(0);
+		var url = item.path("video").path("url").asText(item.path("url").asText(""));
+		if (!PlacePhotos.allowed(url, Set.of(HOST)) || !URI.create(url).getPath().startsWith("/gradio_api/file=")) {
+			throw new Rejected();
+		}
+		return url;
 	}
 	@Override
 	public void download(String locator, Path target) throws IOException {
