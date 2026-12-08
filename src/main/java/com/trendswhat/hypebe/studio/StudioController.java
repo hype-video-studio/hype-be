@@ -1,6 +1,7 @@
 package com.trendswhat.hypebe.studio;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
@@ -39,22 +40,20 @@ import static com.trendswhat.hypebe.studio.Studio.Status.*;
 @RequestMapping("/api/flows/{id}/studio")
 class StudioController {
 	record VideoRequest(boolean confirmed, String revision) {}
+	record RecoveryRequest(boolean providerConfirmedMissing, String revision) {}
+	record PhotoChoiceRequest(@jakarta.validation.constraints.NotBlank String revision) {}
 
 	private final StudioRepository jobs;
 	private final Users users;
-	private final ScriptGenerator writer;
-	private final MediaGenerator media;
-	private final MusicGenerator music;
+	private final StudioProviders providers;
 	private final StudioFiles files;
 	private final StudioReferences references;
 
-	StudioController(StudioRepository jobs, Users users, ScriptGenerator writer, MediaGenerator media, MusicGenerator music,
+	StudioController(StudioRepository jobs, Users users, StudioProviders providers,
 			StudioFiles files, StudioReferences references) {
 		this.jobs = jobs;
 		this.users = users;
-		this.writer = writer;
-		this.media = media;
-		this.music = music;
+		this.providers = providers;
 		this.files = files;
 		this.references = references;
 	}
@@ -70,8 +69,16 @@ class StudioController {
 		var owner = users.idForSubject(user.getSubject());
 		var job = load(id, owner);
 		if (job.status() == null || job.status() == SCRIPT_FAILED) {
-			if (!writer.available()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
-			jobs.requestScript(id, owner, selection);
+			var writer = providers.script();
+			if (writer == null || !writer.available()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+			if (job.prompt().length() > 2_000) throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
+			switch (jobs.requestScript(id, owner, selection, writer.id())) {
+				case LIMIT_REACHED -> throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
+				case MISSING -> throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+				default -> {
+					// The same project request can be replayed without claiming another daily slot.
+				}
+			}
 			job = load(id, owner);
 		}
 		return ResponseEntity.accepted().body(studioView(job));
@@ -93,6 +100,10 @@ class StudioController {
 			var change = edit.cuts().get(index);
 			var saved = job.script().cuts().get(index);
 			var place = change.place().strip();
+			if (!place.equals(saved.place()) && !place.contains(saved.place())
+					&& (change.scene().contains(saved.place()) || change.motion().contains(saved.place()))) {
+				throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
+			}
 			var photo = place.equals(saved.place()) ? saved.photo() : null;
 			var lyric = job.selection().audioMode() == Studio.AudioMode.VOCAL ? optionalText(change.lyric()) : null;
 			boolean connected = index > 0 && Objects.requireNonNullElse(change.continuePrevious(), saved.continuePrevious());
@@ -110,53 +121,71 @@ class StudioController {
 			@RequestBody VideoRequest request) {
 		var owner = users.idForSubject(user.getSubject());
 		var job = load(id, owner);
-		if (!request.confirmed() || job.script() == null) throw new ResponseStatusException(HttpStatus.CONFLICT);
-		if (request.revision() != null && !request.revision().equals(job.scriptRevision())) {
+		if (!request.confirmed() || request.revision() == null || job.script() == null) {
 			throw new ResponseStatusException(HttpStatus.CONFLICT);
 		}
-		if (job.status() == REVIEW || job.status() == VIDEO_FAILED) {
-			for (int index = 0; index < job.script().cuts().size(); index++) {
-				var photo = job.script().cuts().get(index).photo();
-				if (photo == null || !Files.isRegularFile(files.photo(id, index, photo))) {
-					throw new ResponseStatusException(HttpStatus.CONFLICT);
-				}
-			}
-			if (job.scriptEditable() && !references.complete(id, job.script())) {
+		if (job.status() == VIDEO_PENDING || job.status() == COMPLETE) {
+			return ResponseEntity.accepted().body(studioView(job));
+		}
+		if (job.status() != REVIEW && job.status() != VIDEO_FAILED) throw new ResponseStatusException(HttpStatus.CONFLICT);
+		var view = studioView(job);
+		if (!request.revision().equals(view.videoRevision())) throw new ResponseStatusException(HttpStatus.CONFLICT);
+		for (int index = 0; index < job.script().cuts().size(); index++) {
+			var photo = job.script().cuts().get(index).photo();
+			if (photo == null || !Files.isRegularFile(files.photo(id, index, photo))) {
 				throw new ResponseStatusException(HttpStatus.CONFLICT);
 			}
-			if (!media.available()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
-			boolean needsMusic = job.audioUpload() == null && job.selection().audioMode() != Studio.AudioMode.SILENT;
-			if (needsMusic && !music.available()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
-			if (needsMusic && job.selection().audioMode() == Studio.AudioMode.VOCAL
-					&& job.script().cuts().stream().noneMatch(cut -> cut.lyric() != null && !cut.lyric().isBlank())) {
-				throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
+		}
+		if (job.scriptEditable() && !references.complete(id, job.script())) {
+			throw new ResponseStatusException(HttpStatus.CONFLICT);
+		}
+		var assets = new ArrayList<>(job.assets().stream().filter(asset -> asset.segment() != null)
+				.map(Studio.Asset::retry).toList());
+		if (assets.isEmpty()) {
+			var media = providers.video();
+			if (media == null || !media.available()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+			if (view.videoPlan() == null) throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
+			for (var segment : view.videoPlan().segments()) assets.add(Studio.Asset.waiting(media.id(), segment));
+		}
+		if (job.audioUpload() == null && job.selection().audioMode() != Studio.AudioMode.SILENT) {
+			var track = job.assets().stream().filter(asset -> asset.segment() == null).findFirst().orElse(null);
+			if (track == null) {
+				var music = providers.music();
+				if (music == null || !music.available()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+				track = Studio.Asset.waiting(music.id(), null);
 			}
-			var assets = new ArrayList<Studio.Asset>();
-			job.assets().stream().filter(asset -> asset.segment() != null).forEach(assets::add);
-			if (assets.isEmpty()) {
-				try {
-					var segments = planSegments(job.script());
-					for (var segment : segments) assets.add(Studio.Asset.waiting(media.id(), segment));
-				} catch (IllegalArgumentException ex) {
-					throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
-				}
-			}
-			if (needsMusic) {
-				assets.add(job.assets().stream().filter(asset -> asset.segment() == null).findFirst()
-						.orElseGet(() -> Studio.Asset.waiting(music.id(), null)));
-			}
-			boolean accepted = jobs.requestVideo(job, owner, assets);
-			job = load(id, owner);
-			if (!accepted && (job.status() == REVIEW || job.status() == VIDEO_FAILED)) throw new ResponseStatusException(HttpStatus.CONFLICT);
+			assets.add(track.retry());
+		}
+		boolean accepted = jobs.requestVideo(job, owner, assets);
+		job = load(id, owner);
+		if (!accepted && job.status() != VIDEO_PENDING && job.status() != COMPLETE) {
+			throw new ResponseStatusException(HttpStatus.CONFLICT);
 		}
 		return ResponseEntity.accepted().body(studioView(job));
+	}
+
+	@PostMapping(value = "/video/recover", consumes = MediaType.APPLICATION_JSON_VALUE)
+	Studio.View restoreMissingSubmission(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user,
+			@RequestBody RecoveryRequest request) {
+		var owner = users.idForSubject(user.getSubject());
+		var job = load(id, owner);
+		if (job.status() != VIDEO_UNCERTAIN || !request.providerConfirmedMissing()
+				|| !java.util.Objects.equals(studioView(job).videoRevision(), request.revision())) {
+			throw new ResponseStatusException(HttpStatus.CONFLICT);
+		}
+		var assets = job.assets().stream().map(asset -> asset.status() == Studio.AssetStatus.SUBMITTING
+				? Studio.Asset.waiting(asset.provider(), asset.segment()) : asset).toList();
+		if (!jobs.updateRenderState(job, owner, VIDEO_FAILED, job.selection(), job.audioUpload(), assets)) {
+			throw new ResponseStatusException(HttpStatus.CONFLICT);
+		}
+		return studioView(load(id, owner));
 	}
 
 	@PutMapping(value = "/audio", consumes = {"audio/mpeg", MediaType.APPLICATION_OCTET_STREAM_VALUE})
 	Studio.View uploadAudio(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user, HttpServletRequest request) {
 		var owner = users.idForSubject(user.getSubject());
 		var job = load(id, owner);
-		requireReview(job);
+		requireAudioReview(job);
 		if (request.getContentLengthLong() > 20_000_000) throw new ResponseStatusException(HttpStatus.CONTENT_TOO_LARGE);
 		String upload;
 		try (var input = request.getInputStream()) {
@@ -167,7 +196,7 @@ class StudioController {
 			Thread.currentThread().interrupt();
 			throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
 		}
-		if (!jobs.updateAudio(job, owner, upload)) {
+		if (!replaceAudio(job, owner, upload, false)) {
 			files.removeAudio(id, upload);
 			throw new ResponseStatusException(HttpStatus.CONFLICT);
 		}
@@ -179,9 +208,9 @@ class StudioController {
 	Studio.View removeAudio(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user) {
 		var owner = users.idForSubject(user.getSubject());
 		var job = load(id, owner);
-		requireReview(job);
+		requireAudioReview(job);
 		if (job.audioUpload() != null) {
-			if (!jobs.updateAudio(job, owner, null)) throw new ResponseStatusException(HttpStatus.CONFLICT);
+			if (!replaceAudio(job, owner, null, false)) throw new ResponseStatusException(HttpStatus.CONFLICT);
 			files.removeAudio(id, job.audioUpload());
 		}
 		return studioView(load(id, owner));
@@ -194,8 +223,28 @@ class StudioController {
 		return file(files.audio(id, job.audioUpload()), MediaType.parseMediaType("audio/mpeg"));
 	}
 
-	private static void requireReview(Studio.Job job) {
-		if (job.status() != REVIEW && job.status() != VIDEO_FAILED) throw new ResponseStatusException(HttpStatus.CONFLICT);
+	@PostMapping(value = "/audio/silent", consumes = MediaType.APPLICATION_JSON_VALUE)
+	Studio.View muteAudio(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user) {
+		var owner = users.idForSubject(user.getSubject());
+		var job = load(id, owner);
+		requireAudioReview(job);
+		if (!replaceAudio(job, owner, null, true)) throw new ResponseStatusException(HttpStatus.CONFLICT);
+		files.removeAudio(id, job.audioUpload());
+		return studioView(load(id, owner));
+	}
+
+	private boolean replaceAudio(Studio.Job job, long owner, String upload, boolean mute) {
+		var selection = job.selection();
+		if (mute) selection = new Studio.Selection(selection.kind(), selection.title(), selection.hook(),
+				Studio.AudioMode.SILENT);
+		var assets = job.assets().stream()
+				.filter(asset -> asset.segment() != null || (!mute && upload == null)).toList();
+		var status = job.status() == VIDEO_UNCERTAIN ? VIDEO_FAILED : job.status();
+		return jobs.updateRenderState(job, owner, status, selection, upload, assets);
+	}
+
+	private static void requireAudioReview(Studio.Job job) {
+		if (!job.audioRecoverable()) throw new ResponseStatusException(HttpStatus.CONFLICT);
 	}
 
 	private static String optionalText(String text) {
@@ -208,6 +257,59 @@ class StudioController {
 		if (job.script() == null || index < 0 || index >= job.script().cuts().size()
 				|| job.script().cuts().get(index).photo() == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 		return file(files.photo(id, index, job.script().cuts().get(index).photo()), MediaType.IMAGE_JPEG);
+	}
+
+	@GetMapping("/photos/{index}/choices")
+	List<StudioReferences.Choice> photoChoices(@PathVariable UUID id, @PathVariable int index,
+			@AuthenticationPrincipal OidcUser user) {
+		var job = editablePhoto(id, user, index);
+		try {
+			return references.choices(job, index);
+		} catch (IOException ex) {
+			throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+		}
+	}
+
+	@GetMapping("/photos/{index}/choices/{choiceId}")
+	ResponseEntity<Resource> photoChoicePreview(@PathVariable UUID id, @PathVariable int index,
+			@PathVariable String choiceId, @AuthenticationPrincipal OidcUser user) {
+		var job = editablePhoto(id, user, index);
+		var choice = findChoice(job, index, choiceId);
+		return file(files.photo(id, index, choice.photo()), MediaType.IMAGE_JPEG);
+	}
+
+	@PutMapping(value = "/photos/{index}/choices/{choiceId}", consumes = MediaType.APPLICATION_JSON_VALUE)
+	Studio.View choosePhoto(@PathVariable UUID id, @PathVariable int index, @PathVariable String choiceId,
+			@AuthenticationPrincipal OidcUser user, @Valid @RequestBody PhotoChoiceRequest request) {
+		var job = editablePhoto(id, user, index);
+		if (!job.scriptRevision().equals(request.revision())) throw new ResponseStatusException(HttpStatus.CONFLICT);
+		var choice = findChoice(job, index, choiceId);
+		if (!choice.photo().contentHash().equals(files.photoFingerprint(id, index, choice.photo()))) {
+			throw new ResponseStatusException(HttpStatus.CONFLICT);
+		}
+		var cuts = new ArrayList<>(job.script().cuts());
+		cuts.set(index, cuts.get(index).withPhoto(choice.photo()));
+		var script = new Studio.Script(job.script().title(), job.script().musicStyle(), List.copyOf(cuts));
+		var owner = users.idForSubject(user.getSubject());
+		if (!jobs.updateScript(job, owner, script)) throw new ResponseStatusException(HttpStatus.CONFLICT);
+		return studioView(load(id, owner));
+	}
+
+	private Studio.Job editablePhoto(UUID id, OidcUser user, int index) {
+		var job = load(id, users.idForSubject(user.getSubject()));
+		if (!job.scriptEditable()) throw new ResponseStatusException(HttpStatus.CONFLICT);
+		if (index < 0 || index >= job.script().cuts().size()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+		return job;
+	}
+
+	private StudioReferences.Choice findChoice(Studio.Job job, int index, String choiceId) {
+		try {
+			var choice = references.choice(job, index, choiceId);
+			if (choice == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+			return choice;
+		} catch (IOException ex) {
+			throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+		}
 	}
 
 	@GetMapping("/video")
@@ -244,28 +346,41 @@ class StudioController {
 		return jobs.find(id, owner).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
 	}
 
-	private List<Studio.Segment> planSegments(Studio.Script script) {
-		return SegmentPlanner.plan(script.cuts(), media.minimumSeconds(), media.maximumSeconds(),
-				media.maximumReferences(), media.reusesImageReferences());
-	}
-
 	private Studio.View studioView(Studio.Job job) {
 		var submitted = job.assets().stream().filter(asset -> asset.segment() != null).toList();
+		var media = submitted.isEmpty() ? providers.video() : providers.video(submitted.getFirst().provider());
 		Studio.VideoPlan plan = null;
 		if (!submitted.isEmpty()) {
-			boolean currentModel = submitted.stream().allMatch(asset -> media.id().equals(asset.provider()));
-			var ready = (int) submitted.stream().filter(asset -> asset.status() == Studio.AssetStatus.READY).count();
-			plan = new Studio.VideoPlan(submitted.stream().map(Studio.Asset::segment).toList(),
+			int ready = (int) submitted.stream().filter(asset -> asset.status() == Studio.AssetStatus.READY).count();
+			var segments = submitted.stream().map(Studio.Asset::segment).toList();
+			plan = new Studio.VideoPlan(segments,
 					submitted.stream().map(Studio.Asset::status).toList(), ready,
-					currentModel ? media.maximumSeconds() : null, currentModel ? media.maximumReferences() : null);
-		} else if (job.script() != null && job.script().cuts().stream().noneMatch(cut -> cut.photo() == null)) {
+					media == null ? null : media.maximumSeconds(), media == null ? null : media.maximumReferences(),
+					continuityBreaks(job.script(), segments));
+		} else if (media != null && job.script() != null && job.script().cuts().stream().noneMatch(cut -> cut.photo() == null)) {
 			try {
-				plan = new Studio.VideoPlan(planSegments(job.script()), List.of(), 0, media.maximumSeconds(), media.maximumReferences());
+				var segments = SegmentPlanner.plan(job.script().cuts(), media.minimumSeconds(), media.maximumSeconds(),
+						media.maximumReferences(), media.reusesImageReferences());
+				plan = new Studio.VideoPlan(segments, List.of(), 0, media.maximumSeconds(),
+						media.maximumReferences(), continuityBreaks(job.script(), segments));
 			} catch (IllegalArgumentException ignored) {
 				// The selected model cannot cover this timeline with its current limits.
 			}
 		}
-		return job.view(plan);
+		var music = providers.music();
+		var videoId = submitted.isEmpty() ? media == null ? "" : media.id() : submitted.getFirst().provider();
+		var musicId = job.assets().stream().filter(asset -> asset.segment() == null).findFirst()
+				.map(Studio.Asset::provider).orElse(music == null ? "" : music.id());
+		String revision = job.script() == null ? null : Studio.digest(("%s\n%s\n%s\n%s\n%s\n%s".formatted(
+				job.scriptRevision(), job.selection().audioMode(), job.audioUpload(), videoId, musicId,
+				plan == null ? "" : plan.segments())).getBytes(StandardCharsets.UTF_8));
+		return job.view(plan, revision);
+	}
+
+	private static List<Integer> continuityBreaks(Studio.Script script, List<Studio.Segment> segments) {
+		return segments.stream().skip(1).map(Studio.Segment::startSecond).filter(second ->
+				script.cuts().stream().anyMatch(cut -> cut.startSecond() == second && cut.continuePrevious()
+						|| cut.startSecond() < second && second < cut.endSecond())).toList();
 	}
 
 	private static ResponseEntity<Resource> file(java.nio.file.Path path, MediaType type) {

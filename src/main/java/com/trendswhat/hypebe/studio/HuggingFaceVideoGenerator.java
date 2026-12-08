@@ -14,7 +14,6 @@ import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -25,7 +24,6 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 @Component
-@ConditionalOnProperty(name = "studio.media.provider", havingValue = "hf-ltx", matchIfMissing = true)
 class HuggingFaceVideoGenerator implements MediaGenerator {
 	static final String HOST = "lightricks-ltx-video-distilled.hf.space";
 	private static final String GENERATE = "/gradio_api/call/image_to_video";
@@ -76,6 +74,7 @@ class HuggingFaceVideoGenerator implements MediaGenerator {
 			if (!id.matches("[a-f0-9]{32}")) throw new IllegalStateException("Invalid Gradio event ID");
 			return id;
 		} catch (RestClientResponseException ex) {
+			if (ex.getStatusCode().value() == 429) throw new QueueFull(StudioHttp.retryAfter(ex));
 			if (ex.getStatusCode().is4xxClientError()) throw new Rejected();
 			throw ex;
 		}
@@ -84,12 +83,15 @@ class HuggingFaceVideoGenerator implements MediaGenerator {
 	@Override
 	public String result(String ticket) {
 		return api.get().uri(GENERATE + "/{id}", ticket).exchange((request, response) -> {
-			if (!response.getStatusCode().is2xxSuccessful()) throw new Rejected();
+			if (!response.getStatusCode().is2xxSuccessful()) {
+				throw new RestClientResponseException("Could not retrieve Gradio task", response.getStatusCode(),
+						response.getStatusText(), response.getHeaders(), null, StandardCharsets.UTF_8);
+			}
 			try (var stream = new BufferedReader(new InputStreamReader(response.getBody(), StandardCharsets.UTF_8))) {
 				String event = "";
 				for (String line; (line = stream.readLine()) != null;) {
 					if (line.startsWith("event: ")) event = line.substring(7);
-					if (line.startsWith("data: ") && event.equals("error")) throw new Rejected();
+					if (line.startsWith("data: ") && event.equals("error")) throw new TaskFailed();
 					if (line.startsWith("data: ") && event.equals("complete")) {
 						var item = json.readTree(line.substring(6)).path(0);
 						var url = item.path("video").path("url").asText(item.path("url").asText(""));

@@ -6,12 +6,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;
 
 @Component
-@ConditionalOnProperty(name = "studio.script.provider", havingValue = "openai", matchIfMissing = true)
 class OpenAiScriptGenerator implements ScriptGenerator {
 	private static final Logger log = LoggerFactory.getLogger(OpenAiScriptGenerator.class);
 	private final ChatClient chat;
@@ -25,6 +23,9 @@ class OpenAiScriptGenerator implements ScriptGenerator {
 		this.json = json;
 		this.available = !key.isBlank() && !key.equals("disabled") && isOfficialEndpoint(baseUrl);
 	}
+
+	@Override
+	public String id() { return "openai"; }
 
 	@Override
 	public boolean available() {

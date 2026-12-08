@@ -41,7 +41,16 @@ final class Studio {
 			@NotBlank @Size(max = 350) String scene, @NotBlank @Size(max = 550) String motion,
 			@Size(max = 100) String lyric, Boolean continuePrevious) {}
 
-	record Photo(String url, String sourceUrl, String credit, String license) {}
+	record Photo(String url, String sourceUrl, String credit, String license, String licenseUrl, Long placeId,
+			String contentHash) {
+		Photo(String url, String sourceUrl, String credit, String license) {
+			this(url, sourceUrl, credit, license, null, null, null);
+		}
+
+		Photo withHash(String hash) {
+			return new Photo(url, sourceUrl, credit, license, licenseUrl, placeId, hash);
+		}
+	}
 
 	record Cut(String title, String place, String scene, String motion, String lyric, Photo photo,
 			int startSecond, int endSecond, boolean continuePrevious) {
@@ -59,26 +68,49 @@ final class Studio {
 	record Script(String title, String musicStyle, List<Cut> cuts) {}
 
 	record VideoPlan(List<Segment> segments, List<AssetStatus> segmentStatuses, int readySegments,
-			Integer maximumSeconds, Integer maximumReferences) {}
+			Integer maximumSeconds, Integer maximumReferences, List<Integer> continuityBreaks) {}
 
 	record View(String prompt, Status status, Selection selection, Script script, String scriptRevision,
-			boolean scriptEditable, VideoPlan videoPlan,
-			int readyAssets, int totalAssets, boolean uploadedAudio, String errorCode) {}
+			String videoRevision, boolean scriptEditable, VideoPlan videoPlan,
+			int readyAssets, int totalAssets, boolean uploadedAudio, boolean audioRecoverable, String errorCode) {}
 
-	enum AssetStatus { WAITING, SUBMITTING, SUBMITTED, READY }
+	enum AssetStatus { WAITING, SUBMITTING, SUBMITTED, READY, FAILED }
 
-	record Asset(String provider, AssetStatus status, String remoteId, String url, Segment segment) {
+	record Asset(String provider, AssetStatus status, String remoteId, String url, Segment segment,
+			String contentHash, int retryCount, long submittedAt) {
 		static Asset waiting(String provider, Segment segment) {
-			return new Asset(provider, AssetStatus.WAITING, null, null, segment);
+			return new Asset(provider, AssetStatus.WAITING, null, null, segment, null, 0, 0);
 		}
 
 		Asset withStatus(AssetStatus status, String remoteId, String url) {
-			return new Asset(provider, status, remoteId, url, segment);
+			long submitted = status == AssetStatus.SUBMITTED && submittedAt == 0
+					? java.time.Instant.now().getEpochSecond() : submittedAt;
+			return new Asset(provider, status, remoteId, url, segment, null, 0, submitted);
+		}
+
+		Asset deferred() {
+			return new Asset(provider, status, remoteId, url, segment, contentHash, retryCount + 1, submittedAt);
+		}
+
+		Asset stored(String hash) {
+			return new Asset(provider, AssetStatus.READY, remoteId, null, segment, hash, 0, submittedAt);
+		}
+
+		Asset forPolling() {
+			long started = submittedAt == 0 ? java.time.Instant.now().getEpochSecond() : submittedAt;
+			return new Asset(provider, AssetStatus.SUBMITTED, remoteId, null, segment, contentHash, retryCount, started);
+		}
+
+		Asset retry() {
+			if (status == AssetStatus.FAILED) return waiting(provider, segment);
+			long started = status == AssetStatus.SUBMITTED ? java.time.Instant.now().getEpochSecond() : submittedAt;
+			return new Asset(provider, status, remoteId, url, segment, contentHash, 0, started);
 		}
 	}
 
 	record Job(UUID id, String prompt, Status status, Selection selection, Script script, List<Asset> assets,
-			String errorCode, String leaseToken, String audioUpload, String savedScript) {
+			String errorCode, String leaseToken, String audioUpload, String savedScript, String savedAssets,
+			String scriptProvider, String savedSelection) {
 		String scriptRevision() {
 			return savedScript == null ? null : digest(savedScript.getBytes(StandardCharsets.UTF_8));
 		}
@@ -88,9 +120,17 @@ final class Studio {
 					&& assets.stream().allMatch(asset -> asset.status() == AssetStatus.WAITING);
 		}
 
-		View view(VideoPlan videoPlan) {
-			return new View(prompt, status, selection, script, scriptRevision(), scriptEditable(), videoPlan,
-					(int) assets.stream().filter(asset -> asset.status() == AssetStatus.READY).count(), assets.size(), audioUpload != null, errorCode);
+		boolean audioRecoverable() {
+			return status == Status.REVIEW || status == Status.VIDEO_FAILED
+					|| (status == Status.VIDEO_UNCERTAIN
+					&& assets.stream().anyMatch(asset -> asset.status() == AssetStatus.SUBMITTING && asset.segment() == null)
+					&& assets.stream().noneMatch(asset -> asset.status() == AssetStatus.SUBMITTING && asset.segment() != null));
+		}
+
+		View view(VideoPlan videoPlan, String videoRevision) {
+			return new View(prompt, status, selection, script, scriptRevision(), videoRevision, scriptEditable(), videoPlan,
+					(int) assets.stream().filter(asset -> asset.status() == AssetStatus.READY).count(),
+					assets.size(), audioUpload != null, audioRecoverable(), errorCode);
 		}
 	}
 

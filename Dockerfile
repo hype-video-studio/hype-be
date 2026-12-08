@@ -7,7 +7,7 @@ RUN ./gradlew --no-daemon bootJar
 
 FROM eclipse-temurin:25-jre-noble
 RUN apt-get update \
-    && apt-get install --yes --no-install-recommends curl ffmpeg fonts-noto-cjk \
+    && apt-get install --yes --no-install-recommends curl ffmpeg fontconfig fonts-noto-cjk \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 ENV SPRING_PROFILES_ACTIVE=production

@@ -1,0 +1,45 @@
+package com.trendswhat.hypebe.studio;
+
+import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+
+@Component
+class StudioProviders {
+	private final Map<String, ScriptGenerator> scripts;
+	private final Map<String, MediaGenerator> videos;
+	private final Map<String, MusicGenerator> tracks;
+	private final String defaultScript;
+	private final String defaultVideo;
+	private final String defaultMusic;
+
+	StudioProviders(List<ScriptGenerator> scripts, List<MediaGenerator> videos, List<MusicGenerator> tracks,
+			@Value("${studio.script.provider:openai}") String defaultScript,
+			@Value("${studio.media.provider:hf-ltx}") String defaultVideo,
+			@Value("${studio.music.provider:ace-step}") String defaultMusic) {
+		this.scripts = byId(scripts, ScriptGenerator::id);
+		this.videos = byId(videos, MediaGenerator::id);
+		this.tracks = byId(tracks, MusicGenerator::id);
+		this.defaultScript = defaultScript;
+		this.defaultVideo = "agnes".equals(defaultVideo) ? AgnesVideoGenerator.ID : defaultVideo;
+		this.defaultMusic = defaultMusic;
+	}
+
+	ScriptGenerator script() { return scripts.get(defaultScript); }
+	ScriptGenerator script(String id) { return id == null ? script() : scripts.get(id); }
+	MediaGenerator video() { return videos.get(defaultVideo); }
+	MusicGenerator music() { return tracks.get(defaultMusic); }
+	MediaGenerator video(String id) { return videos.get(id); }
+
+	GenerationProvider forAsset(Studio.Asset asset) {
+		return asset.segment() == null ? tracks.get(asset.provider()) : video(asset.provider());
+	}
+
+	private static <T> Map<String, T> byId(List<T> adapters, Function<T, String> id) {
+		return adapters.stream().collect(Collectors.toUnmodifiableMap(id, Function.identity()));
+	}
+}

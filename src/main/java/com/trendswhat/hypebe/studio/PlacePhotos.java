@@ -23,7 +23,7 @@ import tools.jackson.databind.ObjectMapper;
 
 @Component
 class PlacePhotos {
-	private static final String TOUR_SOURCE = "https://www.data.go.kr/data/15101578/openapi.do";
+	private static final String TOUR_LICENSE = "https://www.kogl.or.kr/info/licenseType1.do";
 	private static final Set<String> TOUR_HOSTS = Set.of("tong.visitkorea.or.kr");
 	private static final Set<String> WIKI_HOSTS = Set.of("upload.wikimedia.org", "thumb.wikimedia.org");
 	private static final Set<String> COMMONS_LICENSES = Set.of("cc-by-3.0", "cc-by-4.0", "cc-zero", "cc0");
@@ -41,14 +41,11 @@ class PlacePhotos {
 
 	Stream<Studio.Photo> candidates(String place) {
 		var local = snapshot(place);
-		var resolvedName = local.place();
-		return Stream.<Supplier<List<Studio.Photo>>>of(local::photos, () -> tourApi(resolvedName),
-				() -> commons(resolvedName)).flatMap(source -> source.get().stream()).distinct();
+		return Stream.<Supplier<List<Studio.Photo>>>of(() -> local, () -> tourApi(place),
+				() -> commons(place)).flatMap(source -> source.get().stream()).distinct();
 	}
 
-	private record Snapshot(String place, List<Studio.Photo> photos) {}
-
-	private Snapshot snapshot(String place) {
+	private List<Studio.Photo> snapshot(String place) {
 		var matches = snapshotMatches(normalized(place), "");
 		var exact = matches.size() == 1 ? matches.getFirst() : List.<Studio.Photo>of();
 		var parts = place.strip().split("\\s+", 2);
@@ -57,27 +54,28 @@ class PlacePhotos {
 					+ "(특별자치시|특별자치도|특별시|광역시|시|군|구|도)?([[:space:]]|$)";
 			var regional = snapshotMatches(normalized(parts[1]), region);
 			if (regional.size() == 1) {
-				return new Snapshot(parts[1], Stream.concat(exact.stream(), regional.getFirst().stream()).distinct().toList());
+				return regional.getFirst();
 			}
 		}
-		return new Snapshot(place, exact);
+		return exact;
 	}
 
 	private List<List<Studio.Photo>> snapshotMatches(String name, String region) {
 		return db.sql("""
-				SELECT image_url, image_license, images FROM tourism_places
+				SELECT content_id, image_url, image_license, images FROM tourism_places
 				WHERE REPLACE(title, ' ', '') = :name
 					AND (:region = '' OR REGEXP_LIKE(COALESCE(address, ''), :region))
 				ORDER BY content_id LIMIT 2
-				""").param("name", name).param("region", region).query((row, index) -> {
-			List<Studio.Photo> photos = new ArrayList<>();
-			if ("Type1".equals(row.getString("image_license"))) {
-				tourPhoto(row.getString("image_url")).ifPresent(photos::add);
-			}
-			var extra = row.getString("images");
-			if (extra != null) photos.addAll(tourDetails(json.readTree(extra)));
-			return photos;
-		}).list();
+				""").param("name", name).param("region", region).query(this::tourRow).list();
+	}
+
+	private List<Studio.Photo> tourRow(java.sql.ResultSet row, int index) throws java.sql.SQLException {
+		long id = row.getLong("content_id");
+		List<Studio.Photo> photos = new ArrayList<>();
+		if ("Type1".equals(row.getString("image_license"))) tourPhoto(row.getString("image_url"), id).ifPresent(photos::add);
+		var extra = row.getString("images");
+		if (extra != null) photos.addAll(tourDetails(json.readTree(extra), id));
+		return photos;
 	}
 
 	private List<Studio.Photo> tourApi(String place) {
@@ -89,12 +87,13 @@ class PlacePhotos {
 			}
 			if (results.size() != 1) return List.of();
 			var match = results.getFirst();
+			long id = match.path("contentid").asLong(0);
+			if (id <= 0) return List.of();
 			var photos = new ArrayList<Studio.Photo>();
 			if ("Type1".equals(match.path("cpyrhtDivCd").asText(""))) {
-				tourPhoto(match.path("firstimage").asText("")).ifPresent(photos::add);
+				tourPhoto(match.path("firstimage").asText(""), id).ifPresent(photos::add);
 			}
-			var id = match.path("contentid").asText("");
-			if (id.matches("[0-9]+")) photos.addAll(tourDetails(tourItems("detailImage2", "contentId", id)));
+			photos.addAll(tourDetails(tourItems("detailImage2", "contentId", Long.toString(id)), id));
 			return photos;
 		} catch (RestClientException ignored) {
 			return List.of();
@@ -112,11 +111,11 @@ class PlacePhotos {
 		return response.path("response").path("body").path("items").path("item");
 	}
 
-	private static List<Studio.Photo> tourDetails(JsonNode results) {
+	private static List<Studio.Photo> tourDetails(JsonNode results, long id) {
 		var photos = new ArrayList<Studio.Photo>();
 		for (var photo : results) {
 			if ("Type1".equals(photo.path("cpyrhtDivCd").asText(""))) {
-				tourPhoto(photo.path("originimgurl").asText("")).ifPresent(photos::add);
+				tourPhoto(photo.path("originimgurl").asText(""), id).ifPresent(photos::add);
 			}
 		}
 		return photos;
@@ -213,7 +212,12 @@ class PlacePhotos {
 		if (!COMMONS_LICENSES.contains(license) || author.isBlank() || author.length() > 100
 				|| !Set.of("image/jpeg", "image/png").contains(mime) || !allowed(image, WIKI_HOSTS)
 				|| !allowed(source, Set.of("commons.wikimedia.org"))) return Optional.empty();
-		return Optional.of(new Studio.Photo(image, source, author, value(metadata, "LicenseShortName")));
+		var licenseUrl = switch (license) {
+			case "cc-by-3.0" -> "https://creativecommons.org/licenses/by/3.0/";
+			case "cc-by-4.0" -> "https://creativecommons.org/licenses/by/4.0/";
+			default -> "https://creativecommons.org/publicdomain/zero/1.0/";
+		};
+		return Optional.of(new Studio.Photo(image, source, author, value(metadata, "LicenseShortName"), licenseUrl, null, null));
 	}
 
 	private JsonNode wikipediaPage(String host, String place) {
@@ -233,11 +237,11 @@ class PlacePhotos {
 		return data.path("query").path("pages").path(0);
 	}
 
-	private static Optional<Studio.Photo> tourPhoto(String url) {
+	private static Optional<Studio.Photo> tourPhoto(String url, long id) {
 		if (url == null || url.isBlank()) return Optional.empty();
 		var https = url.replaceFirst("^http://", "https://");
 		return allowed(https, TOUR_HOSTS)
-				? Optional.of(new Studio.Photo(https, TOUR_SOURCE, "한국관광공사", "공공누리 제1유형"))
+				? Optional.of(new Studio.Photo(https, https, "한국관광공사", "공공누리 제1유형", TOUR_LICENSE, id, null))
 				: Optional.empty();
 	}
 

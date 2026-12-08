@@ -37,7 +37,10 @@ class SecurityConfiguration {
 				// cross-site POSTs from sending the session cookie.
 				.csrf(csrf -> csrf
 						.ignoringRequestMatchers("/api/auth/logout", "/api/flows",
-								"/api/flows/{id}/studio/script", "/api/flows/{id}/studio/video", "/api/flows/{id}/studio/audio")
+								"/api/flows/{id}/studio/script", "/api/flows/{id}/studio/video", "/api/flows/{id}/studio/audio",
+								"/api/flows/{id}/studio/video/recover", "/api/flows/{id}/studio/audio/silent")
+						.ignoringRequestMatchers(PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.PUT,
+								"/api/flows/{id}/studio/photos/{index}/choices/{choiceId}"))
 						.ignoringRequestMatchers(PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.DELETE, "/api/flows/{id}")))
 				.logout(logout -> logout
 						.logoutUrl("/api/auth/logout")

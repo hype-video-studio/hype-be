@@ -14,6 +14,9 @@ import tools.jackson.databind.ObjectMapper;
 
 @Repository
 class StudioRepository {
+	enum ScriptRequest { QUEUED, ALREADY_QUEUED, LIMIT_REACHED, MISSING }
+
+	private static final int DAILY_SCRIPT_LIMIT = 20;
 	private static final TypeReference<List<Studio.Asset>> ASSETS = new TypeReference<>() {};
 	private final JdbcClient db;
 	private final ObjectMapper json;
@@ -31,34 +34,53 @@ class StudioRepository {
 	}
 
 	@Transactional
-	void requestScript(UUID id, long owner, Studio.Selection selection) {
+	ScriptRequest requestScript(UUID id, long owner, Studio.Selection selection, String provider) {
+		var locked = db.sql("""
+				SELECT id FROM flow WHERE id = :id AND user_id = :owner AND deleted_at IS NULL FOR UPDATE
+				""").param("id", id.toString()).param("owner", owner).query(String.class).optional();
+		if (locked.isEmpty()) return ScriptRequest.MISSING;
+		var status = find(id, owner).orElseThrow().status();
+		if (status != null && status != Studio.Status.SCRIPT_FAILED) return ScriptRequest.ALREADY_QUEUED;
 		db.sql("""
-				INSERT INTO flow_studio (flow_id, status, selection)
-				SELECT id, 'SCRIPT_PENDING', :selection FROM flow
-				WHERE id = :id AND user_id = :owner AND deleted_at IS NULL
-				ON DUPLICATE KEY UPDATE flow_id = flow_studio.flow_id
-				""").param("id", id.toString()).param("owner", owner)
-				.param("selection", json.writeValueAsString(selection)).update();
+				INSERT INTO studio_script_usage (owner_id, usage_day) VALUES (:owner, UTC_DATE())
+				ON DUPLICATE KEY UPDATE request_count = request_count
+				""").param("owner", owner).update();
+		int counted = db.sql("""
+				UPDATE studio_script_usage SET request_count = request_count + 1
+				WHERE owner_id = :owner AND usage_day = UTC_DATE() AND request_count < :limit
+				""").param("owner", owner).param("limit", DAILY_SCRIPT_LIMIT).update();
+		if (counted != 1) return ScriptRequest.LIMIT_REACHED;
 		db.sql("""
-				UPDATE flow_studio s JOIN flow f ON s.flow_id = f.id
-				SET s.selection = :selection, s.status = 'SCRIPT_PENDING', s.next_run = CURRENT_TIMESTAMP(6),
-				    s.error_code = NULL, s.lease_until = NULL, s.lease_token = NULL
-				WHERE s.flow_id = :id AND f.user_id = :owner AND f.deleted_at IS NULL AND s.status = 'SCRIPT_FAILED'
-				""").param("id", id.toString()).param("owner", owner)
+				INSERT INTO flow_studio (flow_id, status, selection, script_provider)
+				VALUES (:id, 'SCRIPT_PENDING', :selection, :provider)
+				ON DUPLICATE KEY UPDATE selection = :selection, script_provider = :provider, status = 'SCRIPT_PENDING',
+				    next_run = CURRENT_TIMESTAMP(6), error_code = NULL, lease_until = NULL, lease_token = NULL
+				""").param("id", id.toString()).param("provider", provider)
 				.param("selection", json.writeValueAsString(selection)).update();
+		return ScriptRequest.QUEUED;
 	}
 
 	boolean requestVideo(Studio.Job job, long owner, List<Studio.Asset> assets) {
+		return updateRenderState(job, owner, Studio.Status.VIDEO_PENDING, job.selection(), job.audioUpload(), assets);
+	}
+
+	boolean updateRenderState(Studio.Job job, long owner, Studio.Status status, Studio.Selection selection,
+			String upload, List<Studio.Asset> assets) {
 		return db.sql("""
 				UPDATE flow_studio s JOIN flow f ON s.flow_id = f.id
-				SET s.status = 'VIDEO_PENDING', s.assets = :assets, s.next_run = CURRENT_TIMESTAMP(6),
+				SET s.status = :nextStatus, s.assets = :assets, s.audio_upload = :upload, s.selection = :selection,
+				    s.next_run = CURRENT_TIMESTAMP(6),
 				    s.error_code = NULL, s.lease_until = NULL, s.lease_token = NULL
 				WHERE s.flow_id = :id AND f.user_id = :owner AND f.deleted_at IS NULL
-				  AND s.status = :status AND s.audio_upload <=> :upload
-				  AND s.script = CAST(:previous AS JSON)
+				  AND s.status = :status AND s.audio_upload <=> :oldUpload
+				  AND s.script = CAST(:previous AS JSON) AND s.assets <=> CAST(:oldAssets AS JSON)
+				  AND s.selection = CAST(:oldSelection AS JSON)
 				""").param("id", job.id().toString()).param("owner", owner)
-				.param("previous", job.savedScript())
-				.param("status", job.status().name()).param("upload", job.audioUpload()).param("assets", json.writeValueAsString(assets)).update() == 1;
+				.param("previous", job.savedScript()).param("oldAssets", job.savedAssets())
+				.param("oldSelection", job.savedSelection())
+				.param("selection", json.writeValueAsString(selection)).param("nextStatus", status.name())
+				.param("status", job.status().name()).param("oldUpload", job.audioUpload()).param("upload", upload)
+				.param("assets", assets.isEmpty() ? null : json.writeValueAsString(assets)).update() == 1;
 	}
 
 	boolean updateScript(Studio.Job job, long owner, Studio.Script script) {
@@ -68,19 +90,8 @@ class StudioRepository {
 				WHERE s.flow_id = :id AND f.user_id = :owner AND f.deleted_at IS NULL AND s.status = :status
 				  AND s.script = CAST(:previous AS JSON) AND s.assets <=> CAST(:assets AS JSON)
 				""").param("script", json.writeValueAsString(script)).param("previous", job.savedScript())
-				.param("assets", job.assets().isEmpty() ? null : json.writeValueAsString(job.assets()))
+				.param("assets", job.savedAssets())
 				.param("id", job.id().toString()).param("owner", owner).param("status", job.status().name()).update() == 1;
-	}
-
-	boolean updateAudio(Studio.Job job, long owner, String upload) {
-		return db.sql("""
-				UPDATE flow_studio s JOIN flow f ON s.flow_id = f.id
-				SET s.audio_upload = :upload
-				WHERE s.flow_id = :id AND f.user_id = :owner AND f.deleted_at IS NULL
-				  AND s.status IN ('REVIEW', 'VIDEO_FAILED')
-				  AND s.audio_upload <=> :previous
-				""").param("upload", upload).param("id", job.id().toString())
-				.param("owner", owner).param("previous", job.audioUpload()).update() == 1;
 	}
 
 	Optional<Studio.Job> claim() {
@@ -126,6 +137,16 @@ class StudioRepository {
 				.param("token", job.leaseToken()).update() == 1;
 	}
 
+	boolean beginScriptSubmission(Studio.Job job) {
+		return db.sql("""
+				UPDATE flow_studio s JOIN flow f ON f.id = s.flow_id
+				SET s.error_code = 'SCRIPT_SUBMITTING'
+				WHERE s.flow_id = :id AND f.deleted_at IS NULL AND s.status = 'SCRIPT_PENDING' AND s.script IS NULL
+				  AND s.lease_token = :token AND s.lease_until >= CURRENT_TIMESTAMP(6)
+				  AND (s.error_code IS NULL OR s.error_code <> 'SCRIPT_SUBMITTING')
+				""").param("id", job.id().toString()).param("token", job.leaseToken()).update() == 1;
+	}
+
 	void finish(Studio.Job job, Studio.Status status, Studio.Script script, String error, int delaySeconds) {
 		db.sql("""
 				UPDATE flow_studio s JOIN flow f ON f.id = s.flow_id
@@ -149,6 +170,7 @@ class StudioRepository {
 				selection == null ? null : json.readValue(selection, Studio.Selection.class),
 				script == null ? null : json.readValue(script, Studio.Script.class),
 				assets == null ? List.of() : json.readValue(assets, ASSETS),
-				row.getString("error_code"), row.getString("lease_token"), row.getString("audio_upload"), script);
+				row.getString("error_code"), row.getString("lease_token"), row.getString("audio_upload"), script, assets,
+				row.getString("script_provider"), selection);
 	}
 }

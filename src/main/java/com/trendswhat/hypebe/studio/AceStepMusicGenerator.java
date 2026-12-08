@@ -10,7 +10,6 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
@@ -19,7 +18,6 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 @Component
-@ConditionalOnProperty(name = "studio.music.provider", havingValue = "ace-step", matchIfMissing = true)
 class AceStepMusicGenerator implements MusicGenerator {
 	private final URI base;
 	private final RestClient api;
@@ -43,12 +41,14 @@ class AceStepMusicGenerator implements MusicGenerator {
 	@Override
 	public String submit(Studio.Script script, Studio.AudioMode mode) {
 		boolean vocal = mode == Studio.AudioMode.VOCAL;
-		var lyrics = vocal ? "[Verse]\n" + script.cuts().stream().map(Studio.Cut::lyric)
-				.filter(Objects::nonNull)
-				.collect(Collectors.joining("\n")) : "[Instrumental]";
+		var lyricsLines = script.cuts().stream().map(Studio.Cut::lyric)
+				.filter(line -> line != null && !line.isBlank()).collect(Collectors.joining("\n"));
+		boolean wordless = vocal && lyricsLines.isBlank();
+		var lyrics = vocal ? "[Verse]\n" + (wordless ? "아아, 라라라\n음음, 라라라" : lyricsLines) : "[Instrumental]";
 		var style = Objects.requireNonNullElse(script.musicStyle(), "Cinematic travel soundtrack");
 		var prompt = style + (vocal
-				? ". Clear natural Korean singing, begin vocals promptly."
+				? (wordless ? ". Wordless humming and vocalise, soft open vowels, no spoken words."
+					: ". Clear natural Korean singing, begin vocals promptly.")
 				: ". Instrumental background music only, no singing, humming or spoken voice.");
 		var result = post("release_task", Map.ofEntries(
 				Map.entry("prompt", prompt), Map.entry("lyrics", lyrics),
@@ -69,7 +69,7 @@ class AceStepMusicGenerator implements MusicGenerator {
 				if (!path.startsWith("/v1/audio?")) throw new MediaGenerator.Rejected();
 				yield base.resolve("v1/audio?" + path.substring("/v1/audio?".length())).toString();
 			}
-			case 2 -> throw new MediaGenerator.Rejected();
+			case 2 -> throw new MediaGenerator.TaskFailed();
 			default -> throw new IllegalStateException("Unexpected ACE-Step status");
 		};
 	}
@@ -94,6 +94,7 @@ class AceStepMusicGenerator implements MusicGenerator {
 			if (response.path("code").asInt(500) != 200) throw new IllegalStateException("ACE-Step request failed");
 			return response.path("data");
 		} catch (RestClientResponseException ex) {
+			if (ex.getStatusCode().value() == 429) throw new MediaGenerator.QueueFull(StudioHttp.retryAfter(ex));
 			if (ex.getStatusCode().is4xxClientError()) throw new MediaGenerator.Rejected();
 			throw ex;
 		}

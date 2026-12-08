@@ -13,7 +13,6 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
@@ -21,29 +20,34 @@ import org.springframework.web.client.RestClientResponseException;
 import tools.jackson.databind.JsonNode;
 
 @Component
-@ConditionalOnProperty(name = "studio.media.provider", havingValue = "agnes")
 class AgnesVideoGenerator implements MediaGenerator {
-	private static final String MODEL = "agnes-video-2.5-flash";
+	static final String ID = "agnes-video-2.5-flash";
+	private static final String MODEL = ID;
 	private static final String TRIAL_TERMS = "https://agnes-ai.com/en/docs/agnes-video-25-flash.md";
 	private static final Pattern FREE_TRIAL_PRICE = Pattern.compile("Angel User Trial Price\\s+`\\$0(?:\\.0+)?\\s*/\\s*second`");
 	private static final Set<String> ASSET_HOSTS = Set.of("platform-outputs.agnes-ai.space");
 	private final RestClient api;
 	private final RestClient files = StudioHttp.client(Duration.ofSeconds(45)).build();
 	private final boolean available;
+	private final boolean configured;
 
 	AgnesVideoGenerator(@Value("${studio.agnes.key}") String key,
 			@Value("${studio.agnes.free-trial-confirmed}") boolean freeTrialConfirmed) {
 		var keyKind = key.toLowerCase(Locale.ROOT);
-		available = !key.isBlank() && freeTrialConfirmed && !keyKind.startsWith("apk-") && !keyKind.startsWith("cpk-");
+		configured = !key.isBlank();
+		available = configured && freeTrialConfirmed && !keyKind.startsWith("apk-") && !keyKind.startsWith("cpk-");
 		api = StudioHttp.client(Duration.ofSeconds(25)).baseUrl("https://apihub.agnes-ai.com")
 				.defaultHeader("Authorization", "Bearer " + key).build();
 	}
 
 	@Override
-	public String id() { return "agnes-video-2.5-flash"; }
+	public String id() { return ID; }
 
 	@Override
 	public boolean available() { return available; }
+
+	@Override
+	public boolean canRead() { return configured; }
 
 	@Override
 	public int minimumSeconds() { return 4; }
@@ -69,7 +73,7 @@ class AgnesVideoGenerator implements MediaGenerator {
 			return ticket;
 		} catch (RestClientResponseException ex) {
 			if (ex.getStatusCode().value() == 429 || (ex.getStatusCode().value() == 503
-					&& ex.getResponseBodyAsString().contains("video_queue_full"))) throw new QueueFull();
+					&& ex.getResponseBodyAsString().contains("video_queue_full"))) throw new QueueFull(StudioHttp.retryAfter(ex));
 			if (ex.getStatusCode().is4xxClientError()) throw new Rejected();
 			throw ex;
 		}
@@ -119,7 +123,7 @@ class AgnesVideoGenerator implements MediaGenerator {
 				if (!PlacePhotos.allowed(url, ASSET_HOSTS)) throw new Rejected();
 				yield url;
 			}
-			case "failed", "cancelled" -> throw new Rejected();
+			case "failed", "cancelled" -> throw new TaskFailed();
 			default -> throw new IllegalStateException("Unexpected Agnes video status");
 		};
 	}

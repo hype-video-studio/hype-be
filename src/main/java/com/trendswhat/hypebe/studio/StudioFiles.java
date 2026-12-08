@@ -1,14 +1,18 @@
 package com.trendswhat.hypebe.studio;
 
 import java.awt.Color;
+import java.awt.Font;
+import java.awt.FontFormatException;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.security.DigestInputStream;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -27,27 +31,26 @@ class StudioFiles {
 			.defaultHeader("User-Agent", "HypeStudio/1.0 (contact@trendswhat.com)").build();
 	private final Path root = Path.of("build", "studio-media").toAbsolutePath();
 
-	private Path legacyPhoto(UUID flow, int index) {
-		return root.resolve(flow.toString()).resolve("photo-" + index + ".jpg");
-	}
-
 	private Path cachedPhoto(UUID flow, Studio.Photo photo) {
 		var key = Studio.digest(photo.url().getBytes(StandardCharsets.UTF_8));
 		return root.resolve(flow.toString()).resolve("reference-" + key + ".jpg");
 	}
 
 	Path photo(UUID flow, int index, Studio.Photo photo) {
-		var cached = cachedPhoto(flow, photo);
-		return Files.isRegularFile(cached) ? cached : legacyPhoto(flow, index);
+		return cachedPhoto(flow, photo);
 	}
 
 	String photoFingerprint(UUID flow, int index, Studio.Photo photo) {
 		try {
 			var path = photo(flow, index, photo);
-			return Files.isRegularFile(path) ? Studio.digest(Files.readAllBytes(path)) : null;
+			return Files.isRegularFile(path) ? fingerprint(path) : null;
 		} catch (IOException ex) {
 			return null;
 		}
+	}
+
+	Path photoChoices(UUID flow, String revision, int index) {
+		return root.resolve(flow.toString()).resolve("choices-" + revision + "-" + index + ".json");
 	}
 
 	Path video(UUID flow) {
@@ -118,21 +121,74 @@ class StudioFiles {
 		}
 	}
 
-	void assemble(Studio.Job job, List<Studio.Asset> assets, MediaGenerator video, MusicGenerator music) throws IOException, InterruptedException {
+	private Path generatedAsset(UUID flow, Studio.Asset asset) {
+		var key = Studio.digest((asset.provider() + "\n" + asset.remoteId()).getBytes(StandardCharsets.UTF_8));
+		return root.resolve(flow.toString()).resolve("generated-" + key);
+	}
+
+	boolean hasStoredAsset(UUID flow, Studio.Asset asset) throws IOException {
+		return asset.contentHash() != null && asset.contentHash().equals(storedHash(flow, asset));
+	}
+
+	String storedHash(UUID flow, Studio.Asset asset) throws IOException {
+		if (asset.remoteId() == null) return null;
+		var cached = generatedAsset(flow, asset);
+		return Files.isRegularFile(cached) ? fingerprint(cached) : null;
+	}
+
+	String storeAsset(UUID flow, Studio.Asset asset, String locator, GenerationProvider adapter)
+			throws IOException, InterruptedException {
+		var target = generatedAsset(flow, asset);
+		Files.createDirectories(target.getParent());
+		var work = Files.createTempDirectory(target.getParent(), "asset-");
+		try {
+			var payload = work.resolve("media");
+			adapter.download(locator, payload);
+			String stream = asset.segment() == null ? "audio" : "video";
+			run(work, List.of("ffprobe", "-v", "error", "-show_entries", "stream=codec_type",
+					"-of", "csv=p=0", "media"), 15);
+			if (Files.readString(work.resolve("process.out")).lines().noneMatch(stream::equals)) {
+				throw new IOException("Missing generated " + stream + " stream");
+			}
+			var hash = fingerprint(payload);
+			Files.move(payload, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+			return hash;
+		} finally {
+			clear(work);
+		}
+	}
+
+	private static String fingerprint(Path path) throws IOException {
+		try (var input = new DigestInputStream(Files.newInputStream(path),
+				java.security.MessageDigest.getInstance("SHA-256"))) {
+			input.transferTo(OutputStream.nullOutputStream());
+			return java.util.HexFormat.of().formatHex(input.getMessageDigest().digest());
+		} catch (java.security.NoSuchAlgorithmException ex) {
+			throw new IllegalStateException(ex);
+		}
+	}
+
+	void assemble(Studio.Job job, List<Studio.Asset> assets) throws IOException, InterruptedException {
 		var output = video(job.id());
-		if (Files.isRegularFile(output) && Files.size(output) > 0) return;
 		var work = Files.createTempDirectory(output.getParent(), "render-");
 		try {
-			var command = new ArrayList<>(List.of("ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y"));
 			var clips = assets.stream().filter(asset -> asset.segment() != null).toList();
+			boolean hasAudio = assets.size() > clips.size() || job.audioUpload() != null;
+			if (Files.isRegularFile(output)) {
+				try {
+					validateOutput(work, output, hasAudio);
+					return;
+				} catch (IOException ignored) {
+					// Keep the old file until a complete replacement has passed validation.
+				}
+			}
+			var command = new ArrayList<>(List.of("ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y"));
+			prepareCreditFont(work);
 			for (int index = 0; index < assets.size(); index++) {
 				var asset = assets.get(index);
-				var name = "asset-" + index;
-				if (asset.segment() != null) video.download(asset.url(), work.resolve(name));
-				else music.download(asset.url(), work.resolve(name));
-				command.addAll(List.of("-threads", "2", "-i", name));
+				if (!hasStoredAsset(job.id(), asset)) throw new IOException("Generated asset is missing or changed");
+				command.addAll(List.of("-threads", "2", "-i", generatedAsset(job.id(), asset).toString()));
 			}
-			boolean hasAudio = assets.size() > clips.size() || job.audioUpload() != null;
 			if (job.audioUpload() != null) command.addAll(List.of("-i", audio(job.id(), job.audioUpload()).toString()));
 			var filter = new StringBuilder();
 			var concatenation = new StringBuilder();
@@ -149,8 +205,9 @@ class StudioFiles {
 					var label = photo.credit() + " / " + photo.license() + " / AI 영상화";
 					var creditFile = "credit-" + index + "-" + shot.cutIndex() + ".txt";
 					Files.writeString(work.resolve(creditFile), label);
-					credits.add(label + " " + photo.sourceUrl() + " " + photo.url());
-					filter.append(",drawtext=font='Noto Sans CJK KR':textfile=").append(creditFile)
+				credits.add(label + " " + photo.sourceUrl() + " " + photo.url()
+						+ (photo.licenseUrl() == null ? "" : " " + photo.licenseUrl()));
+				filter.append(",drawtext=fontfile=credits-font.ttc:textfile=").append(creditFile)
 							.append(":expansion=none:fontcolor=white:fontsize=22:box=1:boxcolor=black@0.72")
 							.append(":boxborderw=7:x=20:y=h-th-28:enable='gte(t,").append(shot.startSecond())
 							.append(")*lt(t,").append(shot.endSecond()).append(")'");
@@ -167,18 +224,56 @@ class StudioFiles {
 			command.addAll(List.of("-c:v", "libx264", "-threads:v", "2", "-preset", "veryfast", "-pix_fmt", "yuv420p",
 					"-movflags", "+faststart", "-metadata", "comment=" + String.join(" | ", credits), "video.mp4"));
 			run(work, command, 180);
-			run(work, List.of("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
-					"stream=duration", "-of", "csv=p=0", "video.mp4"), 10);
-			double duration = Double.parseDouble(Files.readString(work.resolve("process.out")).strip());
-			double expected = Studio.TOTAL_SECONDS;
-			if (!Double.isFinite(duration) || Math.abs(duration - expected) > 0.1) {
-				throw new IOException("Unexpected video duration");
-			}
-			Files.move(work.resolve("video.mp4"), output, StandardCopyOption.ATOMIC_MOVE);
+			validateOutput(work, work.resolve("video.mp4"), hasAudio);
+			Files.move(work.resolve("video.mp4"), output, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
 
 		} finally {
 			clear(work);
 		}
+	}
+
+	private static void validateOutput(Path work, Path video, boolean hasAudio) throws IOException, InterruptedException {
+		run(work, List.of("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+				"stream=codec_name,width,height,r_frame_rate,nb_frames,duration", "-of", "default=noprint_wrappers=1",
+				video.toString()), 12);
+		var fields = Files.readAllLines(work.resolve("process.out"));
+		if (!fields.containsAll(List.of("codec_name=h264", "width=720", "height=1280", "r_frame_rate=24/1",
+				"nb_frames=" + (Studio.TOTAL_SECONDS * 24))) || !durationMatches(fields)) {
+			throw new IOException("Unexpected video format or duration");
+		}
+		run(work, List.of("ffprobe", "-v", "error", "-select_streams", "a", "-show_entries",
+				"stream=codec_name,duration", "-of", "default=noprint_wrappers=1", video.toString()), 12);
+		var audio = Files.readAllLines(work.resolve("process.out"));
+		if (hasAudio ? !audio.contains("codec_name=aac") || !durationMatches(audio) : !audio.isEmpty()) {
+			throw new IOException("Unexpected video audio stream");
+		}
+	}
+
+	private static boolean durationMatches(List<String> fields) {
+		for (var field : fields) {
+			if (!field.startsWith("duration=")) continue;
+			try {
+				double length = Double.parseDouble(field.substring("duration=".length()));
+				return Double.isFinite(length) && Math.abs(length - Studio.TOTAL_SECONDS) <= 0.1;
+			} catch (NumberFormatException ex) {
+				return false;
+			}
+		}
+		return false;
+	}
+
+	private static void prepareCreditFont(Path work) throws IOException, InterruptedException {
+		run(work, List.of("fc-match", "-f", "%{file}", "Noto Sans CJK KR:lang=ko"), 10);
+		var source = Path.of(Files.readString(work.resolve("process.out")).strip());
+		if (!Files.isRegularFile(source)) throw new IOException("Korean credit font is unavailable");
+		try {
+			if (Font.createFonts(source.toFile())[0].canDisplayUpTo("한국관광공사 AI 영상화") != -1) {
+				throw new IOException("Credit font cannot render Korean");
+			}
+		} catch (FontFormatException ex) {
+			throw new IOException("Credit font is invalid", ex);
+		}
+		Files.copy(source, work.resolve("credits-font.ttc"));
 	}
 
 	private static void clear(Path work) throws IOException {

@@ -21,14 +21,17 @@ class StudioWorkerPreparationTest {
 	private final StudioRepository jobs = mock(StudioRepository.class);
 	private final StudioReferences references = mock(StudioReferences.class);
 	private final ScriptGenerator writer = mock(ScriptGenerator.class);
-	private final StudioWorker worker = new StudioWorker(jobs, references, writer,
-			mock(MediaGenerator.class), mock(MusicGenerator.class), mock(StudioFiles.class));
+	private final StudioProviders providers = mock(StudioProviders.class);
+	private final StudioWorker worker = new StudioWorker(jobs, references, providers, mock(StudioFiles.class));
 
 	@Test
 	void makesTheDraftAvailableBeforeLookingForPhotos() {
 		var job = pending(null);
 		var cut = new Studio.DraftCut("근정전", "경복궁 근정전", "정면 전경", "천천히 전진", null, 10, false);
 		when(jobs.claim()).thenReturn(Optional.of(job));
+		when(writer.available()).thenReturn(true);
+		when(providers.script(job.scriptProvider())).thenReturn(writer);
+		when(jobs.beginScriptSubmission(job)).thenReturn(true);
 		when(writer.generate(job.prompt(), job.selection()))
 				.thenReturn(new Studio.Draft("서울 여행", null, List.of(cut, cut, cut)));
 		when(jobs.checkpointScript(eq(job), any())).thenReturn(true);
@@ -43,6 +46,19 @@ class StudioWorkerPreparationTest {
 		steps.verify(jobs).finish(job, Studio.Status.REVIEW, draft.getValue(), null, 0);
 		assertEquals(30, draft.getValue().cuts().getLast().endSecond());
 		assertTrue(draft.getValue().cuts().stream().allMatch(scene -> scene.photo() == null));
+	}
+
+	@Test
+	void requiresAnExplicitRetryAfterAnUnconfirmedPaidScriptRequest() {
+		var initial = pending(null);
+		var recovered = new Studio.Job(initial.id(), initial.prompt(), initial.status(), initial.selection(), null,
+				List.of(), "SCRIPT_SUBMITTING", initial.leaseToken(), null, null, null, "openai", null);
+		when(jobs.claim()).thenReturn(Optional.of(recovered));
+
+		worker.process();
+
+		verifyNoInteractions(writer);
+		verify(jobs).finish(recovered, Studio.Status.SCRIPT_FAILED, null, "SCRIPT_RESPONSE_UNCERTAIN", 0);
 	}
 
 	@Test
@@ -61,6 +77,6 @@ class StudioWorkerPreparationTest {
 	private static Studio.Job pending(Studio.Script draft) {
 		var selection = new Studio.Selection(Studio.IdeaKind.story, "서울 여행", "서울의 주요 풍경", Studio.AudioMode.SILENT);
 		return new Studio.Job(UUID.randomUUID(), "서울 여행", Studio.Status.SCRIPT_PENDING, selection,
-				draft, List.of(), null, "test-lease", null, null);
+				draft, List.of(), null, "test-lease", null, null, null, "openai", null);
 	}
 }
