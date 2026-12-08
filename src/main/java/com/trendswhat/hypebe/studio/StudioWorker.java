@@ -183,7 +183,8 @@ class StudioWorker {
 			saveAndContinue(job, assets, index, submitted.stored(localHash));
 		} catch (MediaGenerator.TaskFailed ex) {
 			assets.set(index, asset.withStatus(FAILED, asset.remoteId(), null));
-			if (jobs.checkpoint(job, assets)) fail(job, asset, "VIDEO_REJECTED");
+			var reason = ex instanceof MediaGenerator.QuotaExhausted ? "VIDEO_QUOTA_EXHAUSTED" : "VIDEO_REJECTED";
+			if (jobs.checkpoint(job, assets)) fail(job, asset, reason);
 		} catch (MediaGenerator.QueueFull ex) {
 			defer(job, assets, index, submitted, "RESULT_RETRY", 12, 8, ex.retryAfterSeconds());
 		} catch (RestClientResponseException ex) {

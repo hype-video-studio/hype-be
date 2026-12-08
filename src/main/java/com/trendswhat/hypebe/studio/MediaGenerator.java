@@ -21,4 +21,6 @@ interface MediaGenerator extends GenerationProvider {
 	}
 
 	class TaskFailed extends RuntimeException {}
+
+	class QuotaExhausted extends TaskFailed {}
 }

@@ -143,8 +143,14 @@ class HuggingFaceVideoGenerator implements MediaGenerator {
 					var message = json.readTree(line.substring(6));
 					if (!event.equals(message.path("event_id").asText())) continue;
 					if (message.path("msg").asText().equals("process_completed")) {
-						if (!message.path("success").asBoolean()) throw new TaskFailed();
-						return assetUrl(message.path("output").path("data"));
+						var output = message.path("output");
+						if (!message.path("success").asBoolean()) {
+							if (output.path("error").asText("").contains("exceeded your ZeroGPU quota")) {
+								throw new QuotaExhausted();
+							}
+							throw new TaskFailed();
+						}
+						return assetUrl(output.path("data"));
 					}
 				}
 			}
