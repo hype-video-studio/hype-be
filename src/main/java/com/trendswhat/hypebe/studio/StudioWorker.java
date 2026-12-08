@@ -58,10 +58,11 @@ class StudioWorker {
 			}
 		}
 		try {
-			jobs.finish(job, REVIEW, references.resolve(job.id(), script), null, 0);
+			references.resolve(job.id(), script, progress -> jobs.checkpointScript(job, progress))
+					.ifPresent(resolved -> jobs.finish(job, REVIEW, resolved, null, 0));
 		} catch (RuntimeException ex) {
 			log.warn("Photo lookup failed for flow {} ({})", job.id(), ex.getClass().getSimpleName());
-			jobs.finish(job, REVIEW, script, "PHOTO_LOOKUP_FAILED", 0);
+			jobs.finish(job, REVIEW, null, "PHOTO_LOOKUP_FAILED", 0);
 		}
 	}
 

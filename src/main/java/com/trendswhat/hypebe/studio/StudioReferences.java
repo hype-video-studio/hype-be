@@ -9,6 +9,8 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Optional;
+import java.util.function.Predicate;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -35,6 +37,10 @@ class StudioReferences {
 	}
 
 	Studio.Script resolve(UUID flow, Studio.Script script) {
+		return resolve(flow, script, progress -> true).orElseThrow();
+	}
+
+	Optional<Studio.Script> resolve(UUID flow, Studio.Script script, Predicate<Studio.Script> saveProgress) {
 		var cuts = new ArrayList<>(script.cuts());
 		var urls = new HashSet<String>();
 		var fingerprints = new HashSet<String>();
@@ -57,12 +63,14 @@ class StudioReferences {
 					var found = reserve(flow, index, photo, urls, fingerprints);
 					if (found != null) {
 						cuts.set(index, cut.withPhoto(found));
+						var progress = new Studio.Script(script.title(), script.musicStyle(), List.copyOf(cuts));
+						if (!saveProgress.test(progress)) return Optional.empty();
 						break;
 					}
 				}
 			}
 		}
-		return new Studio.Script(script.title(), script.musicStyle(), List.copyOf(cuts));
+		return Optional.of(new Studio.Script(script.title(), script.musicStyle(), List.copyOf(cuts)));
 	}
 
 	List<Choice> choices(Studio.Job job, int index) throws IOException {

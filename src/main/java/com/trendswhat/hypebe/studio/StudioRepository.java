@@ -130,7 +130,8 @@ class StudioRepository {
 	boolean checkpointScript(Studio.Job job, Studio.Script script) {
 		return db.sql("""
 				UPDATE flow_studio s JOIN flow f ON f.id = s.flow_id
-				SET s.script = :script, s.lease_until = DATE_ADD(CURRENT_TIMESTAMP(6), INTERVAL 10 MINUTE)
+				SET s.script = :script, s.error_code = NULL,
+				    s.lease_until = DATE_ADD(CURRENT_TIMESTAMP(6), INTERVAL 10 MINUTE)
 				WHERE s.flow_id = :id AND f.deleted_at IS NULL AND s.status = 'SCRIPT_PENDING'
 				  AND s.lease_token = :token AND s.lease_until >= CURRENT_TIMESTAMP(6)
 				""").param("script", json.writeValueAsString(script)).param("id", job.id().toString())
@@ -150,7 +151,7 @@ class StudioRepository {
 	void finish(Studio.Job job, Studio.Status status, Studio.Script script, String error, int delaySeconds) {
 		db.sql("""
 				UPDATE flow_studio s JOIN flow f ON f.id = s.flow_id
-				SET s.status = :status, s.script = :script, s.error_code = :error,
+				SET s.status = :status, s.script = COALESCE(:script, s.script), s.error_code = :error,
 				    s.next_run = TIMESTAMPADD(SECOND, :delay, CURRENT_TIMESTAMP(6)),
 				    s.lease_token = NULL, s.lease_until = NULL
 				WHERE s.flow_id = :id AND f.deleted_at IS NULL
