@@ -7,6 +7,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
@@ -27,6 +28,19 @@ class PlacePhotos {
 	private static final Set<String> TOUR_HOSTS = Set.of("tong.visitkorea.or.kr");
 	private static final Set<String> WIKI_HOSTS = Set.of("upload.wikimedia.org", "thumb.wikimedia.org");
 	private static final Set<String> COMMONS_LICENSES = Set.of("cc-by-3.0", "cc-by-4.0", "cc-zero", "cc0");
+	private static final Map<String, List<Studio.Photo>> PUBLIC_ARCHIVE = Map.of(
+			"광화문광장터널분수", List.of(openArchivePhoto(
+					"https://archive.visitseoul.net/upload/encoding/image/2025/08//3daf670136d247598f20b695bf195388.jpg",
+					"https://archive.visitseoul.net/ko/contents/ARP008441", "서울관광재단")),
+			"광화문광장세종대왕동상", List.of(openArchivePhoto(
+					"https://archive.visitseoul.net/upload/encoding/image/2022/11//4a6f54d19f454729b73198700eda7ae2.jpg",
+					"https://archive.visitseoul.net/ko/contents/ARP0063t1", "서울관광재단")),
+			"경복궁근정전", List.of(openArchivePhoto(
+					"https://www.kogl.or.kr/upload_recommend/thumb_V/"
+							+ "%ED%82%A4%EC%9B%8C%EB%93%9C%20%EC%A0%80%EC%9E%91%EB%AC%BC/%EB%AC%B8%ED%99%94%EC%9E%AC%EC%B2%AD/"
+							+ "%EC%A1%B0%EC%84%A0%EC%A1%B0%EC%99%95%EC%A1%B0%EA%B6%81%20%EC%A4%91%EC%9A%94%EA%B1%B4%EC%B6%95%EB%AC%BC%EC%A7%80%EC%A0%95%EC%A1%B0%EC%82%AC%EC%84%9C/"
+							+ "0254_%EA%B2%BD%EB%B3%B5%EA%B6%81%20%EA%B7%BC%EC%A0%95%EC%A0%84%20%28%EC%B8%A1%EB%A9%B4%EA%B4%80%29.jpg",
+					"https://www.kogl.or.kr/recommend/recommendDivView.do?division=img&recommendIdx=50535", "국가유산청")));
 	private final JdbcClient db;
 	private final String tourKey;
 	private final ObjectMapper json;
@@ -42,7 +56,12 @@ class PlacePhotos {
 	Stream<Studio.Photo> candidates(String place) {
 		var local = snapshot(place);
 		return Stream.<Supplier<List<Studio.Photo>>>of(() -> local, () -> tourApi(place),
+				() -> PUBLIC_ARCHIVE.getOrDefault(normalized(place), List.of()),
 				() -> commons(place)).flatMap(source -> source.get().stream()).distinct();
+	}
+
+	private static Studio.Photo openArchivePhoto(String image, String source, String credit) {
+		return new Studio.Photo(image, source, credit, "공공누리 제1유형", TOUR_LICENSE, null, null);
 	}
 
 	private List<Studio.Photo> snapshot(String place) {
@@ -246,7 +265,8 @@ class PlacePhotos {
 	}
 
 	static boolean allowedDownload(String url) {
-		return allowed(url, TOUR_HOSTS) || allowed(url, WIKI_HOSTS);
+		return allowed(url, TOUR_HOSTS) || allowed(url, WIKI_HOSTS)
+				|| PUBLIC_ARCHIVE.values().stream().flatMap(List::stream).anyMatch(photo -> photo.url().equals(url));
 	}
 
 	static boolean allowed(String url, Set<String> hosts) {
