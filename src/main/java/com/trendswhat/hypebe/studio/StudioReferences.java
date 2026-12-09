@@ -1,5 +1,6 @@
 package com.trendswhat.hypebe.studio;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -17,6 +18,8 @@ import java.util.UUID;
 import java.util.stream.Stream;
 
 import org.springframework.stereotype.Component;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
@@ -24,22 +27,30 @@ import tools.jackson.databind.ObjectMapper;
 class StudioReferences {
 	record Choice(String id, Studio.Photo photo) {}
 
+	private static final Logger log = LoggerFactory.getLogger(StudioReferences.class);
 	private static final TypeReference<List<Choice>> CHOICES = new TypeReference<>() {};
 	private final PlacePhotos places;
 	private final StudioFiles files;
 	private final ObjectMapper json;
+	private final ReferenceImageGenerator images;
 
-	StudioReferences(PlacePhotos places, StudioFiles files, ObjectMapper json) {
+	StudioReferences(PlacePhotos places, StudioFiles files, ObjectMapper json, ReferenceImageGenerator images) {
 		this.places = places;
 		this.files = files;
 		this.json = json;
+		this.images = images;
 	}
 
 	Studio.Script resolve(UUID flow, Studio.Script script) {
-		return resolve(flow, script, progress -> true).orElseThrow();
+		return resolve(flow, script, progress -> true, false).orElseThrow();
 	}
 
 	Optional<Studio.Script> resolve(UUID flow, Studio.Script script, Predicate<Studio.Script> saveProgress) {
+		return resolve(flow, script, saveProgress, true);
+	}
+
+	private Optional<Studio.Script> resolve(UUID flow, Studio.Script script, Predicate<Studio.Script> saveProgress,
+			boolean generateMissing) {
 		var cuts = new ArrayList<>(script.cuts());
 		var urls = new HashSet<String>();
 		var fingerprints = new HashSet<String>();
@@ -70,7 +81,35 @@ class StudioReferences {
 				}
 			}
 		}
+		if (generateMissing && images.available()) {
+			for (int index = 0; index < cuts.size(); index++) {
+				var cut = cuts.get(index);
+				if (cut.photo() != null) continue;
+				var generated = generate(flow, index, cut);
+				if (generated == null) break;
+				var accepted = reserve(flow, index, generated, urls, fingerprints);
+				if (accepted != null) {
+					cuts.set(index, cut.withPhoto(accepted));
+					if (!saveProgress.test(new Studio.Script(script.title(), script.musicStyle(), List.copyOf(cuts)))) {
+						return Optional.empty();
+					}
+				}
+			}
+		}
 		return Optional.of(new Studio.Script(script.title(), script.musicStyle(), List.copyOf(cuts)));
+	}
+
+	private Studio.Photo generate(UUID flow, int index, Studio.Cut cut) {
+		var key = Studio.digest(("%s\n%d\n%s\n%s\n%s".formatted(images.id(), index, cut.place(), cut.title(),
+				cut.scene())).getBytes(StandardCharsets.UTF_8));
+		try {
+			var cached = files.generatedPhoto(flow, key);
+			return cached != null ? cached : files.saveLocalPhoto(flow, new ByteArrayInputStream(images.generate(cut)),
+					Studio.PhotoOrigin.AI, key);
+		} catch (IOException | RuntimeException ex) {
+			log.warn("Reference image generation failed for flow {} cut {} ({})", flow, index, ex.getClass().getSimpleName());
+			return null;
+		}
 	}
 
 	List<Choice> choices(Studio.Job job, int index) throws IOException {
