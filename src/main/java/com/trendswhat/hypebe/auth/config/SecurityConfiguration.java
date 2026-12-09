@@ -60,7 +60,9 @@ class SecurityConfiguration {
 								PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.PUT,
 										"/api/flows/{id}/studio/audio-edit"),
 								PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.PUT,
-										"/api/flows/{id}/studio/timeline"))
+										"/api/flows/{id}/studio/timeline"),
+								PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.PUT,
+										"/api/flows/{id}/studio/script/order"))
 						.ignoringRequestMatchers(PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.DELETE, "/api/flows/{id}")))
 				.logout(logout -> logout
 						.logoutUrl("/api/auth/logout")

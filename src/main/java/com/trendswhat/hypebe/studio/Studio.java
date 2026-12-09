@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.UUID;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -37,6 +38,8 @@ final class Studio {
 	record ScriptEdit(@NotBlank String revision, @NotBlank @Size(max = 100) String title,
 			@Size(max = 180) String musicStyle,
 			@NotNull @Size(min = MIN_CUTS, max = MAX_CUTS) List<@NotNull @Valid CutEdit> cuts) {}
+
+	record ScriptOrder(@NotBlank String revision, @NotNull @Size(min = MIN_CUTS, max = MAX_CUTS) List<@NotNull @Min(0) Integer> order) {}
 
 	record CutEdit(@NotBlank @Size(max = 60) String title, @NotBlank @Size(max = 100) String place,
 			@NotBlank @Size(max = 350) String scene, @NotBlank @Size(max = 550) String motion,
@@ -79,7 +82,28 @@ final class Studio {
 		int seconds() { return endSecond - startSecond; }
 	}
 
-	record Script(String title, String musicStyle, List<Cut> cuts) {}
+	record Script(String title, String musicStyle, List<Cut> cuts) {
+		Script reorder(List<Integer> order) {
+			var original = cuts;
+			if (order.size() != original.size() || order.stream().distinct().count() != original.size()
+					|| order.stream().anyMatch(index -> index < 0 || index >= original.size())) {
+				throw new IllegalArgumentException("Expected a permutation of storyboard cuts");
+			}
+			var cuts = new java.util.ArrayList<Cut>(order.size());
+			int start = 0;
+			int previous = -1;
+			for (int index : order) {
+				var source = original.get(index);
+				int end = start + source.endSecond() - source.startSecond();
+				boolean connected = previous >= 0 && previous == index - 1 && source.continuePrevious();
+				cuts.add(new Cut(source.title(), source.place(), source.scene(), source.motion(), source.lyric(),
+						source.photo(), start, end, connected));
+				start = end;
+				previous = index;
+			}
+			return new Script(title, musicStyle, List.copyOf(cuts));
+		}
+	}
 
 	record VideoPlan(List<Segment> segments, List<AssetStatus> segmentStatuses, int readySegments,
 			Integer maximumSeconds, Integer maximumReferences, List<Integer> continuityBreaks) {}

@@ -125,6 +125,27 @@ class StudioController {
 		return studioView(load(id, owner));
 	}
 
+	@PutMapping(value = "/script/order", consumes = MediaType.APPLICATION_JSON_VALUE)
+	Studio.View reorderScript(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user,
+			@Valid @RequestBody Studio.ScriptOrder edit) {
+		long owner = users.idForSubject(user.getSubject());
+		var job = load(id, owner);
+		if (!job.scriptEditable() || !edit.revision().equals(job.scriptRevision())) {
+			throw new ResponseStatusException(HttpStatus.CONFLICT);
+		}
+		Studio.Script script;
+		try {
+			script = job.script().reorder(edit.order());
+		} catch (IllegalArgumentException invalid) {
+			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
+		}
+		if (script.equals(job.script())) return studioView(job);
+		boolean pendingPhotos = script.cuts().stream().anyMatch(cut -> cut.photo() == null);
+		boolean saved = pendingPhotos ? jobs.updateScriptAndPrepare(job, owner, script) : jobs.updateScript(job, owner, script);
+		if (!saved) throw new ResponseStatusException(HttpStatus.CONFLICT);
+		return studioView(load(id, owner));
+	}
+
 	@PostMapping(value = "/video", consumes = MediaType.APPLICATION_JSON_VALUE)
 	ResponseEntity<Studio.View> createVideo(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user,
 			@RequestBody VideoRequest request) {
