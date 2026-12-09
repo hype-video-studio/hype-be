@@ -18,6 +18,7 @@ class StudioRepository {
 
 	private static final int DAILY_SCRIPT_LIMIT = 20;
 	private static final TypeReference<List<Studio.Asset>> ASSETS = new TypeReference<>() {};
+	private static final TypeReference<List<Integer>> SEGMENTS = new TypeReference<>() {};
 	private final JdbcClient db;
 	private final ObjectMapper json;
 
@@ -62,6 +63,60 @@ class StudioRepository {
 
 	boolean requestVideo(Studio.Job job, long owner, List<Studio.Asset> assets) {
 		return updateRenderState(job, owner, Studio.Status.VIDEO_PENDING, job.selection(), job.audioUpload(), assets);
+	}
+
+	List<Studio.Version> versions(UUID flow) {
+		return db.sql("""
+				SELECT * FROM studio_video_version WHERE flow_id = :flow ORDER BY created_at, id
+				""").param("flow", flow.toString()).query(this::version).list();
+	}
+
+	Optional<Studio.Version> findVersion(UUID flow, UUID version) {
+		return db.sql("SELECT * FROM studio_video_version WHERE flow_id = :flow AND id = :id")
+				.param("flow", flow.toString()).param("id", version.toString()).query(this::version).optional();
+	}
+
+	@Transactional
+	boolean requestReplacement(Studio.Job job, long owner, UUID requestId, Studio.Version base,
+			List<Studio.Asset> assets, List<Integer> replaced) {
+		UUID published = base.id() == null ? UUID.randomUUID() : base.id();
+		boolean started = db.sql("""
+				UPDATE flow_studio s JOIN flow f ON s.flow_id = f.id
+				SET s.status = 'VIDEO_PENDING', s.render_id = :render, s.published_render_id = :published,
+				    s.replaced_segments = :replaced, s.selection = :selection, s.script = :script,
+				    s.audio_upload = :audio, s.assets = :assets, s.next_run = CURRENT_TIMESTAMP(6),
+				    s.error_code = NULL, s.lease_until = NULL, s.lease_token = NULL
+				WHERE s.flow_id = :flow AND f.user_id = :owner AND f.deleted_at IS NULL
+				  AND s.status = :status AND s.lease_token IS NULL
+				  AND s.render_id <=> :oldRender AND s.published_render_id <=> :oldPublished
+				  AND s.assets <=> CAST(:oldAssets AS JSON) AND s.script = CAST(:oldScript AS JSON)
+				""").param("flow", job.id().toString()).param("owner", owner)
+				.param("render", requestId.toString()).param("published", published.toString())
+				.param("replaced", json.writeValueAsString(replaced)).param("status", job.status().name())
+				.param("oldRender", id(job.renderId())).param("oldPublished", id(job.publishedRenderId()))
+				.param("oldAssets", job.savedAssets()).param("oldScript", job.savedScript())
+				.param("selection", json.writeValueAsString(base.selection())).param("script", json.writeValueAsString(base.script()))
+				.param("audio", base.audioUpload()).param("assets", json.writeValueAsString(assets)).update() == 1;
+		if (started && base.id() == null) {
+			db.sql("""
+					INSERT INTO studio_video_version (flow_id, id, legacy, selection, script, assets, audio_upload)
+					VALUES (:flow, :id, true, :selection, :script, :assets, :audio)
+					""").param("flow", job.id().toString()).param("id", published.toString())
+					.param("selection", job.savedSelection()).param("script", job.savedScript())
+					.param("assets", json.writeValueAsString(job.assets())).param("audio", job.audioUpload()).update();
+		}
+		return started;
+	}
+
+	boolean publish(Studio.Job job, long owner, UUID version) {
+		return db.sql("""
+				UPDATE flow_studio s JOIN flow f ON f.id = s.flow_id
+				  JOIN studio_video_version v ON v.flow_id = s.flow_id AND v.id = :version
+				SET s.published_render_id = v.id
+				WHERE s.flow_id = :flow AND f.user_id = :owner AND f.deleted_at IS NULL
+				  AND s.published_render_id = :previous
+				""").param("flow", job.id().toString()).param("owner", owner).param("version", version.toString())
+				.param("previous", id(job.publishedRenderId())).update() == 1;
 	}
 
 	boolean updateRenderState(Studio.Job job, long owner, Studio.Status status, Studio.Selection selection,
@@ -148,8 +203,9 @@ class StudioRepository {
 				""").param("id", job.id().toString()).param("token", job.leaseToken()).update() == 1;
 	}
 
+	@Transactional
 	void finish(Studio.Job job, Studio.Status status, Studio.Script script, String error, int delaySeconds) {
-		db.sql("""
+		int updated = db.sql("""
 				UPDATE flow_studio s JOIN flow f ON f.id = s.flow_id
 				SET s.status = :status, s.script = COALESCE(:script, s.script), s.error_code = :error,
 				    s.next_run = TIMESTAMPADD(SECOND, :delay, CURRENT_TIMESTAMP(6)),
@@ -159,6 +215,13 @@ class StudioRepository {
 				""").param("status", status.name()).param("script", script == null ? null : json.writeValueAsString(script))
 				.param("error", error).param("delay", delaySeconds).param("id", job.id().toString())
 				.param("token", job.leaseToken()).update();
+		if (updated == 1 && status == Studio.Status.COMPLETE && job.renderId() != null) {
+			db.sql("""
+					INSERT INTO studio_video_version (flow_id, id, legacy, selection, script, assets, audio_upload, replaced_segments)
+					SELECT flow_id, render_id, false, selection, script, assets, audio_upload, replaced_segments
+					FROM flow_studio WHERE flow_id = :flow AND render_id = :render
+					""").param("flow", job.id().toString()).param("render", job.renderId().toString()).update();
+		}
 	}
 
 	private Studio.Job job(ResultSet row, int rowNumber) throws SQLException {
@@ -172,6 +235,23 @@ class StudioRepository {
 				script == null ? null : json.readValue(script, Studio.Script.class),
 				assets == null ? List.of() : json.readValue(assets, ASSETS),
 				row.getString("error_code"), row.getString("lease_token"), row.getString("audio_upload"), script, assets,
-				row.getString("script_provider"), selection);
+				row.getString("script_provider"), selection, uuid(row.getString("render_id")),
+				uuid(row.getString("published_render_id")), segments(row.getString("replaced_segments")));
 	}
+
+	private List<Integer> segments(String saved) {
+		return saved == null ? List.of() : json.readValue(saved, SEGMENTS);
+	}
+
+	private Studio.Version version(ResultSet row, int index) throws SQLException {
+		return new Studio.Version(UUID.fromString(row.getString("id")), row.getBoolean("legacy"),
+				json.readValue(row.getString("selection"), Studio.Selection.class),
+				json.readValue(row.getString("script"), Studio.Script.class),
+				json.readValue(row.getString("assets"), ASSETS), row.getString("audio_upload"),
+				segments(row.getString("replaced_segments")));
+	}
+
+	private static UUID uuid(String saved) { return saved == null ? null : UUID.fromString(saved); }
+
+	private static String id(UUID value) { return value == null ? null : value.toString(); }
 }

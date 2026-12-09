@@ -7,9 +7,12 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.stream.IntStream;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotNull;
 
 import com.trendswhat.hypebe.auth.repository.Users;
 
@@ -42,6 +45,8 @@ class StudioController {
 	record VideoRequest(boolean confirmed, String revision) {}
 	record RecoveryRequest(boolean providerConfirmedMissing, String revision) {}
 	record PhotoChoiceRequest(@jakarta.validation.constraints.NotBlank String revision) {}
+	record RedoRequest(@NotNull UUID requestId, UUID published, UUID previousAttempt,
+			@Min(0) Integer clipIndex, @Min(1) int requests) {}
 
 	private final StudioRepository jobs;
 	private final Users users;
@@ -162,6 +167,83 @@ class StudioController {
 			throw new ResponseStatusException(HttpStatus.CONFLICT);
 		}
 		return ResponseEntity.accepted().body(studioView(job));
+	}
+
+	@PostMapping(value = "/video/versions", consumes = MediaType.APPLICATION_JSON_VALUE)
+	ResponseEntity<Studio.View> redo(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user,
+			@Valid @RequestBody RedoRequest request) {
+		var owner = users.idForSubject(user.getSubject());
+		var job = load(id, owner);
+		var versions = job.publishedRenderId() == null ? List.<Studio.Version>of() : jobs.versions(id);
+		if (request.requestId().equals(job.renderId()) || versions.stream().anyMatch(v -> request.requestId().equals(v.id()))) {
+			return ResponseEntity.accepted().body(studioView(job));
+		}
+		var base = published(job, versions);
+		if (base == null || !Objects.equals(job.publishedRenderId(), request.published())
+				|| !Objects.equals(job.renderId(), request.previousAttempt())
+				|| (job.status() != COMPLETE && job.status() != VIDEO_FAILED)) {
+			throw new ResponseStatusException(HttpStatus.CONFLICT);
+		}
+		var media = providers.video();
+		if (media == null || !media.available()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+		if (!Files.isRegularFile(versionFile(id, base)) || !hasVersionPhotos(id, base)) {
+			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
+		}
+		var assets = new ArrayList<Studio.Asset>();
+		List<Integer> replaced;
+		if (request.clipIndex() == null) {
+			var segments = StudioRedo.full(base, media);
+			replaced = IntStream.range(0, segments.size()).boxed().toList();
+			for (var segment : segments) assets.add(Studio.Asset.waiting(media.id(), segment));
+		} else {
+			var clip = StudioRedo.clips(base, media).stream().filter(option -> option.index() == request.clipIndex())
+					.findFirst().orElseThrow(() -> new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT));
+			replaced = clip.segments();
+			var previous = StudioRedo.videoAssets(base);
+			for (int index = 0; index < previous.size(); index++) {
+				var asset = previous.get(index);
+				assets.add(replaced.contains(index) ? Studio.Asset.waiting(media.id(), asset.segment()) : asset);
+			}
+		}
+		if (replaced.size() != request.requests() || replaced.isEmpty()) {
+			throw new ResponseStatusException(HttpStatus.CONFLICT);
+		}
+		var sound = base.assets().stream().filter(asset -> asset.segment() == null).findFirst();
+		if (base.selection().audioMode() != Studio.AudioMode.SILENT) {
+			if (base.audioUpload() != null) {
+				if (!Files.isRegularFile(files.audio(id, base.audioUpload()))) {
+					throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
+				}
+			} else {
+				assets.add(sound.orElseThrow(() -> new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT)));
+			}
+		}
+		try {
+			for (var asset : assets) {
+				if (asset.status() != Studio.AssetStatus.WAITING && !files.hasStoredAsset(id, asset)) {
+					throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
+				}
+			}
+		} catch (IOException unavailable) {
+			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
+		}
+		if (!jobs.requestReplacement(job, owner, request.requestId(), base, assets, replaced)) {
+			job = load(id, owner);
+			if (!request.requestId().equals(job.renderId())) throw new ResponseStatusException(HttpStatus.CONFLICT);
+		}
+		return ResponseEntity.accepted().body(studioView(load(id, owner)));
+	}
+
+	@PutMapping("/video/versions/{version}/publish")
+	Studio.View publishVersion(@PathVariable UUID id, @PathVariable UUID version, @AuthenticationPrincipal OidcUser user) {
+		var owner = users.idForSubject(user.getSubject());
+		var job = load(id, owner);
+		var selected = findVersion(job, version);
+		if (!Files.isRegularFile(versionFile(id, selected))) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+		if (!version.equals(job.publishedRenderId()) && !jobs.publish(job, owner, version)) {
+			throw new ResponseStatusException(HttpStatus.CONFLICT);
+		}
+		return studioView(load(id, owner));
 	}
 
 	@PostMapping(value = "/video/recover", consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -321,26 +403,29 @@ class StudioController {
 
 	@GetMapping("/video")
 	ResponseEntity<Resource> video(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user,
-			@RequestParam(defaultValue = "false") boolean download) {
-		if (load(id, users.idForSubject(user.getSubject())).status() != COMPLETE) {
-			throw new ResponseStatusException(HttpStatus.NOT_FOUND);
-		}
-		var file = files.video(id);
+			@RequestParam(defaultValue = "false") boolean download, @RequestParam(required = false) UUID version) {
+		var job = load(id, users.idForSubject(user.getSubject()));
+		var selected = version == null ? published(job) : findVersion(job, version);
+		if (selected == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+		var file = versionFile(id, selected);
 		if (!Files.isRegularFile(file)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 		var response = ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.parseMediaType("video/mp4"));
-		if (download) response.header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename("hype-" + id + ".mp4").build().toString());
+		var name = version == null ? "hype-" + id : "hype-" + id + "-" + version;
+		if (download) response.header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(name + ".mp4").build().toString());
 		return response.body(new FileSystemResource(file));
 	}
 
 	@GetMapping(value = "/captions", produces = "text/vtt;charset=UTF-8")
-	ResponseEntity<String> captions(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user) {
+	ResponseEntity<String> captions(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user,
+			@RequestParam(required = false) UUID version) {
 		var job = load(id, users.idForSubject(user.getSubject()));
-		if (job.status() != COMPLETE) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+		var selected = version == null ? published(job) : findVersion(job, version);
+		if (selected == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 		var captions = new StringBuilder("WEBVTT\n\n");
-		var cuts = job.script().cuts();
+		var cuts = selected.script().cuts();
 		for (int index = 0; index < cuts.size(); index++) {
 			var cut = cuts.get(index);
-			var text = cut.lyric() == null || job.audioUpload() != null ? cut.scene() : cut.lyric();
+			var text = cut.lyric() == null || selected.audioUpload() != null ? cut.scene() : cut.lyric();
 			captions.append("00:00:%02d.000 --> 00:00:%02d.000\n".formatted(
 					cut.startSecond(), cut.endSecond()));
 			captions.append(org.springframework.web.util.HtmlUtils.htmlEscape(text.replaceAll("\\s+", " "))).append("\n\n");
@@ -349,8 +434,77 @@ class StudioController {
 				.contentType(MediaType.parseMediaType("text/vtt;charset=UTF-8")).body(captions.toString());
 	}
 
+	@GetMapping("/video/clips/{index}/thumbnail")
+	ResponseEntity<Resource> thumbnail(@PathVariable UUID id, @PathVariable int index, @AuthenticationPrincipal OidcUser user,
+			@RequestParam(required = false) UUID version) {
+		var job = load(id, users.idForSubject(user.getSubject()));
+		List<Studio.Asset> assets;
+		if (version != null && version.equals(job.renderId())) {
+			assets = job.assets().stream().filter(asset -> asset.segment() != null).toList();
+		} else {
+			var selected = version == null ? published(job) : findVersion(job, version);
+			if (selected == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+			assets = StudioRedo.videoAssets(selected);
+		}
+		if (index < 0 || index >= assets.size() || assets.get(index).status() != Studio.AssetStatus.READY
+				|| assets.get(index).remoteId() == null || assets.get(index).contentHash() == null) {
+			throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+		}
+		try {
+			return file(files.clipThumbnail(id, assets.get(index)), MediaType.IMAGE_JPEG);
+		} catch (IOException unavailable) {
+			throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+		} catch (InterruptedException interrupted) {
+			Thread.currentThread().interrupt();
+			throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+		}
+	}
+
 	private Studio.Job load(UUID id, long owner) {
 		return jobs.find(id, owner).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+	}
+
+	private Studio.Version findVersion(Studio.Job job, UUID version) {
+		return jobs.findVersion(job.id(), version)
+				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+	}
+
+	private Studio.Version published(Studio.Job job) {
+		var id = job.publishedRenderId();
+		return id == null ? published(job, List.of()) : jobs.findVersion(job.id(), id).orElse(null);
+	}
+
+	private static Studio.Version published(Studio.Job job, List<Studio.Version> versions) {
+		if (job.publishedRenderId() == null) {
+			if (job.status() != COMPLETE || job.script() == null) return null;
+			return new Studio.Version(null, true, job.selection(), job.script(), job.assets(), job.audioUpload(), List.of());
+		}
+		return versions.stream().filter(version -> job.publishedRenderId().equals(version.id())).findFirst().orElse(null);
+	}
+
+	private java.nio.file.Path versionFile(UUID flow, Studio.Version version) {
+		return files.video(flow, version.legacy() ? null : version.id());
+	}
+
+	private boolean hasVersionPhotos(UUID flow, Studio.Version version) {
+		var cuts = version.script().cuts();
+		return IntStream.range(0, cuts.size()).allMatch(index -> cuts.get(index).photo() != null
+				&& Files.isRegularFile(files.photo(flow, index, cuts.get(index).photo())));
+	}
+
+	private Studio.Renders renders(Studio.Job job) {
+		if (job.status() != COMPLETE && job.publishedRenderId() == null) return null;
+		var versions = job.publishedRenderId() == null ? List.<Studio.Version>of() : jobs.versions(job.id());
+		var base = published(job, versions);
+		var media = providers.video();
+		Studio.RedoPlan plan = null;
+		if (base != null && media != null && hasVersionPhotos(job.id(), base)) {
+			var full = StudioRedo.full(base, media);
+			plan = new Studio.RedoPlan(media.id(), media.available(), full.isEmpty() ? null : full.size(),
+					StudioRedo.clips(base, media));
+		}
+		return new Studio.Renders(job.publishedRenderId(), job.renderId(), job.replacedSegments(),
+				versions.stream().map(Studio.Version::view).toList(), plan);
 	}
 
 	private Studio.View studioView(Studio.Job job) {
@@ -381,7 +535,7 @@ class StudioController {
 		String revision = job.script() == null ? null : Studio.digest(("%s\n%s\n%s\n%s\n%s\n%s".formatted(
 				job.scriptRevision(), job.selection().audioMode(), job.audioUpload(), videoId, musicId,
 				plan == null ? "" : plan.segments())).getBytes(StandardCharsets.UTF_8));
-		return job.view(plan, revision);
+		return job.view(plan, revision, renders(job));
 	}
 
 	private static List<Integer> continuityBreaks(Studio.Script script, List<Studio.Segment> segments) {

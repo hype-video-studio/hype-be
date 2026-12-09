@@ -72,7 +72,25 @@ final class Studio {
 
 	record View(String prompt, Status status, Selection selection, Script script, String scriptRevision,
 			String videoRevision, boolean scriptEditable, VideoPlan videoPlan,
-			int readyAssets, int totalAssets, boolean uploadedAudio, boolean audioRecoverable, String errorCode) {}
+			int readyAssets, int totalAssets, boolean uploadedAudio, boolean audioRecoverable, String errorCode,
+			Renders renders) {}
+
+	record Renders(UUID published, UUID attempt, List<Integer> replacedSegments,
+			List<VersionView> versions, RedoPlan plan) {}
+
+	record VersionView(UUID id, boolean legacy, List<Segment> segments, List<Integer> replacedSegments) {}
+
+	record RedoPlan(String provider, boolean available, Integer fullRequests, List<ClipRedo> clips) {}
+
+	record ClipRedo(int index, List<Integer> segments, List<Integer> cuts) {}
+
+	record Version(UUID id, boolean legacy, Selection selection, Script script, List<Asset> assets,
+			String audioUpload, List<Integer> replacedSegments) {
+		VersionView view() {
+			return new VersionView(id, legacy, assets.stream().map(Asset::segment)
+					.filter(java.util.Objects::nonNull).toList(), replacedSegments);
+		}
+	}
 
 	enum AssetStatus { WAITING, SUBMITTING, SUBMITTED, READY, FAILED }
 
@@ -110,27 +128,34 @@ final class Studio {
 
 	record Job(UUID id, String prompt, Status status, Selection selection, Script script, List<Asset> assets,
 			String errorCode, String leaseToken, String audioUpload, String savedScript, String savedAssets,
-			String scriptProvider, String savedSelection) {
+			String scriptProvider, String savedSelection, UUID renderId, UUID publishedRenderId,
+			List<Integer> replacedSegments) {
+		Job(UUID id, String prompt, Status status, Selection selection, Script script, List<Asset> assets,
+				String errorCode, String leaseToken, String audioUpload, String savedScript, String savedAssets,
+				String scriptProvider, String savedSelection) {
+			this(id, prompt, status, selection, script, assets, errorCode, leaseToken, audioUpload, savedScript,
+					savedAssets, scriptProvider, savedSelection, null, null, List.of());
+		}
 		String scriptRevision() {
 			return savedScript == null ? null : digest(savedScript.getBytes(StandardCharsets.UTF_8));
 		}
 
 		boolean scriptEditable() {
-			return script != null && (status == Status.REVIEW || status == Status.VIDEO_FAILED)
+			return renderId == null && script != null && (status == Status.REVIEW || status == Status.VIDEO_FAILED)
 					&& assets.stream().allMatch(asset -> asset.status() == AssetStatus.WAITING);
 		}
 
 		boolean audioRecoverable() {
-			return status == Status.REVIEW || status == Status.VIDEO_FAILED
+			return renderId == null && (status == Status.REVIEW || status == Status.VIDEO_FAILED
 					|| (status == Status.VIDEO_UNCERTAIN
 					&& assets.stream().anyMatch(asset -> asset.status() == AssetStatus.SUBMITTING && asset.segment() == null)
-					&& assets.stream().noneMatch(asset -> asset.status() == AssetStatus.SUBMITTING && asset.segment() != null));
+					&& assets.stream().noneMatch(asset -> asset.status() == AssetStatus.SUBMITTING && asset.segment() != null)));
 		}
 
-		View view(VideoPlan videoPlan, String videoRevision) {
+		View view(VideoPlan videoPlan, String videoRevision, Renders renders) {
 			return new View(prompt, status, selection, script, scriptRevision(), videoRevision, scriptEditable(), videoPlan,
 					(int) assets.stream().filter(asset -> asset.status() == AssetStatus.READY).count(),
-					assets.size(), audioUpload != null, audioRecoverable(), errorCode);
+					assets.size(), audioUpload != null, audioRecoverable(), errorCode, renders);
 		}
 	}
 

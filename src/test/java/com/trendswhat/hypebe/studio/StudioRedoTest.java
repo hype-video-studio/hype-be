@@ -1,0 +1,161 @@
+package com.trendswhat.hypebe.studio;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.stream.IntStream;
+
+import com.trendswhat.hypebe.auth.repository.Users;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.core.io.Resource;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.oauth2.core.oidc.user.OidcUser;
+import org.springframework.web.server.ResponseStatusException;
+
+import static com.trendswhat.hypebe.studio.Studio.AssetStatus.READY;
+import static com.trendswhat.hypebe.studio.Studio.AssetStatus.WAITING;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+class StudioRedoTest {
+	private final StudioRepository jobs = mock(StudioRepository.class);
+	private final StudioFiles files = mock(StudioFiles.class);
+	private final MediaGenerator media = mock(MediaGenerator.class);
+	private final Users users = mock(Users.class);
+	private final OidcUser user = mock(OidcUser.class);
+	private final UUID flow = UUID.randomUUID();
+	private final Studio.Selection selection = new Studio.Selection(Studio.IdeaKind.story, "서울", "여행", Studio.AudioMode.SILENT);
+	private final Studio.Script script = new Studio.Script("서울", null, IntStream.range(0, 3).mapToObj(index ->
+			new Studio.Cut("컷 " + index, "서울", "장면", "움직임", null,
+					new Studio.Photo("https://example.com/" + index, "https://example.com", "사진", "CC0"),
+					index * 10, (index + 1) * 10, index == 1)).toList());
+	@TempDir Path temp;
+	private StudioController controller;
+
+	@BeforeEach
+	void setUp() throws Exception {
+		when(user.getSubject()).thenReturn("owner");
+		when(users.idForSubject("owner")).thenReturn(42L);
+		when(media.id()).thenReturn(AgnesVideoGenerator.ID);
+		when(media.available()).thenReturn(true);
+		when(media.minimumSeconds()).thenReturn(4);
+		when(media.maximumSeconds()).thenReturn(12);
+		when(media.maximumReferences()).thenReturn(5);
+		var providers = new StudioProviders(List.of(), List.of(media), List.of(), "openai", "agnes", "ace-step");
+		controller = new StudioController(jobs, users, providers, files, mock(StudioReferences.class));
+		var image = Files.writeString(temp.resolve("reference.jpg"), "saved reference");
+		when(files.photo(eq(flow), anyInt(), any())).thenReturn(image);
+		when(files.video(flow, null)).thenReturn(Files.writeString(temp.resolve("video.mp4"), "old video"));
+		when(files.hasStoredAsset(eq(flow), any())).thenReturn(true);
+	}
+
+	@Test
+	void replacesTheLinkedSegmentsAndKeepsTheUnselectedClip() {
+		var assets = existing(AgnesVideoGenerator.ID);
+		var original = job(assets, Studio.Status.COMPLETE, null, null, List.of());
+		var attempt = UUID.randomUUID();
+		var published = UUID.randomUUID();
+		var replaces = List.of(0, 1);
+		var pendingAssets = List.of(
+				Studio.Asset.waiting(AgnesVideoGenerator.ID, assets.get(0).segment()),
+				Studio.Asset.waiting(AgnesVideoGenerator.ID, assets.get(1).segment()),
+				assets.get(2));
+		var pending = job(pendingAssets, Studio.Status.VIDEO_PENDING, attempt, published, replaces);
+		var old = new Studio.Version(published, true, selection, script, assets, null, List.of());
+		when(jobs.find(flow, 42L)).thenReturn(Optional.of(original), Optional.of(pending));
+		when(jobs.versions(flow)).thenReturn(List.of(old));
+		when(jobs.requestReplacement(eq(original), eq(42L), eq(attempt), any(), eq(pendingAssets), eq(replaces)))
+				.thenReturn(true);
+
+		var request = new StudioController.RedoRequest(attempt, null, null, 1, 2);
+		var view = controller.redo(flow, user, request).getBody();
+		assertNotNull(view);
+		assertEquals(List.of(WAITING, WAITING, READY), view.videoPlan().segmentStatuses());
+		assertEquals(replaces, view.renders().replacedSegments());
+		assertEquals(published, view.renders().published());
+
+		assertEquals(HttpStatus.ACCEPTED, controller.redo(flow, user, request).getStatusCode());
+		verify(jobs, times(1)).requestReplacement(eq(original), eq(42L), eq(attempt), any(), eq(pendingAssets), eq(replaces));
+	}
+
+	@Test
+	void blocksPartialReplacementIfItWouldKeepADifferentModel() {
+		var original = job(existing("another-provider"), Studio.Status.COMPLETE, null, null, List.of());
+		when(jobs.find(flow, 42L)).thenReturn(Optional.of(original));
+		var request = new StudioController.RedoRequest(UUID.randomUUID(), null, null, 1, 2);
+		var failure = assertThrows(ResponseStatusException.class, () -> controller.redo(flow, user, request));
+		assertEquals(HttpStatus.UNPROCESSABLE_CONTENT, failure.getStatusCode());
+		verify(jobs, never()).requestReplacement(any(), anyLong(), any(), any(), anyList(), anyList());
+		assertNotNull(controller.view(flow, user).renders().plan().fullRequests());
+	}
+
+	@Test
+	void aFullReplacementCreatesFreshAssetsOnlyForTheSelectedProvider() {
+		var original = job(existing("another-provider"), Studio.Status.COMPLETE, null, null, List.of());
+		var base = new Studio.Version(null, true, selection, script, original.assets(), null, List.of());
+		var newAssets = StudioRedo.full(base, media).stream()
+				.map(segment -> Studio.Asset.waiting(AgnesVideoGenerator.ID, segment)).toList();
+		var attempt = UUID.randomUUID();
+		var published = UUID.randomUUID();
+		var replaced = IntStream.range(0, newAssets.size()).boxed().toList();
+		var pending = job(newAssets, Studio.Status.VIDEO_PENDING, attempt, published, replaced);
+		when(jobs.find(flow, 42L)).thenReturn(Optional.of(original), Optional.of(pending));
+		when(jobs.versions(flow)).thenReturn(List.of(new Studio.Version(published, true, selection, script,
+				original.assets(), null, List.of())));
+		when(jobs.requestReplacement(original, 42L, attempt, base, newAssets, replaced)).thenReturn(true);
+		assertEquals(HttpStatus.ACCEPTED, controller.redo(flow, user,
+				new StudioController.RedoRequest(attempt, null, null, null, newAssets.size())).getStatusCode());
+		verify(jobs).requestReplacement(original, 42L, attempt, base, newAssets, replaced);
+	}
+
+	@Test
+	void servesOldPlaybackAndThePreviewIndependentlyUntilPublished() throws Exception {
+		var assets = existing(AgnesVideoGenerator.ID);
+		var oldId = UUID.randomUUID();
+		var newId = UUID.randomUUID();
+		var old = new Studio.Version(oldId, true, selection, script, assets, null, List.of());
+		var replacement = new Studio.Version(newId, false, selection, script, assets, null, List.of(2));
+		var waiting = job(assets, Studio.Status.VIDEO_PENDING, newId, oldId, List.of(2));
+		var ready = job(assets, Studio.Status.COMPLETE, newId, oldId, List.of(2));
+		when(jobs.find(flow, 42L)).thenReturn(Optional.of(waiting), Optional.of(ready));
+		when(jobs.versions(flow)).thenReturn(List.of(old, replacement));
+		when(jobs.findVersion(flow, oldId)).thenReturn(Optional.of(old));
+		when(jobs.findVersion(flow, newId)).thenReturn(Optional.of(replacement));
+		when(files.video(flow, newId)).thenReturn(Files.writeString(temp.resolve("video-" + newId + ".mp4"), "new video"));
+
+		assertEquals("old video", contents(controller.video(flow, user, false, null).getBody()));
+		assertEquals("new video", contents(controller.video(flow, user, false, newId).getBody()));
+		assertEquals("old video", contents(controller.video(flow, user, false, null).getBody()));
+
+		when(jobs.publish(ready, 42L, newId)).thenReturn(true);
+		when(jobs.find(flow, 42L)).thenReturn(Optional.of(ready),
+				Optional.of(job(assets, Studio.Status.COMPLETE, newId, newId, List.of(2))));
+		assertEquals(newId, controller.publishVersion(flow, newId, user).renders().published());
+		assertEquals("new video", contents(controller.video(flow, user, false, null).getBody()));
+		assertEquals("old video", contents(controller.video(flow, user, false, oldId).getBody()));
+	}
+
+	private static String contents(Resource resource) throws Exception {
+		assertNotNull(resource);
+		return Files.readString(resource.getFile().toPath());
+	}
+
+	private Studio.Job job(List<Studio.Asset> assets, Studio.Status status, UUID attempt, UUID published,
+			List<Integer> replaced) {
+		return new Studio.Job(flow, "서울", status, selection, script, assets, null, null, null,
+				"{}", "[]", "openai", "{}", attempt, published, replaced);
+	}
+
+	private static List<Studio.Asset> existing(String provider) {
+		return IntStream.range(0, 3).mapToObj(index -> {
+			var segment = new Studio.Segment(index * 10, (index + 1) * 10, 10,
+					List.of(new Studio.Shot(index, 0, 10)));
+			return Studio.Asset.waiting(provider, segment).withStatus(READY, "original-" + index, null).stored("sha-" + index);
+		}).toList();
+	}
+}

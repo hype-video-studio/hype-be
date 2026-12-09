@@ -57,6 +57,29 @@ class StudioFiles {
 		return root.resolve(flow.toString()).resolve("video.mp4");
 	}
 
+	Path video(UUID flow, UUID render) {
+		return render == null ? video(flow) : root.resolve(flow.toString()).resolve("video-" + render + ".mp4");
+	}
+
+	Path clipThumbnail(UUID flow, Studio.Asset asset) throws IOException, InterruptedException {
+		var source = generatedAsset(flow, asset);
+		var version = Studio.digest(asset.contentHash().getBytes(StandardCharsets.UTF_8));
+		var output = source.resolveSibling(source.getFileName() + "-" + version + ".jpg");
+		if (Files.isRegularFile(output)) return output;
+		if (!hasStoredAsset(flow, asset)) throw new IOException("Clip source is unavailable");
+		var work = Files.createTempDirectory(source.getParent(), "thumbnail-");
+		try {
+			var frame = "frame.jpg";
+			run(work, List.of("ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin",
+					"-ss", Double.toString(asset.segment().seconds() / 2.0), "-threads", "1", "-i", source.toString(),
+					"-frames:v", "1", "-vf", "scale=320:-2", "-threads", "1", frame), 15);
+			Files.move(work.resolve(frame), output, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+			return output;
+		} finally {
+			clear(work);
+		}
+	}
+
 	boolean savePhoto(UUID flow, Studio.Photo photo) {
 		if (!PlacePhotos.allowedDownload(photo.url())) return false;
 		var destination = cachedPhoto(flow, photo);
@@ -170,7 +193,7 @@ class StudioFiles {
 	}
 
 	void assemble(Studio.Job job, List<Studio.Asset> assets) throws IOException, InterruptedException {
-		var output = video(job.id());
+		var output = video(job.id(), job.renderId());
 		var work = Files.createTempDirectory(output.getParent(), "render-");
 		try {
 			var clips = assets.stream().filter(asset -> asset.segment() != null).toList();
