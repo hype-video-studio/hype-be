@@ -7,6 +7,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -41,14 +42,27 @@ final class Studio {
 			@NotBlank @Size(max = 350) String scene, @NotBlank @Size(max = 550) String motion,
 			@Size(max = 100) String lyric, Boolean continuePrevious) {}
 
+	enum PhotoOrigin { AI, UPLOAD }
+
 	record Photo(String url, String sourceUrl, String credit, String license, String licenseUrl, Long placeId,
-			String contentHash) {
+			String contentHash, @JsonInclude(JsonInclude.Include.NON_NULL) PhotoOrigin origin) {
 		Photo(String url, String sourceUrl, String credit, String license) {
 			this(url, sourceUrl, credit, license, null, null, null);
 		}
 
+		Photo(String url, String sourceUrl, String credit, String license, String licenseUrl, Long placeId,
+				String contentHash) {
+			this(url, sourceUrl, credit, license, licenseUrl, placeId, contentHash, null);
+		}
+
 		Photo withHash(String hash) {
-			return new Photo(url, sourceUrl, credit, license, licenseUrl, placeId, hash);
+			return new Photo(url, sourceUrl, credit, license, licenseUrl, placeId, hash, origin);
+		}
+
+		static Photo local(PhotoOrigin origin, String key, String hash) {
+			return new Photo("urn:hype:reference:" + origin + ":" + key, null,
+					origin == PhotoOrigin.AI ? "OpenAI" : "사용자 제공",
+					origin == PhotoOrigin.AI ? "AI 생성" : "직접 업로드", null, null, hash, origin);
 		}
 	}
 
@@ -73,7 +87,7 @@ final class Studio {
 	record View(String prompt, Status status, Selection selection, Script script, String scriptRevision,
 			String videoRevision, boolean scriptEditable, VideoPlan videoPlan,
 			int readyAssets, int totalAssets, boolean uploadedAudio, boolean audioRecoverable, String errorCode,
-			Renders renders) {}
+			Renders renders, boolean localPhotoVideo) {}
 
 	record Renders(UUID published, UUID attempt, List<Integer> replacedSegments,
 			List<VersionView> versions, RedoPlan plan) {}
@@ -152,10 +166,10 @@ final class Studio {
 					&& assets.stream().noneMatch(asset -> asset.status() == AssetStatus.SUBMITTING && asset.segment() != null)));
 		}
 
-		View view(VideoPlan videoPlan, String videoRevision, Renders renders) {
+		View view(VideoPlan videoPlan, String videoRevision, Renders renders, boolean localPhotoVideo) {
 			return new View(prompt, status, selection, script, scriptRevision(), videoRevision, scriptEditable(), videoPlan,
 					(int) assets.stream().filter(asset -> asset.status() == AssetStatus.READY).count(),
-					assets.size(), audioUpload != null, audioRecoverable(), errorCode, renders);
+					assets.size(), audioUpload != null, audioRecoverable(), errorCode, renders, localPhotoVideo);
 		}
 	}
 

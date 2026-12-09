@@ -34,6 +34,11 @@ class StudioRepository {
 				""").param("id", id.toString()).param("owner", owner).query(this::job).optional();
 	}
 
+	boolean activeFlow(UUID id) {
+		return db.sql("SELECT EXISTS (SELECT 1 FROM flow WHERE id = :id AND deleted_at IS NULL)")
+				.param("id", id.toString()).query(Boolean.class).single();
+	}
+
 	@Transactional
 	ScriptRequest requestScript(UUID id, long owner, Studio.Selection selection, String provider) {
 		var locked = db.sql("""
@@ -139,13 +144,26 @@ class StudioRepository {
 	}
 
 	boolean updateScript(Studio.Job job, long owner, Studio.Script script) {
+		return saveScript(job, owner, script, Studio.Status.REVIEW);
+	}
+
+	boolean queueReferenceRetry(Studio.Job job, long owner) {
+		return saveScript(job, owner, job.script(), Studio.Status.SCRIPT_PENDING);
+	}
+
+	boolean updateScriptAndPrepare(Studio.Job job, long owner, Studio.Script script) {
+		return saveScript(job, owner, script, Studio.Status.SCRIPT_PENDING);
+	}
+
+	private boolean saveScript(Studio.Job job, long owner, Studio.Script script, Studio.Status next) {
 		return db.sql("""
 				UPDATE flow_studio s JOIN flow f ON s.flow_id = f.id
-				SET s.script = :script, s.status = 'REVIEW', s.assets = NULL, s.error_code = NULL
+				SET s.script = :script, s.status = :next, s.assets = NULL, s.error_code = NULL,
+				    s.next_run = CURRENT_TIMESTAMP(6), s.lease_until = NULL, s.lease_token = NULL
 				WHERE s.flow_id = :id AND f.user_id = :owner AND f.deleted_at IS NULL AND s.status = :status
 				  AND s.script = CAST(:previous AS JSON) AND s.assets <=> CAST(:assets AS JSON)
 				""").param("script", json.writeValueAsString(script)).param("previous", job.savedScript())
-				.param("assets", job.savedAssets())
+				.param("assets", job.savedAssets()).param("next", next.name())
 				.param("id", job.id().toString()).param("owner", owner).param("status", job.status().name()).update() == 1;
 	}
 

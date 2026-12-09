@@ -109,7 +109,8 @@ class StudioController {
 					&& (change.scene().contains(saved.place()) || change.motion().contains(saved.place()))) {
 				throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
 			}
-			var photo = place.equals(saved.place()) ? saved.photo() : null;
+			var photo = place.equals(saved.place()) || (saved.photo() != null && saved.photo().origin() == Studio.PhotoOrigin.UPLOAD)
+					? saved.photo() : null;
 			var lyric = job.selection().audioMode() == Studio.AudioMode.VOCAL ? optionalText(change.lyric()) : null;
 			boolean connected = index > 0 && Objects.requireNonNullElse(change.continuePrevious(), saved.continuePrevious());
 			cuts.add(new Studio.Cut(change.title().strip(), place, change.scene().strip(), change.motion().strip(),
@@ -117,7 +118,9 @@ class StudioController {
 		}
 		var musicStyle = job.selection().audioMode() == Studio.AudioMode.SILENT ? null : optionalText(edit.musicStyle());
 		var script = references.resolve(id, new Studio.Script(edit.title().strip(), musicStyle, cuts));
-		if (!jobs.updateScript(job, owner, script)) throw new ResponseStatusException(HttpStatus.CONFLICT);
+		boolean pendingPhotos = script.cuts().stream().anyMatch(cut -> cut.photo() == null);
+		boolean saved = pendingPhotos ? jobs.updateScriptAndPrepare(job, owner, script) : jobs.updateScript(job, owner, script);
+		if (!saved) throw new ResponseStatusException(HttpStatus.CONFLICT);
 		return studioView(load(id, owner));
 	}
 
@@ -161,6 +164,7 @@ class StudioController {
 			}
 			assets.add(track.retry());
 		}
+		requireDeliverablePhotos(job.script(), assets);
 		boolean accepted = jobs.requestVideo(job, owner, assets);
 		job = load(id, owner);
 		if (!accepted && job.status() != VIDEO_PENDING && job.status() != COMPLETE) {
@@ -227,6 +231,7 @@ class StudioController {
 		} catch (IOException unavailable) {
 			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
 		}
+		requireDeliverablePhotos(base.script(), assets);
 		if (!jobs.requestReplacement(job, owner, request.requestId(), base, assets, replaced)) {
 			job = load(id, owner);
 			if (!request.requestId().equals(job.renderId())) throw new ResponseStatusException(HttpStatus.CONFLICT);
@@ -376,12 +381,56 @@ class StudioController {
 		if (!choice.photo().contentHash().equals(files.photoFingerprint(id, index, choice.photo()))) {
 			throw new ResponseStatusException(HttpStatus.CONFLICT);
 		}
-		var cuts = new ArrayList<>(job.script().cuts());
-		cuts.set(index, cuts.get(index).withPhoto(choice.photo()));
-		var script = new Studio.Script(job.script().title(), job.script().musicStyle(), List.copyOf(cuts));
+		return replacePhoto(job, users.idForSubject(user.getSubject()), index, choice.photo());
+	}
+
+	@PutMapping(value = "/photos/{index}/upload", consumes = {MediaType.IMAGE_JPEG_VALUE, MediaType.IMAGE_PNG_VALUE,
+			MediaType.APPLICATION_OCTET_STREAM_VALUE})
+	Studio.View uploadPhoto(@PathVariable UUID id, @PathVariable int index, @RequestParam String revision,
+			@AuthenticationPrincipal OidcUser user, HttpServletRequest request) {
+		var job = editablePhoto(id, user, index);
+		if (!job.scriptRevision().equals(revision)) throw new ResponseStatusException(HttpStatus.CONFLICT);
+		if (request.getContentLengthLong() > StudioFiles.MAX_PHOTO_BYTES) {
+			throw new ResponseStatusException(HttpStatus.CONTENT_TOO_LARGE);
+		}
+		Studio.Photo photo;
+		try (var input = request.getInputStream()) {
+			photo = files.saveLocalPhoto(id, input, Studio.PhotoOrigin.UPLOAD, null);
+		} catch (IOException ex) {
+			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
+		}
+		return replacePhoto(job, users.idForSubject(user.getSubject()), index, photo);
+	}
+
+	@PostMapping(value = "/photos/retry", consumes = MediaType.APPLICATION_JSON_VALUE)
+	ResponseEntity<Studio.View> retryPhotos(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user,
+			@Valid @RequestBody PhotoChoiceRequest request) {
 		var owner = users.idForSubject(user.getSubject());
+		var job = load(id, owner);
+		if (job.status() == SCRIPT_PENDING && job.script() != null) {
+			return ResponseEntity.accepted().body(studioView(job));
+		}
+		if (!job.scriptEditable() || !job.scriptRevision().equals(request.revision())
+				|| job.script().cuts().stream().allMatch(cut -> cut.photo() != null)) {
+			throw new ResponseStatusException(HttpStatus.CONFLICT);
+		}
+		if (!jobs.queueReferenceRetry(job, owner)) throw new ResponseStatusException(HttpStatus.CONFLICT);
+		return ResponseEntity.accepted().body(studioView(load(id, owner)));
+	}
+
+	private Studio.View replacePhoto(Studio.Job job, long owner, int index, Studio.Photo photo) {
+		var cuts = new ArrayList<>(job.script().cuts());
+		for (int other = 0; other < cuts.size(); other++) {
+			var existing = cuts.get(other).photo();
+			if (other != index && existing != null && (photo.url().equals(existing.url())
+					|| photo.contentHash().equals(files.photoFingerprint(job.id(), other, existing)))) {
+				throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
+			}
+		}
+		cuts.set(index, cuts.get(index).withPhoto(photo));
+		var script = new Studio.Script(job.script().title(), job.script().musicStyle(), List.copyOf(cuts));
 		if (!jobs.updateScript(job, owner, script)) throw new ResponseStatusException(HttpStatus.CONFLICT);
-		return studioView(load(id, owner));
+		return studioView(load(job.id(), owner));
 	}
 
 	private Studio.Job editablePhoto(UUID id, OidcUser user, int index) {
@@ -464,6 +513,17 @@ class StudioController {
 		return jobs.find(id, owner).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
 	}
 
+	private void requireDeliverablePhotos(Studio.Script script, List<Studio.Asset> assets) {
+		for (var asset : assets) {
+			if (asset.segment() == null || asset.status() != Studio.AssetStatus.WAITING) continue;
+			var media = providers.video(asset.provider());
+			if (media != null && !media.canUseLocalPhotos() && asset.segment().shots().stream()
+					.anyMatch(shot -> script.cuts().get(shot.cutIndex()).photo().origin() != null)) {
+				throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "Private reference delivery is unavailable");
+			}
+		}
+	}
+
 	private Studio.Version findVersion(Studio.Job job, UUID version) {
 		return jobs.findVersion(job.id(), version)
 				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
@@ -535,7 +595,7 @@ class StudioController {
 		String revision = job.script() == null ? null : Studio.digest(("%s\n%s\n%s\n%s\n%s\n%s".formatted(
 				job.scriptRevision(), job.selection().audioMode(), job.audioUpload(), videoId, musicId,
 				plan == null ? "" : plan.segments())).getBytes(StandardCharsets.UTF_8));
-		return job.view(plan, revision, renders(job));
+		return job.view(plan, revision, renders(job), media != null && media.canUseLocalPhotos());
 	}
 
 	private static List<Integer> continuityBreaks(Studio.Script script, List<Studio.Segment> segments) {

@@ -4,12 +4,14 @@ import java.io.IOException;
 import java.net.URI;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -30,9 +32,11 @@ class AgnesVideoGenerator implements MediaGenerator {
 	private final RestClient files = StudioHttp.client(Duration.ofSeconds(45)).build();
 	private final boolean available;
 	private final boolean configured;
+	private final StudioPhotoLinks links;
 
-	AgnesVideoGenerator(@Value("${studio.agnes.key}") String key,
+	AgnesVideoGenerator(StudioPhotoLinks links, @Value("${studio.agnes.key}") String key,
 			@Value("${studio.agnes.free-trial-confirmed}") boolean freeTrialConfirmed) {
+		this.links = links;
 		var keyKind = key.toLowerCase(Locale.ROOT);
 		configured = !key.isBlank();
 		available = configured && freeTrialConfirmed && !keyKind.startsWith("apk-") && !keyKind.startsWith("cpk-");
@@ -62,10 +66,14 @@ class AgnesVideoGenerator implements MediaGenerator {
 	public boolean reusesImageReferences() { return true; }
 
 	@Override
+	public boolean canUseLocalPhotos() { return links.available(); }
+
+	@Override
 	public String submitSegment(UUID flow, Studio.Segment segment, List<Studio.Cut> cuts) {
 		if (!available || !freeTrialPublished()) throw new Rejected();
 		try {
-			var response = api.post().uri("/v1/videos").body(requestBody(segment, cuts)).retrieve().body(JsonNode.class);
+			var body = requestBody(segment, cuts, photo -> photo.origin() == null ? photo.url() : links.url(flow, photo));
+			var response = api.post().uri("/v1/videos").body(body).retrieve().body(JsonNode.class);
 			var ticket = response == null ? "" : response.path("video_id").asText("");
 			if (!ticket.matches("(?:video|task)_[a-zA-Z0-9_-]{1,160}")) {
 				throw new IllegalStateException("Invalid Agnes video ID");
@@ -91,7 +99,13 @@ class AgnesVideoGenerator implements MediaGenerator {
 	}
 
 	static Map<String, Object> requestBody(Studio.Segment segment, List<Studio.Cut> cuts) {
+		return requestBody(segment, cuts, Studio.Photo::url);
+	}
+
+	static Map<String, Object> requestBody(Studio.Segment segment, List<Studio.Cut> cuts,
+			Function<Studio.Photo, String> sourceUrl) {
 		var pictures = new LinkedHashMap<String, Integer>();
+		var urls = new ArrayList<String>();
 		var prompt = new StringBuilder("""
 				Create a coherent Korean travel film sequence. Preserve each real landmark and composition
 				from its corresponding reference photo. Keep cuts chronological and use their full time ranges.
@@ -99,7 +113,10 @@ class AgnesVideoGenerator implements MediaGenerator {
 				""");
 		for (var shot : segment.shots()) {
 			var cut = cuts.get(shot.cutIndex());
-			int picture = pictures.computeIfAbsent(cut.photo().url(), ignored -> pictures.size() + 1);
+			int picture = pictures.computeIfAbsent(cut.photo().url(), ignored -> {
+				urls.add(sourceUrl.apply(cut.photo()));
+				return urls.size();
+			});
 			prompt.append("%d–%d seconds, <Picture %d>. Scene: %s%nMotion: %s%n".formatted(
 					shot.startSecond(), shot.endSecond(), picture, cut.scene(), cut.motion()));
 			if (cut.continuePrevious() && shot.startSecond() > 0) {
@@ -108,7 +125,7 @@ class AgnesVideoGenerator implements MediaGenerator {
 		}
 		return Map.of("model", MODEL, "mode", "reference", "prompt", prompt.toString(),
 				"size", "720P", "n", 1, "aspect_ratio", "9:16",
-				"seconds", Integer.toString(segment.renderSeconds()), "images", List.copyOf(pictures.keySet()));
+				"seconds", Integer.toString(segment.renderSeconds()), "images", List.copyOf(urls));
 	}
 
 	@Override

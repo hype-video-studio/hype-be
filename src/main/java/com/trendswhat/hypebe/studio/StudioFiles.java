@@ -16,6 +16,7 @@ import java.security.DigestInputStream;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -27,13 +28,25 @@ import org.springframework.web.client.RestClient;
 @Component
 class StudioFiles {
 	static final long MAX_ASSET_BYTES = 100_000_000;
+	static final long MAX_PHOTO_BYTES = 12_000_000;
 	private final RestClient web = StudioHttp.client(Duration.ofSeconds(30))
 			.defaultHeader("User-Agent", "HypeStudio/1.0 (contact@trendswhat.com)").build();
 	private final Path root = Path.of("build", "studio-media").toAbsolutePath();
 
 	private Path cachedPhoto(UUID flow, Studio.Photo photo) {
-		var key = Studio.digest(photo.url().getBytes(StandardCharsets.UTF_8));
+		return referenceFile(flow, photoKey(photo));
+	}
+
+	static String photoKey(Studio.Photo photo) {
+		return Studio.digest(photo.url().getBytes(StandardCharsets.UTF_8));
+	}
+
+	Path referenceFile(UUID flow, String key) {
 		return root.resolve(flow.toString()).resolve("reference-" + key + ".jpg");
+	}
+
+	Path referenceSigningKey() {
+		return root.resolve(".reference-signing-key");
 	}
 
 	Path photo(UUID flow, int index, Studio.Photo photo) {
@@ -81,14 +94,15 @@ class StudioFiles {
 	}
 
 	boolean savePhoto(UUID flow, Studio.Photo photo) {
-		if (!PlacePhotos.allowedDownload(photo.url())) return false;
 		var destination = cachedPhoto(flow, photo);
+		if (photo.origin() != null) return Files.isRegularFile(destination);
+		if (!PlacePhotos.allowedDownload(photo.url())) return false;
 		if (Files.isRegularFile(destination)) return true;
 		try {
 			Files.createDirectories(destination.getParent());
 			var temporary = Files.createTempFile(destination.getParent(), "source-", ".img");
 			try {
-				download(photo.url(), temporary, 12_000_000);
+				download(photo.url(), temporary, MAX_PHOTO_BYTES);
 				var source = ImageIO.read(temporary.toFile());
 				if (source == null || source.getWidth() < 240 || source.getHeight() < 240) return false;
 				double scale = Math.min(1.0, 1600.0 / Math.max(source.getWidth(), source.getHeight()));
@@ -109,6 +123,63 @@ class StudioFiles {
 			}
 		} catch (IOException | org.springframework.web.client.RestClientException ex) {
 			return false;
+		}
+	}
+
+	Studio.Photo generatedPhoto(UUID flow, String key) {
+		var photo = Studio.Photo.local(Studio.PhotoOrigin.AI, key, null);
+		var hash = photoFingerprint(flow, 0, photo);
+		return hash == null ? null : photo.withHash(hash);
+	}
+
+	Studio.Photo saveLocalPhoto(UUID flow, InputStream input, Studio.PhotoOrigin origin, String inputKey) throws IOException {
+		var folder = root.resolve(flow.toString());
+		Files.createDirectories(folder);
+		var work = Files.createTempDirectory(folder, "reference-upload-");
+		try {
+			var staged = work.resolve("original");
+			writeBounded(input, staged, MAX_PHOTO_BYTES);
+			var image = readLocalPhoto(staged);
+			var jpeg = work.resolve("reference.jpg");
+			double scale = Math.min(1.0, 1600.0 / Math.max(image.getWidth(), image.getHeight()));
+			var rgb = new BufferedImage((int) (image.getWidth() * scale),
+					(int) (image.getHeight() * scale), BufferedImage.TYPE_INT_RGB);
+			var graphics = rgb.createGraphics();
+			try {
+				graphics.drawImage(image, 0, 0, rgb.getWidth(), rgb.getHeight(), Color.BLACK, null);
+			} finally {
+				graphics.dispose();
+			}
+			if (!ImageIO.write(rgb, "jpg", jpeg.toFile())) throw new IOException("JPEG encoder is unavailable");
+			var hash = fingerprint(jpeg);
+			var photo = Studio.Photo.local(origin, inputKey == null ? hash : inputKey, hash);
+			Files.move(jpeg, cachedPhoto(flow, photo), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+			return photo;
+		} finally {
+			clear(work);
+		}
+	}
+
+	private static BufferedImage readLocalPhoto(Path source) throws IOException {
+		try (var input = ImageIO.createImageInputStream(source.toFile())) {
+			if (input == null) throw new IOException("Unsupported image");
+			var readers = ImageIO.getImageReaders(input);
+			if (!readers.hasNext()) throw new IOException("Unsupported image");
+			var reader = readers.next();
+			try {
+				if (!List.of("JPEG", "PNG").contains(reader.getFormatName().toUpperCase(Locale.ROOT))) {
+					throw new IOException("Only JPEG and PNG images are supported");
+				}
+				reader.setInput(input, true, true);
+				int width = reader.getWidth(0);
+				int height = reader.getHeight(0);
+				if (width < 240 || height < 240 || (long) width * height > 24_000_000) {
+					throw new IOException("Unsupported image dimensions");
+				}
+				return reader.read(0);
+			} finally {
+				reader.dispose();
+			}
 		}
 	}
 
@@ -229,7 +300,7 @@ class StudioFiles {
 					var label = photo.credit() + " / " + photo.license() + " / AI 영상화";
 					var creditFile = "credit-" + index + "-" + shot.cutIndex() + ".txt";
 					Files.writeString(work.resolve(creditFile), label);
-				credits.add(label + " " + photo.sourceUrl() + " " + photo.url()
+				credits.add(photo.sourceUrl() == null ? label : label + " " + photo.sourceUrl() + " " + photo.url()
 						+ (photo.licenseUrl() == null ? "" : " " + photo.licenseUrl()));
 				filter.append(",drawtext=fontfile=credits-font.ttc:textfile=").append(creditFile)
 							.append(":expansion=none:fontcolor=white:fontsize=22:box=1:boxcolor=black@0.72")

@@ -28,6 +28,8 @@ class SecurityConfiguration {
 				.cors(Customizer.withDefaults())
 				.authorizeHttpRequests(auth -> auth
 						.requestMatchers("/actuator/health", "/actuator/health/**", "/error").permitAll()
+						.requestMatchers(HttpMethod.GET, "/api/studio/references/{flow}/{key}/{expires}/{file}").permitAll()
+						.requestMatchers(HttpMethod.HEAD, "/api/studio/references/{flow}/{key}/{expires}/{file}").permitAll()
 						.anyRequest().authenticated())
 				.exceptionHandling(errors -> errors.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
 				.requestCache(AbstractHttpConfigurer::disable)
@@ -39,8 +41,12 @@ class SecurityConfiguration {
 						.ignoringRequestMatchers("/api/auth/logout", "/api/flows",
 								"/api/flows/{id}/studio/script", "/api/flows/{id}/studio/video", "/api/flows/{id}/studio/audio",
 								"/api/flows/{id}/studio/video/recover", "/api/flows/{id}/studio/audio/silent")
+						.ignoringRequestMatchers(PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST,
+								"/api/flows/{id}/studio/photos/retry"))
 						.ignoringRequestMatchers(PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.PUT,
-								"/api/flows/{id}/studio/photos/{index}/choices/{choiceId}"))
+								"/api/flows/{id}/studio/photos/{index}/choices/{choiceId}"),
+								PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.PUT,
+										"/api/flows/{id}/studio/photos/{index}/upload"))
 						.ignoringRequestMatchers(PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.DELETE, "/api/flows/{id}")))
 				.logout(logout -> logout
 						.logoutUrl("/api/auth/logout")

@@ -8,6 +8,7 @@ interface MediaGenerator extends GenerationProvider {
 	int maximumSeconds();
 	int maximumReferences();
 	default boolean reusesImageReferences() { return false; }
+	default boolean canUseLocalPhotos() { return true; }
 	String submitSegment(UUID flow, Studio.Segment segment, List<Studio.Cut> cuts);
 	class QueueFull extends RuntimeException {
 		private final int retryAfterSeconds;

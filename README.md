@@ -2,6 +2,10 @@
 
 The studio stores scripts, source photos and generation state in the existing owner-scoped Flow. The renderer saves photos and videos under build/studio-media. The Compose service mounts that directory on a persistent volume.
 
+Reference uploads accept JPEG and PNG files up to 12 MB. The editor serves them to the project owner. Agnes can fetch a reference through a four-hour link bound to that image and project. Keep the media volume mounted to preserve the signing key and reference files.
+
+Production serves those links from `https://api.hype.trendswhat.com`. A local Agnes instance needs a public HTTPS address for its own backend, configured through `studio.references.public-origin`. Without one, the editor can still prepare and preview the images. Providers that upload media directly can render them without a public address.
+
 ## Local setup
 
 - Use Java 25, MySQL, FFmpeg with libx264 and drawtext, ffprobe, Fontconfig and a Korean font such as Noto Sans CJK KR.
