@@ -32,6 +32,18 @@ class SegmentPlannerTest {
 	}
 
 	@Test
+	void usesTwoRequestsWhenTheSelectedProviderAllows15Seconds() {
+		var cuts = cuts(4, 5, 6, 4, 5, 6);
+		var segments = SegmentPlanner.plan(cuts, 4, 15, 5, true);
+		assertEquals(List.of(15, 15), segments.stream().map(Studio.Segment::renderSeconds).toList());
+		assertEquals(List.of(3, 3), segments.stream().map(segment -> segment.shots().size()).toList());
+		assertEquals(List.of(new Studio.Shot(0, 0, 4), new Studio.Shot(1, 4, 9), new Studio.Shot(2, 9, 15)),
+				segments.getFirst().shots());
+		assertEquals(List.of(new Studio.Shot(3, 0, 4), new Studio.Shot(4, 4, 9), new Studio.Shot(5, 9, 15)),
+				segments.getLast().shots());
+	}
+
+	@Test
 	void movesTheRequestBoundaryToKeepLinkedShotsTogetherWithoutAnExtraRequest() {
 		var cuts = cuts(3, 3, 4, 4, 4, 4, 4, 4);
 		var next = cuts.get(3);

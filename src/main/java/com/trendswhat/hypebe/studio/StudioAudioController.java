@@ -6,7 +6,6 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.Semaphore;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -38,20 +37,24 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 @RequestMapping("/api/flows/{id}/studio/audio-edit")
 class StudioAudioController {
-	record ExportRequest(@Min(0) long revision, UUID pictureVersion) {}
+	record ExportRequest(@Min(0) long revision, UUID pictureVersion, @Min(0) Long timelineRevision) {}
 	record Export(String id) {}
 
 	private final StudioRepository jobs;
 	private final StudioAudioRepository audio;
+	private final StudioTimelineRepository timelines;
 	private final Users users;
 	private final StudioFiles files;
-	private final Semaphore ffmpeg = new Semaphore(2);
+	private final StudioTranscodeSlots ffmpeg;
 
-	StudioAudioController(StudioRepository jobs, StudioAudioRepository audio, Users users, StudioFiles files) {
+	StudioAudioController(StudioRepository jobs, StudioAudioRepository audio, StudioTimelineRepository timelines,
+			Users users, StudioFiles files, StudioTranscodeSlots ffmpeg) {
 		this.jobs = jobs;
 		this.audio = audio;
+		this.timelines = timelines;
 		this.users = users;
 		this.files = files;
+		this.ffmpeg = ffmpeg;
 	}
 
 	@GetMapping
@@ -131,16 +134,14 @@ class StudioAudioController {
 		var job = load(id, users.idForSubject(user.getSubject()));
 		var edit = audio.arrangement(id);
 		if (edit.revision() != request.revision()) throw new ResponseStatusException(HttpStatus.CONFLICT);
-		UUID base = request.pictureVersion();
-		if (base == null && (job.status() != Studio.Status.COMPLETE || job.publishedRenderId() != null)) {
-			throw new ResponseStatusException(HttpStatus.CONFLICT);
-		}
-		var picture = base == null ? files.video(id) : jobs.findVersion(id, base)
-				.map(version -> files.video(id, version.legacy() ? null : version.id())).orElse(null);
-		if (picture == null || !Files.isRegularFile(picture)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+		var source = StudioTimelineController.pictureSource(jobs, job, request.pictureVersion());
+		var picture = files.video(id, source.legacy() ? null : source.id());
+		if (!Files.isRegularFile(picture)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+		var timeline = request.timelineRevision() == null ? null : exportTimeline(id, source, request.timelineRevision());
 		if (!ffmpeg.tryAcquire()) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
 		try {
-			return new Export(files.mixEditorAudio(id, picture, edit));
+			var sequence = timeline == null ? picture : files.renderEditorPicture(id, picture, timeline.clips());
+			return new Export(files.mixEditorAudio(id, sequence, edit));
 		} catch (IOException ex) {
 			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
 		} catch (InterruptedException ex) {
@@ -151,6 +152,16 @@ class StudioAudioController {
 		}
 	}
 
+	private StudioTimeline.Arrangement exportTimeline(UUID id, Studio.Version source, long revision) {
+		var cuts = StudioTimeline.sourceCuts(source);
+		var timeline = timelines.arrangement(id, StudioTimeline.sourceKey(source), StudioTimeline.original(cuts));
+		if (timeline.revision() != revision) throw new ResponseStatusException(HttpStatus.CONFLICT);
+		if (!StudioTimeline.validClips(timeline.clips(), cuts.size())) {
+			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
+		}
+		return timeline;
+	}
+
 	@GetMapping("/exports/{export}")
 	ResponseEntity<Resource> download(@PathVariable UUID id, @PathVariable String export, @AuthenticationPrincipal OidcUser user) {
 		load(id, users.idForSubject(user.getSubject()));
@@ -158,7 +169,7 @@ class StudioAudioController {
 		var file = files.editorExport(id, export);
 		if (!Files.isRegularFile(file)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.parseMediaType("video/mp4"))
-				.header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename("hype-" + id + "-audio-edit.mp4").build().toString())
+				.header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename("hype-" + id + "-edit.mp4").build().toString())
 				.body(new FileSystemResource(file));
 	}
 

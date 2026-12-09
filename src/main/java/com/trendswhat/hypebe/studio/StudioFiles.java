@@ -267,6 +267,76 @@ class StudioFiles {
 		return root.resolve(flow.toString()).resolve("editor-mix-" + id + ".mp4");
 	}
 
+	Path editorFrame(Path source, int frame) throws IOException {
+		var key = Studio.digest((source.getFileName() + ":" + Files.size(source) + ":" + Files.getLastModifiedTime(source))
+				.getBytes(StandardCharsets.UTF_8));
+		return source.resolveSibling("editor-frame-" + key + "-" + frame + ".jpg");
+	}
+
+	void extractEditorFrame(Path source, int frame, Path output) throws IOException, InterruptedException {
+		if (Files.isRegularFile(output)) return;
+		var work = Files.createTempDirectory(output.getParent(), "editor-frame-");
+		try {
+			run(work, List.of("ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-threads", "1",
+					"-i", source.toString(), "-an", "-filter_threads", "1",
+					"-vf", "trim=start_frame=" + frame + ":end_frame=" + (frame + 1) + ",scale=360:640",
+					"-frames:v", "1", "-threads:v", "1", "-q:v", "3", "-update", "1", "frame.jpg"), 15);
+			var jpeg = work.resolve("frame.jpg");
+			if (!Files.isRegularFile(jpeg) || Files.size(jpeg) == 0) throw new IOException("Source frame is unavailable");
+			Files.move(jpeg, output, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+		} finally {
+			clear(work);
+		}
+	}
+
+	Path editorPicture(UUID flow, String id) {
+		return root.resolve(flow.toString()).resolve("editor-picture-" + id + ".mp4");
+	}
+
+	Path renderEditorPicture(UUID flow, Path source, List<StudioTimeline.Clip> clips)
+			throws IOException, InterruptedException {
+		if (StudioTimeline.isSourceOrder(clips)) return source;
+		var ranges = clips.stream().map(clip -> clip.sourceInFrame() + "-" + clip.sourceOutFrame()).toList();
+		var id = Studio.digest(("timeline-v1\n" + fingerprint(source) + "\n" + ranges).getBytes(StandardCharsets.UTF_8));
+		var output = editorPicture(flow, id);
+		if (Files.isRegularFile(output)) return output;
+		var work = Files.createTempDirectory(output.getParent(), "picture-edit-");
+		try {
+			var list = new StringBuilder();
+			int index = 0;
+			var remaining = clips.iterator();
+			var current = remaining.next();
+			while (current != null) {
+				int first = current.sourceInFrame();
+				int end = current.sourceOutFrame();
+				current = remaining.hasNext() ? remaining.next() : null;
+				// Adjacent original frames are one extraction even if they have different editing metadata.
+				while (current != null && current.sourceInFrame() == end) {
+					end = current.sourceOutFrame();
+					current = remaining.hasNext() ? remaining.next() : null;
+				}
+				var part = "part-" + index++ + ".mp4";
+				run(work, List.of("ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-threads", "1",
+						"-i", source.toString(), "-map", "0:v:0", "-an", "-filter_threads", "1",
+						"-vf", "trim=start_frame=" + first + ":end_frame=" + end + ",setpts=PTS-STARTPTS",
+						"-frames:v", Integer.toString(end - first), "-c:v", "libx264", "-threads:v", "2",
+						"-preset", "veryfast", "-pix_fmt", "yuv420p", part), 45);
+				list.append("file '").append(part).append("'\n")
+						.append("duration ").append((end - first) / (double) StudioAudio.FRAMES_PER_SECOND).append('\n');
+			}
+			Files.writeString(work.resolve("parts.txt"), list);
+			var staged = work.resolve("edited.mp4");
+			run(work, List.of("ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-f", "concat",
+					"-safe", "1", "-i", "parts.txt", "-i", source.toString(), "-map", "0:v:0",
+					"-map", "1:a:0?", "-map_metadata", "1", "-c", "copy", "-movflags", "+faststart", staged.toString()), 30);
+			validatePicture(work, staged);
+			Files.move(staged, output, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+			return output;
+		} finally {
+			clear(work);
+		}
+	}
+
 	String mixEditorAudio(UUID flow, Path picture, StudioAudio.Arrangement edit) throws IOException, InterruptedException {
 		var id = Studio.digest((fingerprint(picture) + "\n" + edit).getBytes(StandardCharsets.UTF_8));
 		var output = editorExport(flow, id);
@@ -435,6 +505,16 @@ class StudioFiles {
 	}
 
 	private static void validateOutput(Path work, Path video, boolean hasAudio) throws IOException, InterruptedException {
+		validatePicture(work, video);
+		run(work, List.of("ffprobe", "-v", "error", "-select_streams", "a", "-show_entries",
+				"stream=codec_name,duration", "-of", "default=noprint_wrappers=1", video.toString()), 12);
+		var audio = Files.readAllLines(work.resolve("process.out"));
+		if (hasAudio ? !audio.contains("codec_name=aac") || !durationMatches(audio) : !audio.isEmpty()) {
+			throw new IOException("Unexpected video audio stream");
+		}
+	}
+
+	private static void validatePicture(Path work, Path video) throws IOException, InterruptedException {
 		run(work, List.of("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
 				"stream=codec_name,width,height,r_frame_rate,nb_frames,duration", "-of", "default=noprint_wrappers=1",
 				video.toString()), 12);
@@ -442,12 +522,6 @@ class StudioFiles {
 		if (!fields.containsAll(List.of("codec_name=h264", "width=720", "height=1280", "r_frame_rate=24/1",
 				"nb_frames=" + (Studio.TOTAL_SECONDS * 24))) || !durationMatches(fields)) {
 			throw new IOException("Unexpected video format or duration");
-		}
-		run(work, List.of("ffprobe", "-v", "error", "-select_streams", "a", "-show_entries",
-				"stream=codec_name,duration", "-of", "default=noprint_wrappers=1", video.toString()), 12);
-		var audio = Files.readAllLines(work.resolve("process.out"));
-		if (hasAudio ? !audio.contains("codec_name=aac") || !durationMatches(audio) : !audio.isEmpty()) {
-			throw new IOException("Unexpected video audio stream");
 		}
 	}
 
