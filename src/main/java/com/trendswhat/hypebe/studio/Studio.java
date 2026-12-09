@@ -105,7 +105,7 @@ final class Studio {
 		}
 	}
 
-	record VideoPlan(List<Segment> segments, List<AssetStatus> segmentStatuses, int readySegments,
+	record VideoPlan(List<Segment> segments, List<AssetStatus> segmentStatuses, List<Integer> segmentProgress, int readySegments,
 			Integer maximumSeconds, Integer maximumReferences, List<Integer> continuityBreaks) {}
 
 	record View(String prompt, Status status, Selection selection, Script script, String scriptRevision,
@@ -133,7 +133,19 @@ final class Studio {
 	enum AssetStatus { WAITING, SUBMITTING, SUBMITTED, READY, FAILED }
 
 	record Asset(String provider, AssetStatus status, String remoteId, String url, Segment segment,
-			String contentHash, int retryCount, long submittedAt) {
+			String contentHash, int retryCount, long submittedAt, Integer progress) {
+		Asset(String provider, AssetStatus status, String remoteId, String url, Segment segment,
+				String contentHash, int retryCount, long submittedAt) {
+			this(provider, status, remoteId, url, segment, contentHash, retryCount, submittedAt, null);
+		}
+
+		Asset withProgress(Integer reported) {
+			if (reported == null || reported < 0 || reported > 100) return this;
+			int percent = Math.min(99, reported);
+			if (progress != null && progress >= percent) return this;
+			return new Asset(provider, status, remoteId, url, segment, contentHash, retryCount, submittedAt, percent);
+		}
+
 		static Asset waiting(String provider, Segment segment) {
 			return new Asset(provider, AssetStatus.WAITING, null, null, segment, null, 0, 0);
 		}
@@ -145,7 +157,7 @@ final class Studio {
 		}
 
 		Asset deferred() {
-			return new Asset(provider, status, remoteId, url, segment, contentHash, retryCount + 1, submittedAt);
+			return new Asset(provider, status, remoteId, url, segment, contentHash, retryCount + 1, submittedAt, progress);
 		}
 
 		Asset stored(String hash) {
@@ -154,13 +166,13 @@ final class Studio {
 
 		Asset forPolling() {
 			long started = submittedAt == 0 ? java.time.Instant.now().getEpochSecond() : submittedAt;
-			return new Asset(provider, AssetStatus.SUBMITTED, remoteId, null, segment, contentHash, retryCount, started);
+			return new Asset(provider, AssetStatus.SUBMITTED, remoteId, null, segment, contentHash, retryCount, started, progress);
 		}
 
 		Asset retry() {
 			if (status == AssetStatus.FAILED) return waiting(provider, segment);
 			long started = status == AssetStatus.SUBMITTED ? java.time.Instant.now().getEpochSecond() : submittedAt;
-			return new Asset(provider, status, remoteId, url, segment, contentHash, 0, started);
+			return new Asset(provider, status, remoteId, url, segment, contentHash, 0, started, progress);
 		}
 	}
 

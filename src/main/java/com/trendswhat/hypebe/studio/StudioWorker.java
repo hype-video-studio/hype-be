@@ -167,15 +167,21 @@ class StudioWorker {
 		}
 		var submitted = asset.status() == READY ? asset.forPolling() : asset;
 		try {
-			String locator = asset.status() == READY && asset.url() != null
-					? asset.url() : adapter.result(asset.remoteId());
+			var result = asset.status() == READY && asset.url() != null
+					? new GenerationProvider.Result(asset.url(), null)
+					: adapter instanceof GenerationProvider.ProgressReporting tracked
+						? tracked.poll(asset.remoteId())
+						: new GenerationProvider.Result(adapter.result(asset.remoteId()), null);
+			var locator = result.locator();
 			if (locator == null) {
+				var observed = submitted.withProgress(result.progress());
 				if (submitted.submittedAt() > 0 && Instant.now().getEpochSecond() - submitted.submittedAt() > 3600) {
 					fail(job, asset, "POLL_TIMEOUT");
 				} else if (submitted.submittedAt() == 0) {
-					saveAndContinue(job, assets, index, submitted.forPolling());
-				} else if (jobs.checkpoint(job, assets)) {
-					jobs.finish(job, VIDEO_PENDING, job.script(), null, 8);
+					saveAndContinue(job, assets, index, observed.forPolling());
+				} else {
+					assets.set(index, observed);
+					if (jobs.checkpoint(job, assets)) jobs.finish(job, VIDEO_PENDING, job.script(), null, 8);
 				}
 				return;
 			}

@@ -598,14 +598,16 @@ class StudioController {
 			int ready = (int) submitted.stream().filter(asset -> asset.status() == Studio.AssetStatus.READY).count();
 			var segments = submitted.stream().map(Studio.Asset::segment).toList();
 			plan = new Studio.VideoPlan(segments,
-					submitted.stream().map(Studio.Asset::status).toList(), ready,
+					submitted.stream().map(Studio.Asset::status).toList(),
+					submitted.stream().map(asset -> asset.status() == Studio.AssetStatus.READY ? Integer.valueOf(100) : asset.progress()).toList(),
+					ready,
 					media == null ? null : media.maximumSeconds(), media == null ? null : media.maximumReferences(),
 					continuityBreaks(job.script(), segments));
 		} else if (media != null && job.script() != null && job.script().cuts().stream().noneMatch(cut -> cut.photo() == null)) {
 			try {
 				var segments = SegmentPlanner.plan(job.script().cuts(), media.minimumSeconds(), media.maximumSeconds(),
 						media.maximumReferences(), media.reusesImageReferences());
-				plan = new Studio.VideoPlan(segments, List.of(), 0, media.maximumSeconds(),
+				plan = new Studio.VideoPlan(segments, List.of(), List.of(), 0, media.maximumSeconds(),
 						media.maximumReferences(), continuityBreaks(job.script(), segments));
 			} catch (IllegalArgumentException ignored) {
 				// The selected model cannot cover this timeline with its current limits.

@@ -22,7 +22,7 @@ import org.springframework.web.client.RestClientResponseException;
 import tools.jackson.databind.JsonNode;
 
 @Component
-class AgnesVideoGenerator implements MediaGenerator {
+class AgnesVideoGenerator implements MediaGenerator, GenerationProvider.ProgressReporting {
 	static final String ID = "agnes-video-2.5-flash";
 	private static final String MODEL = ID;
 	private static final String TRIAL_TERMS = "https://agnes-ai.com/en/docs/agnes-video-25-flash.md";
@@ -132,16 +132,23 @@ class AgnesVideoGenerator implements MediaGenerator {
 	}
 
 	@Override
-	public String result(String ticket) {
+	public GenerationProvider.Result poll(String ticket) {
 		var response = api.get().uri(spec -> spec.path("/agnesapi").queryParam("video_id", ticket)
 				.queryParam("model_name", MODEL).build()).retrieve().body(JsonNode.class);
 		if (response == null) throw new IllegalStateException("Empty Agnes video response");
+		return parseResult(response);
+	}
+
+	static GenerationProvider.Result parseResult(JsonNode response) {
 		return switch (response.path("status").asText("")) {
-			case "queued", "pending", "processing", "in_progress", "running" -> null;
+			case "queued", "pending", "processing", "in_progress", "running" -> {
+				int percent = response.path("progress").asInt(-1);
+				yield new GenerationProvider.Result(null, percent >= 0 && percent <= 100 ? percent : null);
+			}
 			case "completed" -> {
 				var url = response.path("url").asText("");
 				if (!PlacePhotos.allowed(url, ASSET_HOSTS)) throw new Rejected();
-				yield url;
+				yield new GenerationProvider.Result(url, 100);
 			}
 			case "failed", "cancelled" -> throw new TaskFailed();
 			default -> throw new IllegalStateException("Unexpected Agnes video status");
