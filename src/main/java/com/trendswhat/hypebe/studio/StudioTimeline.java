@@ -78,8 +78,8 @@ final class StudioTimeline {
 		var markers = edit.markers().stream().map(marker -> new Marker(marker.frame(), marker.label().strip()))
 				.sorted(Comparator.comparingInt(Marker::frame)).toList();
 		if (markers.stream().map(Marker::frame).distinct().count() != markers.size()
-				|| markers.stream().anyMatch(marker -> marker.label().isBlank()
-						|| marker.label().codePoints().anyMatch(Character::isISOControl))) {
+				|| markers.stream().anyMatch(marker -> marker.frame() < 0 || marker.frame() > TOTAL_FRAMES
+						|| marker.label().isBlank() || marker.label().codePoints().anyMatch(Character::isISOControl))) {
 			throw new IllegalArgumentException("Invalid sequence markers");
 		}
 		return new Arrangement(edit.revision(), edit.clips(), markers);
@@ -91,6 +91,8 @@ final class StudioTimeline {
 		int end = 0;
 		for (var clip : clips.stream().sorted(Comparator.comparingInt(Clip::sourceInFrame)).toList()) {
 			if (clip.sourceInFrame() != end || clip.sourceOutFrame() <= end
+					|| clip.fadeIn() < 0 || clip.fadeIn() > MAX_FADE_FRAMES
+					|| clip.fadeOut() < 0 || clip.fadeOut() > MAX_FADE_FRAMES
 					|| clip.fadeIn() + clip.fadeOut() >= clip.length()
 					|| clip.cutIndex() < 0 || clip.cutIndex() >= cutCount) return false;
 			end = clip.sourceOutFrame();
@@ -128,7 +130,7 @@ final class StudioTimeline {
 	private static void appendCue(StringBuilder target, String text, int start, int end) {
 		if (text.isBlank() || start >= end) return;
 		target.append(captionClock(start)).append(" --> ").append(captionClock(end)).append('\n')
-				.append(org.springframework.web.util.HtmlUtils.htmlEscape(text)).append("\n\n");
+				.append(text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")).append("\n\n");
 	}
 
 	private static String captionClock(int frame) {
