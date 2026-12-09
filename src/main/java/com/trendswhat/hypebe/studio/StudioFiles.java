@@ -216,6 +216,113 @@ class StudioFiles {
 		}
 	}
 
+	Path editorAudio(UUID flow, UUID id) {
+		return root.resolve(flow.toString()).resolve("editor-audio-" + id + ".wav");
+	}
+
+	StudioAudio.Media saveEditorAudio(UUID flow, String name, InputStream content) throws IOException, InterruptedException {
+		var id = UUID.randomUUID();
+		var target = editorAudio(flow, id);
+		Files.createDirectories(target.getParent());
+		var work = Files.createTempDirectory(target.getParent(), "audio-media-");
+		try {
+			writeBounded(content, work.resolve("source"), StudioAudio.MAX_UPLOAD_BYTES);
+			run(work, List.of("ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe", "-show_entries",
+					"format=format_name,duration", "-of", "default=noprint_wrappers=1", "source"), 10);
+			var fields = Files.readAllLines(work.resolve("process.out"));
+			var format = fields.stream().filter(field -> field.startsWith("format_name=")).findFirst().orElse("");
+			if (!format.equals("format_name=mp3") && !format.equals("format_name=wav")) {
+				throw new IOException("Expected MP3 or WAV audio");
+			}
+			try {
+				double seconds = Double.parseDouble(fields.stream().filter(field -> field.startsWith("duration="))
+						.findFirst().orElse("duration=0").substring("duration=".length()));
+				if (!Double.isFinite(seconds) || seconds <= 0 || seconds > StudioAudio.MAX_DURATION_SECONDS) {
+					throw new IOException("Audio duration is outside the supported range");
+				}
+			} catch (NumberFormatException ex) {
+				throw new IOException("Audio duration could not be read", ex);
+			}
+			run(work, List.of("ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", "file,pipe",
+					"-threads", "1", "-i", "source", "-map", "0:a:0", "-vn", "-t", Integer.toString(StudioAudio.MAX_DURATION_SECONDS),
+					"-map_metadata", "-1", "-c:a", "pcm_s16le", "-ac", "2", "-ar", Integer.toString(StudioAudio.SAMPLE_RATE),
+					"normalized.wav"), 35);
+			run(work, List.of("ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=duration_ts",
+					"-of", "default=noprint_wrappers=1:nokey=1", "normalized.wav"), 10);
+			int duration;
+			try {
+				duration = Integer.parseInt(Files.readString(work.resolve("process.out")).strip()) / StudioAudio.SAMPLES_PER_FRAME;
+			} catch (NumberFormatException ex) {
+				throw new IOException("Decoded audio duration could not be read", ex);
+			}
+			if (duration < 1) throw new IOException("Audio is shorter than one frame");
+			Files.move(work.resolve("normalized.wav"), target, StandardCopyOption.ATOMIC_MOVE);
+			return new StudioAudio.Media(id, name, duration);
+		} finally {
+			clear(work);
+		}
+	}
+
+	Path editorExport(UUID flow, String id) {
+		return root.resolve(flow.toString()).resolve("editor-mix-" + id + ".mp4");
+	}
+
+	String mixEditorAudio(UUID flow, Path picture, StudioAudio.Arrangement edit) throws IOException, InterruptedException {
+		var id = Studio.digest((fingerprint(picture) + "\n" + edit).getBytes(StandardCharsets.UTF_8));
+		var output = editorExport(flow, id);
+		if (Files.isRegularFile(output)) return id;
+		if (edit.keepOriginal() && edit.clips().isEmpty()) {
+			try {
+				Files.createLink(output, picture);
+			} catch (java.nio.file.FileAlreadyExistsException ex) {
+				if (!Files.isRegularFile(output)) throw ex;
+			}
+			return id;
+		}
+		var work = Files.createTempDirectory(output.getParent(), "audio-mix-");
+		try {
+			var ffmpeg = new ArrayList<>(List.of("ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin",
+					"-threads", "1", "-i", picture.toString()));
+			var filters = new ArrayList<String>();
+			var streams = new ArrayList<String>();
+			if (edit.keepOriginal()) {
+				run(work, List.of("ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=index",
+						"-of", "csv=p=0", picture.toString()), 10);
+				if (!Files.readString(work.resolve("process.out")).isBlank()) {
+					filters.add("[0:a:0]aresample=48000,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS[original]");
+					streams.add("[original]");
+				}
+			}
+			int input = 1;
+			for (var clip : edit.clips()) {
+				if (clip.muted() || clip.volume() == 0) continue;
+				ffmpeg.addAll(List.of("-threads", "1", "-i", editorAudio(flow, clip.mediaId()).toString()));
+				long start = (long) clip.sourceInFrame() * StudioAudio.SAMPLES_PER_FRAME;
+				long end = start + (long) clip.durationFrames() * StudioAudio.SAMPLES_PER_FRAME;
+				long delay = (long) clip.startFrame() * StudioAudio.SAMPLES_PER_FRAME;
+				var label = "[music" + input + "]";
+				filters.add("[%d:a:0]atrim=start_sample=%d:end_sample=%d,asetpts=PTS-STARTPTS,volume=%s,adelay=%dS:all=1%s"
+						.formatted(input, start, end, Double.toString(clip.volume() / 100.0), delay, label));
+				streams.add(label);
+				input++;
+			}
+			var complete = streams.isEmpty() ? "anullsrc=r=48000:cl=stereo" : String.join("", streams)
+					+ "amix=inputs=" + streams.size() + ":normalize=0:duration=longest";
+			filters.add(complete + ",alimiter=limit=0.98:level=false:latency=true,apad,atrim=end_sample="
+					+ StudioAudio.TOTAL_FRAMES * StudioAudio.SAMPLES_PER_FRAME + "[mix]");
+			ffmpeg.addAll(List.of("-filter_complex_threads", "1", "-filter_complex", String.join(";", filters),
+					"-map", "0:v:0", "-map", "[mix]", "-map_metadata", "0", "-c:v", "copy", "-threads:a", "1",
+					"-c:a", "aac", "-movflags", "+faststart", "mixed.mp4"));
+			run(work, ffmpeg, 60);
+			var staged = work.resolve("mixed.mp4");
+			validateOutput(work, staged, true);
+			Files.move(staged, output, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+			return id;
+		} finally {
+			clear(work);
+		}
+	}
+
 	private Path generatedAsset(UUID flow, Studio.Asset asset) {
 		var key = Studio.digest((asset.provider() + "\n" + asset.remoteId()).getBytes(StandardCharsets.UTF_8));
 		return root.resolve(flow.toString()).resolve("generated-" + key);

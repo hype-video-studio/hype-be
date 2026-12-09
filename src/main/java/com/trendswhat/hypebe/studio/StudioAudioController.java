@@ -1,0 +1,168 @@
+package com.trendswhat.hypebe.studio;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.Semaphore;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+import com.trendswhat.hypebe.auth.repository.Users;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
+
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.Resource;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.core.oidc.user.OidcUser;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
+
+@RestController
+@RequestMapping("/api/flows/{id}/studio/audio-edit")
+class StudioAudioController {
+	record ExportRequest(@Min(0) long revision, UUID pictureVersion) {}
+	record Export(String id) {}
+
+	private final StudioRepository jobs;
+	private final StudioAudioRepository audio;
+	private final Users users;
+	private final StudioFiles files;
+	private final Semaphore ffmpeg = new Semaphore(2);
+
+	StudioAudioController(StudioRepository jobs, StudioAudioRepository audio, Users users, StudioFiles files) {
+		this.jobs = jobs;
+		this.audio = audio;
+		this.users = users;
+		this.files = files;
+	}
+
+	@GetMapping
+	StudioAudio.View view(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user) {
+		load(id, users.idForSubject(user.getSubject()));
+		return new StudioAudio.View(audio.arrangement(id), audio.media(id));
+	}
+
+	@PostMapping(value = "/media", consumes = {MediaType.APPLICATION_OCTET_STREAM_VALUE, "audio/mpeg", "audio/wav"})
+	ResponseEntity<StudioAudio.Media> upload(@PathVariable UUID id, @RequestParam String name,
+			@AuthenticationPrincipal OidcUser user, HttpServletRequest request) {
+		long owner = users.idForSubject(user.getSubject());
+		load(id, owner);
+		if (request.getContentLengthLong() > StudioAudio.MAX_UPLOAD_BYTES) throw new ResponseStatusException(HttpStatus.CONTENT_TOO_LARGE);
+		String label = name.replaceAll("[\\p{Cntrl}]", "").strip();
+		if (label.isEmpty() || label.length() > 160) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+		if (audio.media(id).size() >= StudioAudio.MAX_ASSETS) throw new ResponseStatusException(HttpStatus.CONFLICT);
+		if (!ffmpeg.tryAcquire()) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
+		try (var input = request.getInputStream()) {
+			var media = files.saveEditorAudio(id, label, input);
+			boolean stored = false;
+			try {
+				stored = audio.add(id, owner, media);
+				if (!stored) throw new ResponseStatusException(HttpStatus.CONFLICT);
+				return ResponseEntity.status(HttpStatus.CREATED).body(media);
+			} finally {
+				if (!stored) Files.deleteIfExists(files.editorAudio(id, media.id()));
+			}
+		} catch (IOException ex) {
+			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
+		} catch (InterruptedException ex) {
+			Thread.currentThread().interrupt();
+			throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+		} finally {
+			ffmpeg.release();
+		}
+	}
+
+	@GetMapping("/media/{media}")
+	ResponseEntity<Resource> media(@PathVariable UUID id, @PathVariable UUID media, @AuthenticationPrincipal OidcUser user) {
+		load(id, users.idForSubject(user.getSubject()));
+		if (audio.media(id).stream().noneMatch(asset -> asset.id().equals(media))) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+		var source = files.editorAudio(id, media);
+		if (!Files.isRegularFile(source)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.parseMediaType("audio/wav"))
+				.body(new FileSystemResource(source));
+	}
+
+	@PutMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
+	StudioAudio.Arrangement save(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user,
+			@Valid @RequestBody StudioAudio.Arrangement edit) {
+		long owner = users.idForSubject(user.getSubject());
+		load(id, owner);
+		var clips = sortedPlacements(edit.clips(), audio.media(id));
+		return audio.save(id, owner, new StudioAudio.Arrangement(edit.revision(), edit.keepOriginal(), clips))
+				.orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT));
+	}
+
+	static List<StudioAudio.Clip> sortedPlacements(List<StudioAudio.Clip> clips, List<StudioAudio.Media> media) {
+		var sources = media.stream().collect(Collectors.toMap(StudioAudio.Media::id, Function.identity()));
+		var ordered = clips.stream().sorted(Comparator.comparingInt(StudioAudio.Clip::startFrame)).toList();
+		var ids = new HashSet<UUID>();
+		int previousEnd = 0;
+		for (var clip : ordered) {
+			var source = sources.get(clip.mediaId());
+			if (source == null || !ids.add(clip.id()) || clip.startFrame() < previousEnd
+					|| clip.endFrame() > StudioAudio.TOTAL_FRAMES || clip.sourceInFrame() + clip.durationFrames() > source.durationFrames()) {
+				throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
+			}
+			previousEnd = clip.endFrame();
+		}
+		return ordered;
+	}
+
+	@PostMapping(value = "/exports", consumes = MediaType.APPLICATION_JSON_VALUE)
+	Export export(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user, @Valid @RequestBody ExportRequest request) {
+		var job = load(id, users.idForSubject(user.getSubject()));
+		var edit = audio.arrangement(id);
+		if (edit.revision() != request.revision()) throw new ResponseStatusException(HttpStatus.CONFLICT);
+		UUID base = request.pictureVersion();
+		if (base == null && (job.status() != Studio.Status.COMPLETE || job.publishedRenderId() != null)) {
+			throw new ResponseStatusException(HttpStatus.CONFLICT);
+		}
+		var picture = base == null ? files.video(id) : jobs.findVersion(id, base)
+				.map(version -> files.video(id, version.legacy() ? null : version.id())).orElse(null);
+		if (picture == null || !Files.isRegularFile(picture)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+		if (!ffmpeg.tryAcquire()) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
+		try {
+			return new Export(files.mixEditorAudio(id, picture, edit));
+		} catch (IOException ex) {
+			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
+		} catch (InterruptedException ex) {
+			Thread.currentThread().interrupt();
+			throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+		} finally {
+			ffmpeg.release();
+		}
+	}
+
+	@GetMapping("/exports/{export}")
+	ResponseEntity<Resource> download(@PathVariable UUID id, @PathVariable String export, @AuthenticationPrincipal OidcUser user) {
+		load(id, users.idForSubject(user.getSubject()));
+		if (!export.matches("[0-9a-f]{64}")) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+		var file = files.editorExport(id, export);
+		if (!Files.isRegularFile(file)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.parseMediaType("video/mp4"))
+				.header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename("hype-" + id + "-audio-edit.mp4").build().toString())
+				.body(new FileSystemResource(file));
+	}
+
+	private Studio.Job load(UUID flow, long owner) {
+		return jobs.find(flow, owner).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+	}
+}

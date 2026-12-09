@@ -44,13 +44,19 @@ class SecurityConfiguration {
 						.ignoringRequestMatchers(PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST,
 								"/api/flows/{id}/studio/photos/retry"),
 								PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST,
-										"/api/flows/{id}/studio/video/versions"))
+										"/api/flows/{id}/studio/video/versions"),
+								PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST,
+										"/api/flows/{id}/studio/audio-edit/media"),
+								PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST,
+										"/api/flows/{id}/studio/audio-edit/exports"))
 						.ignoringRequestMatchers(PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.PUT,
 								"/api/flows/{id}/studio/photos/{index}/choices/{choiceId}"),
 								PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.PUT,
 										"/api/flows/{id}/studio/photos/{index}/upload"),
 								PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.PUT,
-										"/api/flows/{id}/studio/video/versions/{version}/publish"))
+										"/api/flows/{id}/studio/video/versions/{version}/publish"),
+								PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.PUT,
+										"/api/flows/{id}/studio/audio-edit"))
 						.ignoringRequestMatchers(PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.DELETE, "/api/flows/{id}")))
 				.logout(logout -> logout
 						.logoutUrl("/api/auth/logout")
