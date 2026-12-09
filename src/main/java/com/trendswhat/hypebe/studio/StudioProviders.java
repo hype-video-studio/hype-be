@@ -19,7 +19,7 @@ class StudioProviders {
 
 	StudioProviders(List<ScriptGenerator> scripts, List<MediaGenerator> videos, List<MusicGenerator> tracks,
 			@Value("${studio.script.provider:openai}") String defaultScript,
-			@Value("${studio.media.provider:hf-ltx}") String defaultVideo,
+			@Value("${studio.media.provider:agnes}") String defaultVideo,
 			@Value("${studio.music.provider:ace-step}") String defaultMusic) {
 		this.scripts = byId(scripts, ScriptGenerator::id);
 		this.videos = byId(videos, MediaGenerator::id);
