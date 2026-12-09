@@ -117,14 +117,16 @@ class StudioAudioController {
 		var sources = media.stream().collect(Collectors.toMap(StudioAudio.Media::id, Function.identity()));
 		var ordered = clips.stream().sorted(Comparator.comparingInt(StudioAudio.Clip::startFrame)).toList();
 		var ids = new HashSet<UUID>();
-		int previousEnd = 0;
+		var previousEnd = new int[StudioAudio.TRACKS];
 		for (var clip : ordered) {
 			var source = sources.get(clip.mediaId());
-			if (source == null || !ids.add(clip.id()) || clip.startFrame() < previousEnd
+			var track = clip.trackIndex();
+			if (source == null || !ids.add(clip.id()) || track < 0 || track >= previousEnd.length
+					|| clip.startFrame() < previousEnd[track] || clip.fadeIn() + clip.fadeOut() > clip.durationFrames()
 					|| clip.endFrame() > StudioAudio.TOTAL_FRAMES || clip.sourceInFrame() + clip.durationFrames() > source.durationFrames()) {
 				throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
 			}
-			previousEnd = clip.endFrame();
+			previousEnd[track] = clip.endFrame();
 		}
 		return ordered;
 	}

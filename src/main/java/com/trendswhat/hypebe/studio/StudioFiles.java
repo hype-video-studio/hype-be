@@ -371,8 +371,16 @@ class StudioFiles {
 				long end = start + (long) clip.durationFrames() * StudioAudio.SAMPLES_PER_FRAME;
 				long delay = (long) clip.startFrame() * StudioAudio.SAMPLES_PER_FRAME;
 				var label = "[music" + input + "]";
-				filters.add("[%d:a:0]atrim=start_sample=%d:end_sample=%d,asetpts=PTS-STARTPTS,volume=%s,adelay=%dS:all=1%s"
-						.formatted(input, start, end, Double.toString(clip.volume() / 100.0), delay, label));
+				var fade = new StringBuilder();
+				if (clip.fadeIn() > 0) {
+					fade.append(",afade=t=in:ss=0:ns=").append(clip.fadeIn() * StudioAudio.SAMPLES_PER_FRAME);
+				}
+				if (clip.fadeOut() > 0) {
+					fade.append(",afade=t=out:ss=").append((clip.durationFrames() - clip.fadeOut()) * StudioAudio.SAMPLES_PER_FRAME)
+							.append(":ns=").append(clip.fadeOut() * StudioAudio.SAMPLES_PER_FRAME);
+				}
+				filters.add("[%d:a:0]atrim=start_sample=%d:end_sample=%d,asetpts=PTS-STARTPTS%s,volume=%s,adelay=%dS:all=1%s"
+						.formatted(input, start, end, fade, Double.toString(clip.volume() / 100.0), delay, label));
 				streams.add(label);
 				input++;
 			}

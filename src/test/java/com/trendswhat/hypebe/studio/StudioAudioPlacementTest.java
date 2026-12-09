@@ -30,7 +30,17 @@ class StudioAudioPlacementTest {
 		assertEquals(HttpStatus.UNPROCESSABLE_CONTENT, sourceLimit.getStatusCode());
 	}
 
+	@Test
+	void permitsOverlapAcrossTracksAndValidatesCombinedFades() {
+		var background = clip(0, 0, 120);
+		var voice = new StudioAudio.Clip(UUID.randomUUID(), source.id(), 20, 48, 96, 70, false, 1, 24, 12);
+		assertEquals(List.of(background, voice), StudioAudioController.sortedPlacements(List.of(voice, background), List.of(source)));
+		var excessive = new StudioAudio.Clip(UUID.randomUUID(), source.id(), 20, 48, 30, 70, false, 1, 24, 12);
+		assertThrows(ResponseStatusException.class, () ->
+				StudioAudioController.sortedPlacements(List.of(excessive), List.of(source)));
+	}
+
 	private StudioAudio.Clip clip(int at, int in, int length) {
-		return new StudioAudio.Clip(UUID.randomUUID(), source.id(), at, in, length, 70, false);
+		return new StudioAudio.Clip(UUID.randomUUID(), source.id(), at, in, length, 70, false, null, null, null);
 	}
 }
