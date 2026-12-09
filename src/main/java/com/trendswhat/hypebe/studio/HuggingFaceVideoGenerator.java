@@ -69,7 +69,9 @@ class HuggingFaceVideoGenerator implements MediaGenerator {
 					.body(body).retrieve().body(JsonNode.class);
 			if (upload == null || !upload.path(0).isTextual()) throw new Rejected();
 			var image = Map.of("path", upload.path(0).asText(), "meta", Map.of("_type", "gradio.FileData"));
-			var data = Arrays.asList(cut.scene() + "\n" + cut.motion() + " Preserve the actual landmark and composition.",
+			var reference = cut.photo().origin() == Studio.PhotoOrigin.AI ? " Preserve the supplied illustration and composition."
+					: " Preserve the actual landmark and composition.";
+			var data = Arrays.asList(cut.scene() + "\n" + cut.motion() + reference,
 					"distortion, jitter, added objects, added text", image, null, 576, 384,
 					"image-to-video", segment.renderSeconds(), 9, 42, false, 1, false);
 			var session = UUID.randomUUID().toString().replace("-", "");

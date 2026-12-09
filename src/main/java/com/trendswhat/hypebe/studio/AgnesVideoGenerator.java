@@ -107,8 +107,8 @@ class AgnesVideoGenerator implements MediaGenerator {
 		var pictures = new LinkedHashMap<String, Integer>();
 		var urls = new ArrayList<String>();
 		var prompt = new StringBuilder("""
-				Create a coherent Korean travel film sequence. Preserve each real landmark and composition
-				from its corresponding reference photo. Keep cuts chronological and use their full time ranges.
+				Create a coherent Korean travel film sequence. Preserve the depicted setting and composition
+				from its corresponding reference image. Keep cuts chronological and use their full time ranges.
 				Match exposure, color and motion direction between adjacent shots. No titles, overlays, voices or invented buildings.
 				""");
 		for (var shot : segment.shots()) {
@@ -119,6 +119,9 @@ class AgnesVideoGenerator implements MediaGenerator {
 			});
 			prompt.append("%d–%d seconds, <Picture %d>. Scene: %s%nMotion: %s%n".formatted(
 					shot.startSecond(), shot.endSecond(), picture, cut.scene(), cut.motion()));
+			if (cut.photo().origin() == Studio.PhotoOrigin.AI) {
+				prompt.append("Animate the supplied AI illustration without adding landmarks or details.\n");
+			}
 			if (cut.continuePrevious() && shot.startSecond() > 0) {
 				prompt.append("Carry the preceding shot's movement into this shot.\n");
 			}
