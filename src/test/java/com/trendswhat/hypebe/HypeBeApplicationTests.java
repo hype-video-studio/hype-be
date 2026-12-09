@@ -40,6 +40,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -205,6 +206,36 @@ class HypeBeApplicationTests {
 				.header(ACCESS_CONTROL_REQUEST_METHOD, "GET"))
 				.andExpect(status().isForbidden())
 				.andExpect(header().doesNotExist(ACCESS_CONTROL_ALLOW_ORIGIN));
+	}
+
+	@Test
+	void versionMutationsRequireAuthAndReachMvcValidationFromTheStudio() throws Exception {
+		var id = UUID.randomUUID();
+		var path = "/api/flows/" + id + "/studio/video/versions";
+		mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content("{}"))
+				.andExpect(status().isUnauthorized());
+		mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content("{}").session(signedIn("owner"))
+						.header(ORIGIN, "http://localhost:3003"))
+				.andExpect(status().isBadRequest());
+		mvc.perform(put(path + "/invalid-uuid/publish").session(signedIn("owner"))
+						.header(ORIGIN, "http://localhost:3003"))
+				.andExpect(status().isBadRequest());
+		mvc.perform(put(path + "/invalid-uuid/publish").session(signedIn("owner"))
+						.header(ORIGIN, "https://outside.example"))
+				.andExpect(status().isForbidden());
+	}
+
+	@Test
+	void unsignedReferenceIsUnavailableAndPhotoUploadChecksTheSession() throws Exception {
+		var id = UUID.randomUUID();
+		mvc.perform(get("/api/studio/references/{id}/not-a-file/0/invalid.jpg", id))
+				.andExpect(status().isNotFound());
+		var path = "/api/flows/" + id + "/studio/photos/0/upload";
+		mvc.perform(put(path).contentType(MediaType.IMAGE_PNG).content(new byte[]{1}))
+				.andExpect(status().isUnauthorized());
+		mvc.perform(put(path).contentType(MediaType.IMAGE_PNG).content(new byte[]{1}).session(signedIn("owner"))
+						.header(ORIGIN, "http://localhost:3003"))
+				.andExpect(status().isBadRequest());
 	}
 
 	private MockHttpSession signedIn(String subject) {

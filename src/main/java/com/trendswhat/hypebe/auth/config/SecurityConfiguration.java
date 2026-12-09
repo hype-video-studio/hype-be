@@ -42,11 +42,15 @@ class SecurityConfiguration {
 								"/api/flows/{id}/studio/script", "/api/flows/{id}/studio/video", "/api/flows/{id}/studio/audio",
 								"/api/flows/{id}/studio/video/recover", "/api/flows/{id}/studio/audio/silent")
 						.ignoringRequestMatchers(PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST,
-								"/api/flows/{id}/studio/photos/retry"))
+								"/api/flows/{id}/studio/photos/retry"),
+								PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST,
+										"/api/flows/{id}/studio/video/versions"))
 						.ignoringRequestMatchers(PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.PUT,
 								"/api/flows/{id}/studio/photos/{index}/choices/{choiceId}"),
 								PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.PUT,
-										"/api/flows/{id}/studio/photos/{index}/upload"))
+										"/api/flows/{id}/studio/photos/{index}/upload"),
+								PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.PUT,
+										"/api/flows/{id}/studio/video/versions/{version}/publish"))
 						.ignoringRequestMatchers(PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.DELETE, "/api/flows/{id}")))
 				.logout(logout -> logout
 						.logoutUrl("/api/auth/logout")

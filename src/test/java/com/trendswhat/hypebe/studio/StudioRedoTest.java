@@ -72,7 +72,7 @@ class StudioRedoTest {
 		when(jobs.requestReplacement(eq(original), eq(42L), eq(attempt), any(), eq(pendingAssets), eq(replaces)))
 				.thenReturn(true);
 
-		var request = new StudioController.RedoRequest(attempt, null, null, 1, 2);
+		var request = new StudioController.RedoRequest(attempt, null, null, AgnesVideoGenerator.ID, 1, 2);
 		var view = controller.redo(flow, user, request).getBody();
 		assertNotNull(view);
 		assertEquals(List.of(WAITING, WAITING, READY), view.videoPlan().segmentStatuses());
@@ -87,11 +87,21 @@ class StudioRedoTest {
 	void blocksPartialReplacementIfItWouldKeepADifferentModel() {
 		var original = job(existing("another-provider"), Studio.Status.COMPLETE, null, null, List.of());
 		when(jobs.find(flow, 42L)).thenReturn(Optional.of(original));
-		var request = new StudioController.RedoRequest(UUID.randomUUID(), null, null, 1, 2);
+		var request = new StudioController.RedoRequest(UUID.randomUUID(), null, null, AgnesVideoGenerator.ID, 1, 2);
 		var failure = assertThrows(ResponseStatusException.class, () -> controller.redo(flow, user, request));
 		assertEquals(HttpStatus.UNPROCESSABLE_CONTENT, failure.getStatusCode());
 		verify(jobs, never()).requestReplacement(any(), anyLong(), any(), any(), anyList(), anyList());
 		assertNotNull(controller.view(flow, user).renders().plan().fullRequests());
+	}
+
+	@Test
+	void blocksSubmissionWhenTheConfirmedProviderDiffersFromTheCurrentProvider() {
+		var original = job(existing(AgnesVideoGenerator.ID), Studio.Status.COMPLETE, null, null, List.of());
+		when(jobs.find(flow, 42L)).thenReturn(Optional.of(original));
+		var request = new StudioController.RedoRequest(UUID.randomUUID(), null, null, "provider-shown-earlier", null, 3);
+		assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+				() -> controller.redo(flow, user, request)).getStatusCode());
+		verify(jobs, never()).requestReplacement(any(), anyLong(), any(), any(), anyList(), anyList());
 	}
 
 	@Test
@@ -109,7 +119,7 @@ class StudioRedoTest {
 				original.assets(), null, List.of())));
 		when(jobs.requestReplacement(original, 42L, attempt, base, newAssets, replaced)).thenReturn(true);
 		assertEquals(HttpStatus.ACCEPTED, controller.redo(flow, user,
-				new StudioController.RedoRequest(attempt, null, null, null, newAssets.size())).getStatusCode());
+				new StudioController.RedoRequest(attempt, null, null, AgnesVideoGenerator.ID, null, newAssets.size())).getStatusCode());
 		verify(jobs).requestReplacement(original, 42L, attempt, base, newAssets, replaced);
 	}
 
