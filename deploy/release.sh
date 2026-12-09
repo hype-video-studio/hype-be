@@ -3,14 +3,18 @@ set -euo pipefail
 
 deploy_request=${SSH_ORIGINAL_COMMAND:-}
 keys=()
+provider_keys=()
 case "$deploy_request" in
-  db-env-v1:*|app-env-v2:*|app-env-v3:*)
+  db-env-v1:*|app-env-v2:*|app-env-v3:*|studio-env-v3:*)
     keys=(SPRING_DATASOURCE_URL SPRING_DATASOURCE_USERNAME SPRING_DATASOURCE_PASSWORD)
     if [[ $deploy_request != db-env-v1:* ]]; then
       keys+=(GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET)
     fi
     if [[ $deploy_request == app-env-v3:* ]]; then
       keys+=(OPENAI_API_KEY)
+    elif [[ $deploy_request == studio-env-v3:* ]]; then
+      provider_keys=(OPENAI_API_KEY DATA_GO_KR_SERVICE_KEY ACESTEP_API_URL ACESTEP_API_KEY HF_TOKEN
+        STUDIO_MEDIA_PROVIDER AGNES_API_KEY AGNES_FREE_TRIAL_CONFIRMED)
     fi
     revision=${deploy_request#*:}
     ;;
@@ -29,6 +33,13 @@ for key in "${keys[@]}"; do
     exit 1
   fi
   export "$key=$value"
+done
+for key in "${provider_keys[@]}"; do
+  IFS= read -r encoded
+  value=$(printf '%s' "$encoded" | base64 -d)
+  if [[ -n $value ]]; then
+    export "$key=$value"
+  fi
 done
 
 cd /opt/hype-be

@@ -1,0 +1,185 @@
+package com.trendswhat.hypebe.studio;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.UUID;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+import jakarta.validation.Valid;
+
+final class Studio {
+	static final int TOTAL_SECONDS = 30;
+	static final int MIN_CUTS = 3;
+	static final int MAX_CUTS = 8;
+
+	enum Status { SCRIPT_PENDING, SCRIPT_FAILED, REVIEW, VIDEO_PENDING, VIDEO_FAILED, VIDEO_UNCERTAIN, COMPLETE }
+
+	enum IdeaKind { story, education, trend, kind1, kind2, kind3 }
+
+	enum AudioMode { SILENT, INSTRUMENTAL, VOCAL }
+
+	record Selection(
+			@NotNull IdeaKind kind,
+			@NotBlank @Size(max = 160) String title,
+			@NotBlank @Size(max = 500) String hook,
+			@NotNull AudioMode audioMode) {}
+
+	record Draft(String title, String musicStyle, List<DraftCut> cuts) {}
+
+	record DraftCut(String title, String place, String scene, String motion, String lyric, Integer seconds, Boolean continuePrevious) {}
+
+	record ScriptEdit(@NotBlank String revision, @NotBlank @Size(max = 100) String title,
+			@Size(max = 180) String musicStyle,
+			@NotNull @Size(min = MIN_CUTS, max = MAX_CUTS) List<@NotNull @Valid CutEdit> cuts) {}
+
+	record CutEdit(@NotBlank @Size(max = 60) String title, @NotBlank @Size(max = 100) String place,
+			@NotBlank @Size(max = 350) String scene, @NotBlank @Size(max = 550) String motion,
+			@Size(max = 100) String lyric, Boolean continuePrevious) {}
+
+	enum PhotoOrigin { AI, UPLOAD }
+
+	record Photo(String url, String sourceUrl, String credit, String license, String licenseUrl, Long placeId,
+			String contentHash, @JsonInclude(JsonInclude.Include.NON_NULL) PhotoOrigin origin) {
+		Photo(String url, String sourceUrl, String credit, String license) {
+			this(url, sourceUrl, credit, license, null, null, null);
+		}
+
+		Photo(String url, String sourceUrl, String credit, String license, String licenseUrl, Long placeId,
+				String contentHash) {
+			this(url, sourceUrl, credit, license, licenseUrl, placeId, contentHash, null);
+		}
+
+		Photo withHash(String hash) {
+			return new Photo(url, sourceUrl, credit, license, licenseUrl, placeId, hash, origin);
+		}
+
+		static Photo local(PhotoOrigin origin, String key, String hash) {
+			return new Photo("urn:hype:reference:" + origin + ":" + key, null,
+					origin == PhotoOrigin.AI ? "OpenAI" : "사용자 제공",
+					origin == PhotoOrigin.AI ? "AI 생성" : "직접 업로드", null, null, hash, origin);
+		}
+	}
+
+	record Cut(String title, String place, String scene, String motion, String lyric, Photo photo,
+			int startSecond, int endSecond, boolean continuePrevious) {
+		Cut withPhoto(Photo source) {
+			return new Cut(title, place, scene, motion, lyric, source, startSecond, endSecond, continuePrevious);
+		}
+	}
+
+	record Shot(int cutIndex, int startSecond, int endSecond) {}
+
+	record Segment(int startSecond, int endSecond, int renderSeconds, List<Shot> shots) {
+		int seconds() { return endSecond - startSecond; }
+	}
+
+	record Script(String title, String musicStyle, List<Cut> cuts) {}
+
+	record VideoPlan(List<Segment> segments, List<AssetStatus> segmentStatuses, int readySegments,
+			Integer maximumSeconds, Integer maximumReferences, List<Integer> continuityBreaks) {}
+
+	record View(String prompt, Status status, Selection selection, Script script, String scriptRevision,
+			String videoRevision, boolean scriptEditable, VideoPlan videoPlan,
+			int readyAssets, int totalAssets, boolean uploadedAudio, boolean audioRecoverable, String errorCode,
+			Renders renders, boolean localPhotoVideo) {}
+
+	record Renders(UUID published, UUID attempt, List<Integer> replacedSegments,
+			List<VersionView> versions, RedoPlan plan) {}
+
+	record VersionView(UUID id, boolean legacy, List<Segment> segments, List<Integer> replacedSegments) {}
+
+	record RedoPlan(String provider, boolean available, Integer fullRequests, List<ClipRedo> clips) {}
+
+	record ClipRedo(int index, List<Integer> segments, List<Integer> cuts) {}
+
+	record Version(UUID id, boolean legacy, Selection selection, Script script, List<Asset> assets,
+			String audioUpload, List<Integer> replacedSegments) {
+		VersionView view() {
+			return new VersionView(id, legacy, assets.stream().map(Asset::segment)
+					.filter(java.util.Objects::nonNull).toList(), replacedSegments);
+		}
+	}
+
+	enum AssetStatus { WAITING, SUBMITTING, SUBMITTED, READY, FAILED }
+
+	record Asset(String provider, AssetStatus status, String remoteId, String url, Segment segment,
+			String contentHash, int retryCount, long submittedAt) {
+		static Asset waiting(String provider, Segment segment) {
+			return new Asset(provider, AssetStatus.WAITING, null, null, segment, null, 0, 0);
+		}
+
+		Asset withStatus(AssetStatus status, String remoteId, String url) {
+			long submitted = status == AssetStatus.SUBMITTED && submittedAt == 0
+					? java.time.Instant.now().getEpochSecond() : submittedAt;
+			return new Asset(provider, status, remoteId, url, segment, null, 0, submitted);
+		}
+
+		Asset deferred() {
+			return new Asset(provider, status, remoteId, url, segment, contentHash, retryCount + 1, submittedAt);
+		}
+
+		Asset stored(String hash) {
+			return new Asset(provider, AssetStatus.READY, remoteId, null, segment, hash, 0, submittedAt);
+		}
+
+		Asset forPolling() {
+			long started = submittedAt == 0 ? java.time.Instant.now().getEpochSecond() : submittedAt;
+			return new Asset(provider, AssetStatus.SUBMITTED, remoteId, null, segment, contentHash, retryCount, started);
+		}
+
+		Asset retry() {
+			if (status == AssetStatus.FAILED) return waiting(provider, segment);
+			long started = status == AssetStatus.SUBMITTED ? java.time.Instant.now().getEpochSecond() : submittedAt;
+			return new Asset(provider, status, remoteId, url, segment, contentHash, 0, started);
+		}
+	}
+
+	record Job(UUID id, String prompt, Status status, Selection selection, Script script, List<Asset> assets,
+			String errorCode, String leaseToken, String audioUpload, String savedScript, String savedAssets,
+			String scriptProvider, String savedSelection, UUID renderId, UUID publishedRenderId,
+			List<Integer> replacedSegments) {
+		Job(UUID id, String prompt, Status status, Selection selection, Script script, List<Asset> assets,
+				String errorCode, String leaseToken, String audioUpload, String savedScript, String savedAssets,
+				String scriptProvider, String savedSelection) {
+			this(id, prompt, status, selection, script, assets, errorCode, leaseToken, audioUpload, savedScript,
+					savedAssets, scriptProvider, savedSelection, null, null, List.of());
+		}
+		String scriptRevision() {
+			return savedScript == null ? null : digest(savedScript.getBytes(StandardCharsets.UTF_8));
+		}
+
+		boolean scriptEditable() {
+			return renderId == null && script != null && (status == Status.REVIEW || status == Status.VIDEO_FAILED)
+					&& assets.stream().allMatch(asset -> asset.status() == AssetStatus.WAITING);
+		}
+
+		boolean audioRecoverable() {
+			return renderId == null && (status == Status.REVIEW || status == Status.VIDEO_FAILED
+					|| (status == Status.VIDEO_UNCERTAIN
+					&& assets.stream().anyMatch(asset -> asset.status() == AssetStatus.SUBMITTING && asset.segment() == null)
+					&& assets.stream().noneMatch(asset -> asset.status() == AssetStatus.SUBMITTING && asset.segment() != null)));
+		}
+
+		View view(VideoPlan videoPlan, String videoRevision, Renders renders, boolean localPhotoVideo) {
+			return new View(prompt, status, selection, script, scriptRevision(), videoRevision, scriptEditable(), videoPlan,
+					(int) assets.stream().filter(asset -> asset.status() == AssetStatus.READY).count(),
+					assets.size(), audioUpload != null, audioRecoverable(), errorCode, renders, localPhotoVideo);
+		}
+	}
+
+	static String digest(byte[] bytes) {
+		try {
+			return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+		} catch (NoSuchAlgorithmException ex) {
+			throw new IllegalStateException(ex);
+		}
+	}
+
+	private Studio() {}
+}

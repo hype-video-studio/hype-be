@@ -1,0 +1,87 @@
+package com.trendswhat.hypebe.studio;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class SegmentPlannerTest {
+	@Test
+	void coversEightCutsInThreeAgnesRequests() {
+		var cuts = cuts(3, 3, 4, 4, 4, 4, 4, 4);
+		var segments = SegmentPlanner.plan(cuts, 4, 12, 5, true);
+		assertEquals(List.of(10, 12, 8), segments.stream().map(Studio.Segment::seconds).toList());
+		assertEquals(List.of(3, 3, 2), segments.stream().map(segment -> segment.shots().size()).toList());
+		assertEquals(30, segments.stream().mapToInt(Studio.Segment::seconds).sum());
+		assertEquals(8, segments.stream().flatMap(segment -> segment.shots().stream())
+				.map(Studio.Shot::cutIndex).distinct().count());
+		for (var segment : segments) {
+			var body = AgnesVideoGenerator.requestBody(segment, cuts);
+			assertEquals(segment.shots().stream().map(shot -> cuts.get(shot.cutIndex()).photo().url()).toList(),
+					body.get("images"));
+			for (int index = 0; index < segment.shots().size(); index++) {
+				var shot = segment.shots().get(index);
+				var cut = cuts.get(shot.cutIndex());
+				assertTrue(body.get("prompt").toString().contains("%d–%d seconds, <Picture %d>. Scene: %s%nMotion: %s"
+						.formatted(shot.startSecond(), shot.endSecond(), index + 1, cut.scene(), cut.motion())));
+			}
+		}
+	}
+
+	@Test
+	void movesTheRequestBoundaryToKeepLinkedShotsTogetherWithoutAnExtraRequest() {
+		var cuts = cuts(3, 3, 4, 4, 4, 4, 4, 4);
+		var next = cuts.get(3);
+		cuts.set(3, new Studio.Cut(next.title(), next.place(), next.scene(), next.motion(), next.lyric(),
+				next.photo(), next.startSecond(), next.endSecond(), true));
+		var segments = SegmentPlanner.plan(cuts, 4, 12, 5, true);
+		assertEquals(List.of(6, 12, 12), segments.stream().map(Studio.Segment::seconds).toList());
+		var linked = segments.get(1);
+		assertEquals(List.of(2, 3, 4), linked.shots().stream().map(Studio.Shot::cutIndex).toList());
+		assertTrue(AgnesVideoGenerator.requestBody(linked, cuts).get("prompt").toString()
+				.contains("Carry the preceding shot's movement into this shot."));
+	}
+
+	@Test
+	void splitsAtValidSecondsWhenShotOrReferenceLimitsPreventWholeCuts() {
+		var cuts = cuts(2, 2, 2, 2, 2, 2, 12, 6);
+		var agnes = SegmentPlanner.plan(cuts, 4, 12, 5, true);
+		assertEquals(3, agnes.size());
+		assertTrue(agnes.stream().allMatch(segment -> segment.seconds() >= 4
+				&& segment.seconds() <= 12 && segment.shots().size() <= 5));
+		var ltx = SegmentPlanner.plan(cuts, 1, 8, 1, false);
+		assertEquals(9, ltx.size());
+		assertEquals(30, ltx.stream().mapToInt(Studio.Segment::seconds).sum());
+	}
+
+	@Test
+	void keepsSixContinuousShotsTogetherWhenTheyReuseOnePhoto() {
+		var cuts = new ArrayList<>(cuts(2, 2, 2, 2, 2, 2, 12, 6));
+		var photo = cuts.getFirst().photo();
+		for (int i = 0; i < 6; i++) {
+			var cut = cuts.get(i);
+			cuts.set(i, new Studio.Cut(cut.title(), "월정교", cut.scene(), cut.motion(),
+					null, photo, cut.startSecond(), cut.endSecond(), i > 0));
+		}
+		var segments = SegmentPlanner.plan(cuts, 4, 12, 5, true);
+		assertEquals(List.of(12, 12, 6), segments.stream().map(Studio.Segment::seconds).toList());
+		assertEquals(6, segments.getFirst().shots().size());
+	}
+
+	private static List<Studio.Cut> cuts(int... durations) {
+		var cuts = new ArrayList<Studio.Cut>();
+		int start = 0;
+		for (int duration : durations) {
+			int end = start + duration;
+			String place = "place " + cuts.size();
+			var photo = new Studio.Photo("https://example.com/photo-" + cuts.size(), "", "", "");
+			cuts.add(new Studio.Cut(place, place, "edited scene " + cuts.size(), "edited motion " + cuts.size(), null,
+					photo, start, end, false));
+			start = end;
+		}
+		return cuts;
+	}
+}

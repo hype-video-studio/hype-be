@@ -1,0 +1,422 @@
+package com.trendswhat.hypebe.studio;
+
+import java.awt.Color;
+import java.awt.Font;
+import java.awt.FontFormatException;
+import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.security.DigestInputStream;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+
+import javax.imageio.ImageIO;
+
+import org.springframework.stereotype.Component;
+import org.springframework.web.client.RestClient;
+
+@Component
+class StudioFiles {
+	static final long MAX_ASSET_BYTES = 100_000_000;
+	static final long MAX_PHOTO_BYTES = 12_000_000;
+	private final RestClient web = StudioHttp.client(Duration.ofSeconds(30))
+			.defaultHeader("User-Agent", "HypeStudio/1.0 (contact@trendswhat.com)").build();
+	private final Path root = Path.of("build", "studio-media").toAbsolutePath();
+
+	private Path cachedPhoto(UUID flow, Studio.Photo photo) {
+		return referenceFile(flow, photoKey(photo));
+	}
+
+	static String photoKey(Studio.Photo photo) {
+		return Studio.digest(photo.url().getBytes(StandardCharsets.UTF_8));
+	}
+
+	Path referenceFile(UUID flow, String key) {
+		return root.resolve(flow.toString()).resolve("reference-" + key + ".jpg");
+	}
+
+	Path referenceSigningKey() {
+		return root.resolve(".reference-signing-key");
+	}
+
+	Path photo(UUID flow, int index, Studio.Photo photo) {
+		return cachedPhoto(flow, photo);
+	}
+
+	String photoFingerprint(UUID flow, int index, Studio.Photo photo) {
+		try {
+			var path = photo(flow, index, photo);
+			return Files.isRegularFile(path) ? fingerprint(path) : null;
+		} catch (IOException ex) {
+			return null;
+		}
+	}
+
+	Path photoChoices(UUID flow, String revision, int index) {
+		return root.resolve(flow.toString()).resolve("choices-" + revision + "-" + index + ".json");
+	}
+
+	Path video(UUID flow) {
+		return root.resolve(flow.toString()).resolve("video.mp4");
+	}
+
+	Path video(UUID flow, UUID render) {
+		return render == null ? video(flow) : root.resolve(flow.toString()).resolve("video-" + render + ".mp4");
+	}
+
+	Path clipThumbnail(UUID flow, Studio.Asset asset) throws IOException, InterruptedException {
+		var source = generatedAsset(flow, asset);
+		var version = Studio.digest(asset.contentHash().getBytes(StandardCharsets.UTF_8));
+		var output = source.resolveSibling(source.getFileName() + "-" + version + ".jpg");
+		if (Files.isRegularFile(output)) return output;
+		if (!hasStoredAsset(flow, asset)) throw new IOException("Clip source is unavailable");
+		var work = Files.createTempDirectory(source.getParent(), "thumbnail-");
+		try {
+			var frame = "frame.jpg";
+			run(work, List.of("ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin",
+					"-ss", Double.toString(asset.segment().seconds() / 2.0), "-threads", "1", "-i", source.toString(),
+					"-frames:v", "1", "-vf", "scale=320:-2", "-threads", "1", frame), 15);
+			Files.move(work.resolve(frame), output, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+			return output;
+		} finally {
+			clear(work);
+		}
+	}
+
+	boolean savePhoto(UUID flow, Studio.Photo photo) {
+		var destination = cachedPhoto(flow, photo);
+		if (photo.origin() != null) return Files.isRegularFile(destination);
+		if (!PlacePhotos.allowedDownload(photo.url())) return false;
+		if (Files.isRegularFile(destination)) return true;
+		try {
+			Files.createDirectories(destination.getParent());
+			var temporary = Files.createTempFile(destination.getParent(), "source-", ".img");
+			try {
+				download(photo.url(), temporary, MAX_PHOTO_BYTES);
+				var source = ImageIO.read(temporary.toFile());
+				if (source == null || source.getWidth() < 240 || source.getHeight() < 240) return false;
+				double scale = Math.min(1.0, 1600.0 / Math.max(source.getWidth(), source.getHeight()));
+				var jpg = new BufferedImage((int) (source.getWidth() * scale),
+						(int) (source.getHeight() * scale), BufferedImage.TYPE_INT_RGB);
+				var graphics = jpg.createGraphics();
+				try {
+					graphics.drawImage(source, 0, 0, jpg.getWidth(), jpg.getHeight(), Color.BLACK, null);
+				} finally {
+					graphics.dispose();
+				}
+				if (!ImageIO.write(jpg, "jpg", temporary.toFile())) return false;
+				if (photo.contentHash() != null && !photo.contentHash().equals(fingerprint(temporary))) return false;
+				Files.move(temporary, destination, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+				return true;
+			} finally {
+				Files.deleteIfExists(temporary);
+			}
+		} catch (IOException | org.springframework.web.client.RestClientException ex) {
+			return false;
+		}
+	}
+
+	Studio.Photo generatedPhoto(UUID flow, String key) {
+		var photo = Studio.Photo.local(Studio.PhotoOrigin.AI, key, null);
+		var hash = photoFingerprint(flow, 0, photo);
+		return hash == null ? null : photo.withHash(hash);
+	}
+
+	Studio.Photo saveLocalPhoto(UUID flow, InputStream input, Studio.PhotoOrigin origin, String inputKey) throws IOException {
+		var folder = root.resolve(flow.toString());
+		Files.createDirectories(folder);
+		var work = Files.createTempDirectory(folder, "reference-upload-");
+		try {
+			var staged = work.resolve("original");
+			writeBounded(input, staged, MAX_PHOTO_BYTES);
+			var image = readLocalPhoto(staged);
+			var jpeg = work.resolve("reference.jpg");
+			double scale = Math.min(1.0, 1600.0 / Math.max(image.getWidth(), image.getHeight()));
+			var rgb = new BufferedImage((int) (image.getWidth() * scale),
+					(int) (image.getHeight() * scale), BufferedImage.TYPE_INT_RGB);
+			var graphics = rgb.createGraphics();
+			try {
+				graphics.drawImage(image, 0, 0, rgb.getWidth(), rgb.getHeight(), Color.BLACK, null);
+			} finally {
+				graphics.dispose();
+			}
+			if (!ImageIO.write(rgb, "jpg", jpeg.toFile())) throw new IOException("JPEG encoder is unavailable");
+			var hash = fingerprint(jpeg);
+			var photo = Studio.Photo.local(origin, inputKey == null ? hash : inputKey, hash);
+			Files.move(jpeg, cachedPhoto(flow, photo), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+			return photo;
+		} finally {
+			clear(work);
+		}
+	}
+
+	private static BufferedImage readLocalPhoto(Path source) throws IOException {
+		try (var input = ImageIO.createImageInputStream(source.toFile())) {
+			if (input == null) throw new IOException("Unsupported image");
+			var readers = ImageIO.getImageReaders(input);
+			if (!readers.hasNext()) throw new IOException("Unsupported image");
+			var reader = readers.next();
+			try {
+				if (!List.of("JPEG", "PNG").contains(reader.getFormatName().toUpperCase(Locale.ROOT))) {
+					throw new IOException("Only JPEG and PNG images are supported");
+				}
+				reader.setInput(input, true, true);
+				int width = reader.getWidth(0);
+				int height = reader.getHeight(0);
+				if (width < 240 || height < 240 || (long) width * height > 24_000_000) {
+					throw new IOException("Unsupported image dimensions");
+				}
+				return reader.read(0);
+			} finally {
+				reader.dispose();
+			}
+		}
+	}
+
+	Path audio(UUID flow, String id) {
+		return root.resolve(flow.toString()).resolve("audio-" + UUID.fromString(id) + ".mp3");
+	}
+
+	String saveAudio(UUID flow, InputStream content) throws IOException, InterruptedException {
+		String id = UUID.randomUUID().toString();
+		var target = audio(flow, id);
+		Files.createDirectories(target.getParent());
+		var work = Files.createTempDirectory(target.getParent(), "upload-");
+		try {
+			var staged = work.resolve("audio.mp3");
+			writeBounded(content, staged, 20_000_000);
+			run(work, List.of("ffprobe", "-v", "error", "-show_entries", "stream=codec_name,codec_type",
+					"-of", "csv=p=0", "audio.mp3"), 10);
+			if (Files.readString(work.resolve("process.out")).lines().noneMatch("mp3,audio"::equals)) {
+				throw new IOException("An MP3 audio stream is required");
+			}
+			Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE);
+			return id;
+		} finally {
+			clear(work);
+		}
+	}
+
+	void removeAudio(UUID flow, String id) {
+		if (id == null) return;
+		try {
+			Files.deleteIfExists(audio(flow, id));
+		} catch (IOException ignored) {
+			// The DB is the authority for which upload is attached to this studio.
+		}
+	}
+
+	private Path generatedAsset(UUID flow, Studio.Asset asset) {
+		var key = Studio.digest((asset.provider() + "\n" + asset.remoteId()).getBytes(StandardCharsets.UTF_8));
+		return root.resolve(flow.toString()).resolve("generated-" + key);
+	}
+
+	boolean hasStoredAsset(UUID flow, Studio.Asset asset) throws IOException {
+		return asset.contentHash() != null && asset.contentHash().equals(storedHash(flow, asset));
+	}
+
+	String storedHash(UUID flow, Studio.Asset asset) throws IOException {
+		if (asset.remoteId() == null) return null;
+		var cached = generatedAsset(flow, asset);
+		return Files.isRegularFile(cached) ? fingerprint(cached) : null;
+	}
+
+	String storeAsset(UUID flow, Studio.Asset asset, String locator, GenerationProvider adapter)
+			throws IOException, InterruptedException {
+		var target = generatedAsset(flow, asset);
+		Files.createDirectories(target.getParent());
+		var work = Files.createTempDirectory(target.getParent(), "asset-");
+		try {
+			var payload = work.resolve("media");
+			adapter.download(locator, payload);
+			String stream = asset.segment() == null ? "audio" : "video";
+			run(work, List.of("ffprobe", "-v", "error", "-show_entries", "stream=codec_type",
+					"-of", "csv=p=0", "media"), 15);
+			if (Files.readString(work.resolve("process.out")).lines().noneMatch(stream::equals)) {
+				throw new IOException("Missing generated " + stream + " stream");
+			}
+			var hash = fingerprint(payload);
+			Files.move(payload, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+			return hash;
+		} finally {
+			clear(work);
+		}
+	}
+
+	private static String fingerprint(Path path) throws IOException {
+		try (var input = new DigestInputStream(Files.newInputStream(path),
+				java.security.MessageDigest.getInstance("SHA-256"))) {
+			input.transferTo(OutputStream.nullOutputStream());
+			return java.util.HexFormat.of().formatHex(input.getMessageDigest().digest());
+		} catch (java.security.NoSuchAlgorithmException ex) {
+			throw new IllegalStateException(ex);
+		}
+	}
+
+	void assemble(Studio.Job job, List<Studio.Asset> assets) throws IOException, InterruptedException {
+		var output = video(job.id(), job.renderId());
+		var work = Files.createTempDirectory(output.getParent(), "render-");
+		try {
+			var clips = assets.stream().filter(asset -> asset.segment() != null).toList();
+			boolean hasAudio = assets.size() > clips.size() || job.audioUpload() != null;
+			if (Files.isRegularFile(output)) {
+				try {
+					validateOutput(work, output, hasAudio);
+					return;
+				} catch (IOException ignored) {
+					// Keep the old file until a complete replacement has passed validation.
+				}
+			}
+			var command = new ArrayList<>(List.of("ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y"));
+			prepareCreditFont(work);
+			for (int index = 0; index < assets.size(); index++) {
+				var asset = assets.get(index);
+				if (!hasStoredAsset(job.id(), asset)) throw new IOException("Generated asset is missing or changed");
+				command.addAll(List.of("-threads", "2", "-i", generatedAsset(job.id(), asset).toString()));
+			}
+			if (job.audioUpload() != null) command.addAll(List.of("-i", audio(job.id(), job.audioUpload()).toString()));
+			var filter = new StringBuilder();
+			var concatenation = new StringBuilder();
+			var credits = new java.util.LinkedHashSet<String>();
+			for (int index = 0; index < clips.size(); index++) {
+				var segment = clips.get(index).segment();
+				filter.append("[%d:v]fps=24,scale=720:1280:force_original_aspect_ratio=decrease,"
+								.formatted(index))
+						.append("pad=720:1280:(ow-iw)/2:(oh-ih)/2,setsar=1,")
+						.append("tpad=stop_mode=clone:stop_duration=").append(segment.seconds())
+						.append(",trim=duration=").append(segment.seconds()).append(",setpts=PTS-STARTPTS");
+				for (var shot : segment.shots()) {
+					var photo = job.script().cuts().get(shot.cutIndex()).photo();
+					var label = photo.credit() + " / " + photo.license() + " / AI 영상화";
+					var creditFile = "credit-" + index + "-" + shot.cutIndex() + ".txt";
+					Files.writeString(work.resolve(creditFile), label);
+				credits.add(photo.sourceUrl() == null ? label : label + " " + photo.sourceUrl() + " " + photo.url()
+						+ (photo.licenseUrl() == null ? "" : " " + photo.licenseUrl()));
+				filter.append(",drawtext=fontfile=credits-font.ttc:textfile=").append(creditFile)
+							.append(":expansion=none:fontcolor=white:fontsize=22:box=1:boxcolor=black@0.72")
+							.append(":boxborderw=7:x=20:y=h-th-28:enable='gte(t,").append(shot.startSecond())
+							.append(")*lt(t,").append(shot.endSecond()).append(")'");
+				}
+				filter.append("[v").append(index).append("];");
+				concatenation.append("[v").append(index).append("]");
+			}
+			filter.append(concatenation).append("concat=n=").append(clips.size()).append(":v=1:a=0[out]");
+			if (hasAudio) {
+				filter.append(";[").append(clips.size()).append(":a]apad,atrim=duration=").append(Studio.TOTAL_SECONDS).append("[audio]");
+			}
+			command.addAll(List.of("-filter_complex_threads", "2", "-filter_complex", filter.toString(), "-map", "[out]"));
+			if (hasAudio) command.addAll(List.of("-map", "[audio]", "-c:a", "aac"));
+			command.addAll(List.of("-c:v", "libx264", "-threads:v", "2", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+					"-movflags", "+faststart", "-metadata", "comment=" + String.join(" | ", credits), "video.mp4"));
+			run(work, command, 180);
+			validateOutput(work, work.resolve("video.mp4"), hasAudio);
+			Files.move(work.resolve("video.mp4"), output, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+
+		} finally {
+			clear(work);
+		}
+	}
+
+	private static void validateOutput(Path work, Path video, boolean hasAudio) throws IOException, InterruptedException {
+		run(work, List.of("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+				"stream=codec_name,width,height,r_frame_rate,nb_frames,duration", "-of", "default=noprint_wrappers=1",
+				video.toString()), 12);
+		var fields = Files.readAllLines(work.resolve("process.out"));
+		if (!fields.containsAll(List.of("codec_name=h264", "width=720", "height=1280", "r_frame_rate=24/1",
+				"nb_frames=" + (Studio.TOTAL_SECONDS * 24))) || !durationMatches(fields)) {
+			throw new IOException("Unexpected video format or duration");
+		}
+		run(work, List.of("ffprobe", "-v", "error", "-select_streams", "a", "-show_entries",
+				"stream=codec_name,duration", "-of", "default=noprint_wrappers=1", video.toString()), 12);
+		var audio = Files.readAllLines(work.resolve("process.out"));
+		if (hasAudio ? !audio.contains("codec_name=aac") || !durationMatches(audio) : !audio.isEmpty()) {
+			throw new IOException("Unexpected video audio stream");
+		}
+	}
+
+	private static boolean durationMatches(List<String> fields) {
+		for (var field : fields) {
+			if (!field.startsWith("duration=")) continue;
+			try {
+				double length = Double.parseDouble(field.substring("duration=".length()));
+				return Double.isFinite(length) && Math.abs(length - Studio.TOTAL_SECONDS) <= 0.1;
+			} catch (NumberFormatException ex) {
+				return false;
+			}
+		}
+		return false;
+	}
+
+	private static void prepareCreditFont(Path work) throws IOException, InterruptedException {
+		run(work, List.of("fc-match", "-f", "%{file}", "Noto Sans CJK KR:lang=ko"), 10);
+		var source = Path.of(Files.readString(work.resolve("process.out")).strip());
+		if (!Files.isRegularFile(source)) throw new IOException("Korean credit font is unavailable");
+		try {
+			if (Font.createFonts(source.toFile())[0].canDisplayUpTo("한국관광공사 AI 영상화") != -1) {
+				throw new IOException("Credit font cannot render Korean");
+			}
+		} catch (FontFormatException ex) {
+			throw new IOException("Credit font is invalid", ex);
+		}
+		Files.copy(source, work.resolve("credits-font.ttc"));
+	}
+
+	private static void clear(Path work) throws IOException {
+		try (var paths = Files.list(work)) {
+			for (var path : paths.toList()) Files.deleteIfExists(path);
+		}
+		Files.deleteIfExists(work);
+	}
+
+	private static void run(Path work, List<String> command, int timeout) throws IOException, InterruptedException {
+		var process = new ProcessBuilder(command).directory(work.toFile())
+				.redirectOutput(work.resolve("process.out").toFile())
+				.redirectError(work.resolve("process.err").toFile()).start();
+		try {
+			if (!process.waitFor(timeout, TimeUnit.SECONDS) || process.exitValue() != 0) {
+				throw new IOException(command.getFirst() + " could not process the video");
+			}
+		} finally {
+			if (process.isAlive()) process.destroyForcibly();
+		}
+	}
+
+	private void download(String url, Path path, long limit) throws IOException {
+		download(web, URI.create(url), path, limit);
+	}
+
+	static void download(RestClient client, URI url, Path path, long limit) throws IOException {
+		client.get().uri(url).exchange((request, response) -> {
+			if (!response.getStatusCode().is2xxSuccessful()) throw new IOException("Asset download failed");
+			if (response.getHeaders().getContentLength() > limit) throw new IOException("Asset size exceeded");
+			try (var input = response.getBody()) {
+				writeBounded(input, path, limit);
+			}
+			return null;
+		});
+	}
+
+	private static void writeBounded(InputStream input, Path path, long limit) throws IOException {
+		try (var output = Files.newOutputStream(path)) {
+			var buffer = new byte[8192];
+			long size = 0;
+			for (int count; (count = input.read(buffer)) != -1;) {
+				size += count;
+				if (size > limit) throw new IOException("Asset size exceeded");
+				output.write(buffer, 0, count);
+			}
+			if (size == 0) throw new IOException("Asset was empty");
+		}
+	}
+
+}

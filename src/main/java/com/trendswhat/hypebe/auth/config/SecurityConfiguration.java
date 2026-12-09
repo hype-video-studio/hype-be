@@ -5,6 +5,7 @@ import com.trendswhat.hypebe.auth.repository.Users;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -14,6 +15,7 @@ import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.HttpStatusEntryPoint;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 
 @Configuration(proxyBeanMethods = false)
 class SecurityConfiguration {
@@ -26,6 +28,8 @@ class SecurityConfiguration {
 				.cors(Customizer.withDefaults())
 				.authorizeHttpRequests(auth -> auth
 						.requestMatchers("/actuator/health", "/actuator/health/**", "/error").permitAll()
+						.requestMatchers(HttpMethod.GET, "/api/studio/references/{flow}/{key}/{expires}/{file}").permitAll()
+						.requestMatchers(HttpMethod.HEAD, "/api/studio/references/{flow}/{key}/{expires}/{file}").permitAll()
 						.anyRequest().authenticated())
 				.exceptionHandling(errors -> errors.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
 				.requestCache(AbstractHttpConfigurer::disable)
@@ -33,7 +37,21 @@ class SecurityConfiguration {
 				// The frontend submits a plain cross-origin form here, so it cannot carry a CSRF token.
 				// A forged request can at most sign the user out, and SameSite=Lax already blocks
 				// cross-site POSTs from sending the session cookie.
-				.csrf(csrf -> csrf.ignoringRequestMatchers("/api/auth/logout", "/api/flows", "/api/flows/*/ideas"))
+				.csrf(csrf -> csrf
+						.ignoringRequestMatchers("/api/auth/logout", "/api/flows/*/ideas", "/api/flows",
+								"/api/flows/{id}/studio/script", "/api/flows/{id}/studio/video", "/api/flows/{id}/studio/audio",
+								"/api/flows/{id}/studio/video/recover", "/api/flows/{id}/studio/audio/silent")
+						.ignoringRequestMatchers(PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST,
+								"/api/flows/{id}/studio/photos/retry"),
+								PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST,
+										"/api/flows/{id}/studio/video/versions"))
+						.ignoringRequestMatchers(PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.PUT,
+								"/api/flows/{id}/studio/photos/{index}/choices/{choiceId}"),
+								PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.PUT,
+										"/api/flows/{id}/studio/photos/{index}/upload"),
+								PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.PUT,
+										"/api/flows/{id}/studio/video/versions/{version}/publish"))
+						.ignoringRequestMatchers(PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.DELETE, "/api/flows/{id}")))
 				.logout(logout -> logout
 						.logoutUrl("/api/auth/logout")
 						.deleteCookies("HYPE_SESSION")

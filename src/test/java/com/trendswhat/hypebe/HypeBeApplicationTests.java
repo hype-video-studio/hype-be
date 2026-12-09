@@ -10,6 +10,7 @@ import com.trendswhat.hypebe.flow.service.FlowIdeas;
 import org.springframework.dao.CannotAcquireLockException;
 import static org.mockito.Mockito.verifyNoInteractions;
 import com.trendswhat.hypebe.flow.repository.FlowRepository;
+import com.trendswhat.hypebe.flow.repository.FlowRepository.RecentFlow;
 
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -18,6 +19,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextImpl;
@@ -38,9 +40,11 @@ import static org.springframework.http.HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN;
 import static org.springframework.http.HttpHeaders.ACCESS_CONTROL_REQUEST_HEADERS;
 import static org.springframework.http.HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD;
 import static org.springframework.http.HttpHeaders.ORIGIN;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -48,7 +52,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(properties = {
 		"spring.autoconfigure.exclude=org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration",
 		"GOOGLE_CLIENT_ID=test-client",
-		"GOOGLE_CLIENT_SECRET=test-secret"
+		"GOOGLE_CLIENT_SECRET=test-secret",
+		"studio.worker.enabled=false"
 })
 @AutoConfigureMockMvc
 @Import(HypeBeApplicationTests.ApiProbe.class)
@@ -65,6 +70,9 @@ class HypeBeApplicationTests {
 
 	@MockitoBean
 	private TourismIdeaGenerator generator;
+
+	@MockitoBean
+	private JdbcClient db;
 
 	@Test
 	void anonymousProfileRequiresAuthentication() throws Exception {
@@ -138,6 +146,58 @@ class HypeBeApplicationTests {
 	}
 
 	@Test
+	void recentFlowsRequireSignInAndUseTheAuthenticatedOwner() throws Exception {
+		var id = UUID.randomUUID();
+		when(users.idForSubject("owner")).thenReturn(42L);
+		when(users.idForSubject("other")).thenReturn(43L);
+		when(flows.findRecentByOwner(42L, 13, 0L))
+				.thenReturn(List.of(new RecentFlow(id, "월정교", "REVIEW", 1)));
+		when(flows.findRecentByOwner(43L, 13, 0L)).thenReturn(List.of());
+
+		mvc.perform(get("/api/flows")).andExpect(status().isUnauthorized());
+		mvc.perform(get("/api/flows").session(signedIn("owner")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.items[0].id").value(id.toString()))
+				.andExpect(jsonPath("$.items[0].coverCutIndex").value(1))
+				.andExpect(jsonPath("$.hasMore").value(false));
+		mvc.perform(get("/api/flows").session(signedIn("other")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.items").isEmpty());
+	}
+
+	@Test
+	void recentFlowsReturnTheRequestedPageWithAHasMoreFlag() throws Exception {
+		when(users.idForSubject("owner")).thenReturn(42L);
+		var page = java.util.stream.IntStream.range(0, 13)
+				.mapToObj(index -> new RecentFlow(UUID.randomUUID(), "작업 " + index, null, null))
+				.toList();
+		when(flows.findRecentByOwner(42L, 13, 12L)).thenReturn(page);
+
+		mvc.perform(get("/api/flows").param("page", "2").session(signedIn("owner")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.items.length()").value(12))
+				.andExpect(jsonPath("$.hasMore").value(true));
+	}
+
+	@Test
+	void onlyTheAuthenticatedOwnerCanDeleteAFlow() throws Exception {
+		var id = UUID.randomUUID();
+		when(users.idForSubject("owner")).thenReturn(42L);
+		when(users.idForSubject("other")).thenReturn(43L);
+		when(flows.deleteByOwner(id, 42L)).thenReturn(true);
+
+		mvc.perform(delete("/api/flows/{id}", id)).andExpect(status().isUnauthorized());
+		mvc.perform(delete("/api/flows/{id}", id).session(signedIn("other")))
+				.andExpect(status().isNotFound());
+		mvc.perform(delete("/api/flows/{id}", id).session(signedIn("owner"))
+						.header(ORIGIN, "https://outside.example"))
+				.andExpect(status().isForbidden());
+		mvc.perform(delete("/api/flows/{id}", id).session(signedIn("owner")))
+				.andExpect(status().isNoContent());
+		verify(flows).deleteByOwner(id, 42L);
+	}
+
+	@Test
 	void logoutInvalidatesSessionAndReturnsToFrontend() throws Exception {
 		var session = new MockHttpSession();
 		mvc.perform(post("/api/auth/logout").session(session).header(ORIGIN, "http://localhost:3003"))
@@ -176,6 +236,36 @@ class HypeBeApplicationTests {
 				.header(ACCESS_CONTROL_REQUEST_METHOD, "GET"))
 				.andExpect(status().isForbidden())
 				.andExpect(header().doesNotExist(ACCESS_CONTROL_ALLOW_ORIGIN));
+	}
+
+	@Test
+	void versionMutationsRequireAuthAndReachMvcValidationFromTheStudio() throws Exception {
+		var id = UUID.randomUUID();
+		var path = "/api/flows/" + id + "/studio/video/versions";
+		mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content("{}"))
+				.andExpect(status().isUnauthorized());
+		mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content("{}").session(signedIn("owner"))
+						.header(ORIGIN, "http://localhost:3003"))
+				.andExpect(status().isBadRequest());
+		mvc.perform(put(path + "/invalid-uuid/publish").session(signedIn("owner"))
+						.header(ORIGIN, "http://localhost:3003"))
+				.andExpect(status().isBadRequest());
+		mvc.perform(put(path + "/invalid-uuid/publish").session(signedIn("owner"))
+						.header(ORIGIN, "https://outside.example"))
+				.andExpect(status().isForbidden());
+	}
+
+	@Test
+	void unsignedReferenceIsUnavailableAndPhotoUploadChecksTheSession() throws Exception {
+		var id = UUID.randomUUID();
+		mvc.perform(get("/api/studio/references/{id}/not-a-file/0/invalid.jpg", id))
+				.andExpect(status().isNotFound());
+		var path = "/api/flows/" + id + "/studio/photos/0/upload";
+		mvc.perform(put(path).contentType(MediaType.IMAGE_PNG).content(new byte[]{1}))
+				.andExpect(status().isUnauthorized());
+		mvc.perform(put(path).contentType(MediaType.IMAGE_PNG).content(new byte[]{1}).session(signedIn("owner"))
+						.header(ORIGIN, "http://localhost:3003"))
+				.andExpect(status().isBadRequest());
 	}
 
 	private MockHttpSession signedIn(String subject) {
