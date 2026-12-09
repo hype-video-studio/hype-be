@@ -38,7 +38,7 @@ import org.springframework.web.server.ResponseStatusException;
 @RequestMapping("/api/flows/{id}/studio/audio-edit")
 class StudioAudioController {
 	record ExportRequest(@Min(0) long revision, UUID pictureVersion, @Min(0) Long timelineRevision) {}
-	record Export(String id) {}
+	record Export(String id, boolean captions) {}
 
 	private final StudioRepository jobs;
 	private final StudioAudioRepository audio;
@@ -103,6 +103,18 @@ class StudioAudioController {
 				.body(new FileSystemResource(source));
 	}
 
+	@GetMapping("/media/{media}/waveform")
+	List<Integer> waveform(@PathVariable UUID id, @PathVariable UUID media, @AuthenticationPrincipal OidcUser user) {
+		load(id, users.idForSubject(user.getSubject()));
+		var asset = audio.media(id).stream().filter(item -> item.id().equals(media)).findFirst()
+				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+		try {
+			return files.audioWaveform(id, asset);
+		} catch (IOException error) {
+			throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+		}
+	}
+
 	@PutMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
 	StudioAudio.Arrangement save(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user,
 			@Valid @RequestBody StudioAudio.Arrangement edit) {
@@ -143,7 +155,10 @@ class StudioAudioController {
 		if (!ffmpeg.tryAcquire()) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
 		try {
 			var sequence = timeline == null ? picture : files.renderEditorPicture(id, picture, timeline.clips());
-			return new Export(files.mixEditorAudio(id, sequence, edit));
+			var mixed = files.mixEditorAudio(id, sequence, edit);
+			if (timeline == null) return new Export(mixed, false);
+			var captions = StudioTimeline.captions(timeline.clips(), StudioTimeline.sourceCuts(source));
+			return new Export(files.bindEditorCaptions(id, mixed, captions), true);
 		} catch (IOException ex) {
 			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
 		} catch (InterruptedException ex) {
@@ -172,6 +187,17 @@ class StudioAudioController {
 		if (!Files.isRegularFile(file)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.parseMediaType("video/mp4"))
 				.header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename("hype-" + id + "-edit.mp4").build().toString())
+				.body(new FileSystemResource(file));
+	}
+
+	@GetMapping("/exports/{export}/captions")
+	ResponseEntity<Resource> downloadCaptions(@PathVariable UUID id, @PathVariable String export, @AuthenticationPrincipal OidcUser user) {
+		load(id, users.idForSubject(user.getSubject()));
+		if (!export.matches("[0-9a-f]{64}")) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+		var file = files.editorCaptionFile(id, export);
+		if (!Files.isRegularFile(file)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.parseMediaType("text/vtt;charset=UTF-8"))
+				.header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename("hype-" + id + "-edit.vtt").build().toString())
 				.body(new FileSystemResource(file));
 	}
 

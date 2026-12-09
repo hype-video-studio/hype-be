@@ -263,14 +263,106 @@ class StudioFiles {
 		}
 	}
 
+	List<Integer> audioWaveform(UUID flow, StudioAudio.Media media) throws IOException {
+		var source = editorAudio(flow, media.id());
+		var cached = source.resolveSibling(source.getFileName() + ".waveform-v1");
+		if (Files.isRegularFile(cached)) {
+			return Files.readAllLines(cached).stream().map(Integer::parseInt).toList();
+		}
+		int buckets = Math.min(192, media.durationFrames());
+		var peaks = new int[buckets];
+		try (var sound = javax.sound.sampled.AudioSystem.getAudioInputStream(source.toFile())) {
+			var format = sound.getFormat();
+			int frameSize = format.getFrameSize();
+			long frames = sound.getFrameLength();
+			if (frames <= 0 || frameSize < 2 || frameSize > 4 || format.isBigEndian()
+					|| format.getSampleSizeInBits() != 16 || frameSize != format.getChannels() * 2) {
+				throw new IOException("Unexpected normalized audio format");
+			}
+			var buffer = new byte[4096 * frameSize];
+			long offset = 0;
+			for (int read; offset < frames && (read = sound.read(buffer)) != -1;) {
+				for (int position = 0; position + frameSize <= read && offset < frames; position += frameSize, offset++) {
+					int bucket = (int) (offset * buckets / frames);
+					for (int channel = 0; channel < frameSize; channel += 2) {
+						int sample = (short) ((buffer[position + channel] & 0xff) | buffer[position + channel + 1] << 8);
+						peaks[bucket] = Math.max(peaks[bucket], Math.abs(sample));
+					}
+				}
+			}
+		} catch (javax.sound.sampled.UnsupportedAudioFileException invalid) {
+			throw new IOException("Normalized audio is unreadable", invalid);
+		}
+		var waveform = java.util.Arrays.stream(peaks).map(peak -> peak * 100 / 32768).boxed().toList();
+		var staged = Files.createTempFile(cached.getParent(), "waveform-", ".tmp");
+		try {
+			Files.write(staged, waveform.stream().map(String::valueOf).toList());
+			Files.move(staged, cached, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+		} finally {
+			Files.deleteIfExists(staged);
+		}
+		return waveform;
+	}
+
 	Path editorExport(UUID flow, String id) {
 		return root.resolve(flow.toString()).resolve("editor-mix-" + id + ".mp4");
 	}
 
-	Path editorFrame(Path source, int frame) throws IOException {
-		var key = Studio.digest((source.getFileName() + ":" + Files.size(source) + ":" + Files.getLastModifiedTime(source))
+	private static String sourceStamp(Path source) throws IOException {
+		return Studio.digest((source.getFileName() + ":" + Files.size(source) + ":" + Files.getLastModifiedTime(source))
 				.getBytes(StandardCharsets.UTF_8));
-		return source.resolveSibling("editor-frame-" + key + "-" + frame + ".jpg");
+	}
+
+	Path editorCaptionFile(UUID flow, String id) {
+		return root.resolve(flow.toString()).resolve("editor-caption-" + id + ".vtt");
+	}
+
+	String bindEditorCaptions(UUID flow, String mixId, String captions) throws IOException {
+		var id = Studio.digest(("export-vtt1\n" + mixId + "\n" + captions).getBytes(StandardCharsets.UTF_8));
+		var caption = editorCaptionFile(flow, id);
+		if (!Files.isRegularFile(caption)) {
+			var staged = Files.createTempFile(caption.getParent(), "editor-caption-", ".tmp");
+			try {
+				Files.writeString(staged, captions);
+				Files.move(staged, caption, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+			} finally {
+				Files.deleteIfExists(staged);
+			}
+		}
+		var video = editorExport(flow, id);
+		try {
+			Files.createLink(video, editorExport(flow, mixId));
+		} catch (java.nio.file.FileAlreadyExistsException ex) {
+			if (!Files.isRegularFile(video)) throw ex;
+		}
+		return id;
+	}
+
+	Path editorFrame(Path source, int frame) throws IOException {
+		return source.resolveSibling("editor-frame-" + sourceStamp(source) + "-" + frame + ".jpg");
+	}
+
+	List<Integer> editorSceneChanges(Path source) throws IOException, InterruptedException {
+		var cached = source.resolveSibling("editor-scenes-v1-" + sourceStamp(source) + ".txt");
+		if (!Files.isRegularFile(cached)) {
+			var work = Files.createTempDirectory(source.getParent(), "editor-scenes-");
+			try {
+				run(work, List.of("ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-threads", "1",
+						"-i", source.toString(), "-an", "-filter_threads", "1",
+						"-vf", "scale=160:284,scdet=threshold=10,metadata=mode=print:key=lavfi.scd.time:file=scenes.txt",
+						"-f", "null", "-"), 25);
+				var data = work.resolve("scenes.txt");
+				Files.move(data, cached, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+			} finally {
+				clear(work);
+			}
+		}
+		var key = "lavfi.scd.time=";
+		return Files.readAllLines(cached).stream().filter(line -> line.startsWith(key))
+				.map(line -> Double.parseDouble(line.substring(key.length())))
+				.filter(Double::isFinite)
+				.map(time -> (int) Math.round(time * StudioAudio.FRAMES_PER_SECOND))
+				.filter(frame -> frame > 0 && frame < StudioAudio.TOTAL_FRAMES).distinct().sorted().toList();
 	}
 
 	void extractEditorFrame(Path source, int frame, Path output) throws IOException, InterruptedException {
@@ -295,9 +387,10 @@ class StudioFiles {
 
 	Path renderEditorPicture(UUID flow, Path source, List<StudioTimeline.Clip> clips)
 			throws IOException, InterruptedException {
-		if (StudioTimeline.isSourceOrder(clips)) return source;
-		var ranges = clips.stream().map(clip -> clip.sourceInFrame() + "-" + clip.sourceOutFrame()).toList();
-		var id = Studio.digest(("timeline-v1\n" + fingerprint(source) + "\n" + ranges).getBytes(StandardCharsets.UTF_8));
+		if (!StudioTimeline.needsRender(clips)) return source;
+		var ranges = clips.stream().map(clip -> clip.sourceInFrame() + "-" + clip.sourceOutFrame()
+				+ ":" + clip.fadeIn() + ":" + clip.fadeOut()).toList();
+		var id = Studio.digest(("timeline-v3\n" + fingerprint(source) + "\n" + ranges).getBytes(StandardCharsets.UTF_8));
 		var output = editorPicture(flow, id);
 		if (Files.isRegularFile(output)) return output;
 		var work = Files.createTempDirectory(output.getParent(), "picture-edit-");
@@ -307,20 +400,27 @@ class StudioFiles {
 			var remaining = clips.iterator();
 			var current = remaining.next();
 			while (current != null) {
-				int first = current.sourceInFrame();
-				int end = current.sourceOutFrame();
+				var slice = current;
+				int first = slice.sourceInFrame();
+				int end = slice.sourceOutFrame();
 				current = remaining.hasNext() ? remaining.next() : null;
 				// Adjacent original frames are one extraction even if they have different editing metadata.
-				while (current != null && current.sourceInFrame() == end) {
+				while (!slice.hasFade() && current != null && !current.hasFade() && current.sourceInFrame() == end) {
 					end = current.sourceOutFrame();
 					current = remaining.hasNext() ? remaining.next() : null;
 				}
 				var part = "part-" + index++ + ".mp4";
+				var videoFilter = new StringBuilder("trim=start_frame=").append(first).append(":end_frame=").append(end)
+						.append(",setpts=N/(24*TB)");
+				if (slice.fadeIn() > 0) videoFilter.append(",fade=t=in:s=0:n=").append(slice.fadeIn());
+				if (slice.fadeOut() > 0) videoFilter.append(",fade=t=out:s=")
+						.append(slice.length() - slice.fadeOut() - 1).append(":n=").append(slice.fadeOut());
 				run(work, List.of("ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-threads", "1",
 						"-i", source.toString(), "-map", "0:v:0", "-an", "-filter_threads", "1",
-						"-vf", "trim=start_frame=" + first + ":end_frame=" + end + ",setpts=PTS-STARTPTS",
+						"-vf", videoFilter.toString(),
 						"-frames:v", Integer.toString(end - first), "-c:v", "libx264", "-threads:v", "2",
-						"-preset", "veryfast", "-pix_fmt", "yuv420p", part), 45);
+						"-preset", "veryfast", "-bf", "0", "-pix_fmt", "yuv420p",
+						"-video_track_timescale", "12288", part), 45);
 				list.append("file '").append(part).append("'\n")
 						.append("duration ").append((end - first) / (double) StudioAudio.FRAMES_PER_SECOND).append('\n');
 			}
@@ -328,12 +428,28 @@ class StudioFiles {
 			var staged = work.resolve("edited.mp4");
 			run(work, List.of("ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-f", "concat",
 					"-safe", "1", "-i", "parts.txt", "-i", source.toString(), "-map", "0:v:0",
-					"-map", "1:a:0?", "-map_metadata", "1", "-c", "copy", "-movflags", "+faststart", staged.toString()), 30);
+					"-map", "1:a:0?", "-map_metadata", "1", "-c", "copy", "-video_track_timescale", "12288",
+					"-movflags", "+faststart", staged.toString()), 30);
 			validatePicture(work, staged);
+			validateEditorClock(work, staged);
 			Files.move(staged, output, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
 			return output;
 		} finally {
 			clear(work);
+		}
+	}
+
+	private static void validateEditorClock(Path work, Path video) throws IOException, InterruptedException {
+		run(work, List.of("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+				"packet=pts,dts,duration", "-of", "csv=p=0", video.toString()), 12);
+		var packets = Files.readAllLines(work.resolve("process.out"));
+		if (packets.size() != StudioAudio.TOTAL_FRAMES) throw new IOException("Editor frame count changed");
+		int ticksPerFrame = 12_288 / StudioAudio.FRAMES_PER_SECOND;
+		for (int frame = 0; frame < packets.size(); frame++) {
+			int time = frame * ticksPerFrame;
+			if (!packets.get(frame).equals(time + "," + time + "," + ticksPerFrame)) {
+				throw new IOException("Editor frame timestamps changed");
+			}
 		}
 	}
 

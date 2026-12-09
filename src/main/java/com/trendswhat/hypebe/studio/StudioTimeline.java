@@ -8,6 +8,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.stream.IntStream;
 
@@ -21,11 +23,16 @@ import jakarta.validation.constraints.Size;
 final class StudioTimeline {
 	static final int MAX_CLIPS = 48;
 	static final int MAX_MARKERS = 24;
+	static final int MAX_FADE_FRAMES = 48;
 
 	record Clip(@NotNull UUID id, @Min(0) int cutIndex,
 			@Min(0) @Max(TOTAL_FRAMES - 1) int sourceInFrame,
-			@Min(1) @Max(TOTAL_FRAMES) int sourceOutFrame) {
+			@Min(1) @Max(TOTAL_FRAMES) int sourceOutFrame,
+			@Min(0) @Max(MAX_FADE_FRAMES) Integer fadeInFrames, @Min(0) @Max(MAX_FADE_FRAMES) Integer fadeOutFrames) {
 		int length() { return sourceOutFrame - sourceInFrame; }
+		int fadeIn() { return fadeInFrames == null ? 0 : fadeInFrames; }
+		int fadeOut() { return fadeOutFrames == null ? 0 : fadeOutFrames; }
+		boolean hasFade() { return fadeIn() != 0 || fadeOut() != 0; }
 	}
 
 	record Marker(@Min(0) @Max(TOTAL_FRAMES) int frame, @NotBlank @Size(max = 50) String label) {}
@@ -39,7 +46,11 @@ final class StudioTimeline {
 		}
 	}
 
-	record SourceCut(String title, String caption, int startFrame, int endFrame) {}
+	record SourceCut(String title, String caption, int startFrame, int endFrame, boolean photo) {
+		SourceCut(String title, String caption, int startFrame, int endFrame) {
+			this(title, caption, startFrame, endFrame, false);
+		}
+	}
 
 	record View(List<SourceCut> sourceCuts, Arrangement original, Arrangement arrangement) {}
 
@@ -50,14 +61,14 @@ final class StudioTimeline {
 	static List<SourceCut> sourceCuts(Studio.Version source) {
 		return source.script().cuts().stream().map(cut -> new SourceCut(cut.title(),
 				cut.lyric() == null || source.audioUpload() != null ? cut.scene() : cut.lyric(),
-				cut.startSecond() * FRAMES_PER_SECOND, cut.endSecond() * FRAMES_PER_SECOND)).toList();
+				cut.startSecond() * FRAMES_PER_SECOND, cut.endSecond() * FRAMES_PER_SECOND, cut.photo() != null)).toList();
 	}
 
 	static Arrangement original(List<SourceCut> cuts) {
 		var clips = IntStream.range(0, cuts.size()).mapToObj(index -> {
 			var cut = cuts.get(index);
 			var id = UUID.nameUUIDFromBytes(("studio-cut-" + index).getBytes(StandardCharsets.UTF_8));
-			return new Clip(id, index, cut.startFrame(), cut.endFrame());
+			return new Clip(id, index, cut.startFrame(), cut.endFrame(), null, null);
 		}).toList();
 		return new Arrangement(0, clips, List.of());
 	}
@@ -80,10 +91,44 @@ final class StudioTimeline {
 		int end = 0;
 		for (var clip : clips.stream().sorted(Comparator.comparingInt(Clip::sourceInFrame)).toList()) {
 			if (clip.sourceInFrame() != end || clip.sourceOutFrame() <= end
+					|| clip.fadeIn() + clip.fadeOut() >= clip.length()
 					|| clip.cutIndex() < 0 || clip.cutIndex() >= cutCount) return false;
 			end = clip.sourceOutFrame();
 		}
 		return end == TOTAL_FRAMES;
+	}
+
+	static String captions(List<Clip> clips, List<SourceCut> cuts) {
+		var text = new StringBuilder("WEBVTT\n\n");
+		int next = 0;
+		int cueStart = 0;
+		String cue = "";
+		for (var clip : clips) {
+			var caption = Objects.toString(cuts.get(clip.cutIndex()).caption(), "").strip().replaceAll("\\s+", " ");
+			if (!caption.equals(cue)) {
+				appendCue(text, cue, cueStart, next);
+				cue = caption;
+				cueStart = next;
+			}
+			next += clip.length();
+		}
+		appendCue(text, cue, cueStart, next);
+		return text.toString();
+	}
+
+	private static void appendCue(StringBuilder target, String text, int start, int end) {
+		if (text.isBlank() || start >= end) return;
+		target.append(captionClock(start)).append(" --> ").append(captionClock(end)).append('\n')
+				.append(org.springframework.web.util.HtmlUtils.htmlEscape(text)).append("\n\n");
+	}
+
+	private static String captionClock(int frame) {
+		int millis = (int) Math.round(frame * 1000.0 / FRAMES_PER_SECOND);
+		return String.format(Locale.ROOT, "00:00:%02d.%03d", millis / 1000, millis % 1000);
+	}
+
+	static boolean needsRender(List<Clip> clips) {
+		return !isSourceOrder(clips) || clips.stream().anyMatch(Clip::hasFade);
 	}
 
 	static boolean isSourceOrder(List<Clip> clips) {

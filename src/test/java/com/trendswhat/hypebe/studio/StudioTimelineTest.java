@@ -26,12 +26,52 @@ class StudioTimelineTest {
 	@Test
 	void allowsSharedBoundaryCorrectionsButRejectsMissingOrDuplicateFrames() {
 		var original = StudioTimeline.original(cuts).clips();
-		var first = new StudioTimeline.Clip(original.get(0).id(), 0, 0, 100);
-		var second = new StudioTimeline.Clip(original.get(1).id(), 1, 100, 216);
+		var first = new StudioTimeline.Clip(original.get(0).id(), 0, 0, 100, null, null);
+		var second = new StudioTimeline.Clip(original.get(1).id(), 1, 100, 216, null, null);
 		assertTrue(StudioTimeline.validClips(List.of(first, second, original.get(2), original.get(3)), cuts.size()));
-		var gap = new StudioTimeline.Clip(UUID.randomUUID(), 1, 101, 216);
+		var gap = new StudioTimeline.Clip(UUID.randomUUID(), 1, 101, 216, null, null);
 		assertFalse(StudioTimeline.validClips(List.of(first, gap, original.get(2), original.get(3)), cuts.size()));
 		assertFalse(StudioTimeline.validClips(List.of(first, original.get(1), original.get(2), original.get(3)), cuts.size()));
+	}
+
+	@Test
+	void requiresAPreviewForPictureFadesAndLeavesVisibleFrames() {
+		var original = StudioTimeline.original(cuts).clips();
+		var first = original.getFirst();
+		var faded = new StudioTimeline.Clip(first.id(), first.cutIndex(), 0, 96, 24, 12);
+		var valid = List.of(faded, original.get(1), original.get(2), original.get(3));
+		assertTrue(StudioTimeline.validClips(valid, cuts.size()));
+		assertTrue(StudioTimeline.isSourceOrder(valid));
+		assertTrue(StudioTimeline.needsRender(valid));
+		var fullFade = new StudioTimeline.Clip(first.id(), first.cutIndex(), 0, 96, 48, 48);
+		assertFalse(StudioTimeline.validClips(List.of(fullFade, original.get(1), original.get(2), original.get(3)), cuts.size()));
+	}
+
+	@Test
+	void movesStoryboardPhotosAndPreservesOnlyLinksWithTheSamePredecessor() {
+		var photo = new Studio.Photo("https://example.com/photo", "https://example.com", "Credit", "CC BY");
+		var one = new Studio.Cut("One", "Place A", "Scene A", "Move", null, photo, 0, 5, false);
+		var two = new Studio.Cut("Two", "Place B", "Scene B", "Move", "Lyric", photo, 5, 15, true);
+		var three = new Studio.Cut("Three", "Place C", "Scene C", "Move", null, null, 15, 30, true);
+		var script = new Studio.Script("Film", "Piano", List.of(one, two, three));
+		var moved = script.reorder(List.of(2, 0, 1)).cuts();
+		assertEquals(List.of(0, 15, 20), moved.stream().map(Studio.Cut::startSecond).toList());
+		assertEquals(30, moved.getLast().endSecond());
+		assertEquals(photo, moved.get(1).photo());
+		assertEquals("Lyric", moved.getLast().lyric());
+		assertFalse(moved.getFirst().continuePrevious());
+		assertTrue(moved.getLast().continuePrevious());
+		assertThrows(IllegalArgumentException.class, () -> script.reorder(List.of(0, 0, 1)));
+	}
+
+	@Test
+	void captionsFollowFrameBoundariesAndCombineIdenticalFragments() {
+		var original = StudioTimeline.original(cuts).clips();
+		var first = new StudioTimeline.Clip(UUID.randomUUID(), 1, 96, 97, null, null);
+		var rest = new StudioTimeline.Clip(UUID.randomUUID(), 1, 97, 216, null, null);
+		var vtt = StudioTimeline.captions(List.of(first, rest, original.get(0), original.get(2), original.get(3)), cuts);
+		assertTrue(vtt.contains("00:00:00.000 --> 00:00:05.000\n2"));
+		assertTrue(vtt.contains("00:00:05.000 --> 00:00:09.000\n1"));
 	}
 
 	@Test
