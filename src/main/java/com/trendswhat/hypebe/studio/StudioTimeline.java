@@ -100,19 +100,28 @@ final class StudioTimeline {
 
 	static String captions(List<Clip> clips, List<SourceCut> cuts) {
 		var text = new StringBuilder("WEBVTT\n\n");
-		int next = 0;
+		int outputStart = 0;
 		int cueStart = 0;
+		int cueEnd = 0;
 		String cue = "";
 		for (var clip : clips) {
-			var caption = Objects.toString(cuts.get(clip.cutIndex()).caption(), "").strip().replaceAll("\\s+", " ");
-			if (!caption.equals(cue)) {
-				appendCue(text, cue, cueStart, next);
-				cue = caption;
-				cueStart = next;
+			// Captions and baked credits follow the source frames, even when a roll moves an edit boundary.
+			for (var source : cuts) {
+				int first = Math.max(clip.sourceInFrame(), source.startFrame());
+				int end = Math.min(clip.sourceOutFrame(), source.endFrame());
+				if (first >= end) continue;
+				int startFrame = outputStart + first - clip.sourceInFrame();
+				var caption = Objects.toString(source.caption(), "").strip().replaceAll("\\s+", " ");
+				if (cueEnd != startFrame || !cue.equals(caption)) {
+					appendCue(text, cue, cueStart, cueEnd);
+					cue = caption;
+					cueStart = startFrame;
+				}
+				cueEnd = outputStart + end - clip.sourceInFrame();
 			}
-			next += clip.length();
+			outputStart += clip.length();
 		}
-		appendCue(text, cue, cueStart, next);
+		appendCue(text, cue, cueStart, cueEnd);
 		return text.toString();
 	}
 

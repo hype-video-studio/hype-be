@@ -75,6 +75,16 @@ class StudioTimelineTest {
 	}
 
 	@Test
+	void aRolledOrRelabelledSliceCannotChangeSourceCaptionProvenance() {
+		var original = StudioTimeline.original(cuts).clips();
+		var rolled = new StudioTimeline.Clip(original.getFirst().id(), 2, 0, 104, null, null);
+		var next = new StudioTimeline.Clip(original.get(1).id(), 1, 104, 216, null, null);
+		var vtt = StudioTimeline.captions(List.of(rolled, next, original.get(2), original.get(3)), cuts);
+		assertTrue(vtt.contains("00:00:00.000 --> 00:00:04.000\n1"));
+		assertTrue(vtt.contains("00:00:04.000 --> 00:00:09.000\n2"));
+	}
+
+	@Test
 	void normalizesMarkersAndRejectsTwoAtTheSameFrame() {
 		var original = StudioTimeline.original(cuts);
 		var markers = List.of(new StudioTimeline.Marker(5, " 다음 컷 "), new StudioTimeline.Marker(0, "시작"));
