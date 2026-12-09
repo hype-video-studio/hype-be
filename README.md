@@ -10,7 +10,7 @@ Production serves those links from `https://api.hype.trendswhat.com`. A local Ag
 
 - Use Java 25, MySQL, FFmpeg with libx264 and drawtext, ffprobe, Fontconfig and a Korean font such as Noto Sans CJK KR.
 - Copy .env.example to .env.local and configure the database and Google OAuth.
-- Set OPENAI_API_KEY to enable script generation through Spring AI at https://api.openai.com/v1. The default script model is gpt-6.2-astra.
+- Set `OPENAI_API_KEY` to enable script generation through Spring AI. The default script model is `gpt-6.2-astra`. After checking licensed sources, the studio uses `gpt-image-2.6-flare` for missing references. It labels the result as AI-generated and reuses it when the same cut's inputs are prepared again. OpenAI API charges may apply.
 - Start the [official ACE-Step 1.5 REST server](https://ace-step.github.io/ACE-Step-1.5/en/API) and set ACESTEP_API_URL. For a local server its default port is 8001. Set ACESTEP_API_KEY if the server requires it. The studio can render silent or uploaded-MP3 videos without ACE-Step.
 - For Windows with an NVIDIA GPU, use the native [ACE-Step renderer setup](#music-generation-on-windows). A CPU installation can still run [acestep.cpp](https://github.com/ServeurpersoCom/acestep.cpp) on localhost port 18137 and use `python3 tools/ace_cpp_compat.py` on port 8001.
 - Agnes Video 2.5 Flash is the default video provider. Set AGNES_API_KEY and enable AGNES_FREE_TRIAL_CONFIRMED after verifying the account's zero-cost Default access. The planner groups up to five reference shots into each 4–12 second request and minimizes requests for the 30-second timeline.
@@ -45,7 +45,7 @@ Completed assets are put in the studio volume as soon as the provider returns a 
 
 ## Existing dev databases
 
-The default Flyway location uses the studio V7–V9. A database that already applied dev's V7–V9 must use those original migrations so their stored checksums validate. On a local database copy, generate that location with `python3 tools/prepare_dev_migrations.py /path/to/new/migrations --ref origin/dev`, then start with `--spring.flyway.locations=filesystem:/path/to/new/migrations`. Use the Git ref that matches the database. V10 and V11 add the studio schema and JDBC session tables where needed, and preserve existing project and session rows. Keep using the same location for later releases on that database lineage.
+The default Flyway location uses the studio V7–V9. A database that already applied dev's V7–V9 must use those original migrations so their stored checksums validate. On a local database copy, generate that location with `python3 tools/prepare_dev_migrations.py /path/to/new/migrations --ref origin/dev`, then start with `--spring.flyway.locations=filesystem:/path/to/new/migrations`. Pin the commit that matches the database. V10 and V11 add the studio schema and JDBC session tables where needed. V12 adds the video version history. Keep using the same location for later releases on that database lineage.
 
 ## Deployment
 
