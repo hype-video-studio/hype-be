@@ -81,11 +81,15 @@ class StudioWorker {
 			int end = start + durations.get(index);
 			cuts.add(new Studio.Cut(text(proposed.title(), 60), text(proposed.place(), 100), text(proposed.scene(), 350),
 					text(proposed.motion(), 550), job.selection().audioMode() == Studio.AudioMode.VOCAL ? optionalText(proposed.lyric(), 100) : null,
-					null, start, end, index > 0 && Boolean.TRUE.equals(proposed.continuePrevious())));
+					null, start, end, index > 0 && Boolean.TRUE.equals(proposed.continuePrevious()), optionalText(proposed.placeEnglish(), 90)));
 			start = end;
 		}
+		var destination = draft.destination();
+		var name = destination == null ? null : optionalText(destination.name(), 36);
+		var titleCard = name == null ? null : new Studio.Destination(name, optionalText(destination.english(), 60));
 		return new Studio.Script(text(draft.title(), 100),
-				job.selection().audioMode() != Studio.AudioMode.SILENT ? optionalText(draft.musicStyle(), 180) : null, cuts);
+				job.selection().audioMode() != Studio.AudioMode.SILENT ? optionalText(draft.musicStyle(), 180) : null,
+				cuts, titleCard);
 	}
 
 	private void render(Studio.Job job) {

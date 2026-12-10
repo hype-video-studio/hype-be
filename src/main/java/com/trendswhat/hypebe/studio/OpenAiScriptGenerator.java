@@ -71,6 +71,11 @@ class OpenAiScriptGenerator implements ScriptGenerator {
 						Use one achievable camera movement per cut. Do not depend on staged people, props or effects absent from the location.
 
 						Return a concise Korean title and three to eight cuts. Every cut is at least two whole seconds, totaling 30 seconds.
+						For the opening and closing cards, return destination.name as the short Korean destination name and
+						destination.english as its official English name or standard romanization. Use the geographic subject of
+						the whole film, without slogans. For each cut also return placeEnglish for the same landmark in English.
+						Use the landmark's official English name or a standard romanization without adding details or translating it
+						into a different landmark. Keep these screen labels short.
 						For each cut return a short Korean title, a specific real landmark in Korean, a concrete Korean scene description,
 						and an English motion prompt under 450 characters. Verify that the place, scene and motion all depict the same
 						landmark and framing. Set continuePrevious only when the shot must continue the preceding camera or subject motion.

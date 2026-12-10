@@ -122,10 +122,11 @@ class StudioController {
 			var lyric = job.selection().audioMode() == Studio.AudioMode.VOCAL ? optionalText(change.lyric()) : null;
 			boolean connected = index > 0 && Objects.requireNonNullElse(change.continuePrevious(), saved.continuePrevious());
 			cuts.add(new Studio.Cut(change.title().strip(), place, change.scene().strip(), change.motion().strip(),
-					lyric, photo, saved.startSecond(), saved.endSecond(), connected));
+					lyric, photo, saved.startSecond(), saved.endSecond(), connected,
+					place.equals(saved.place()) ? saved.placeEnglish() : null));
 		}
 		var musicStyle = job.selection().audioMode() == Studio.AudioMode.SILENT ? null : optionalText(edit.musicStyle());
-		var script = references.resolve(id, new Studio.Script(edit.title().strip(), musicStyle, cuts));
+		var script = references.resolve(id, new Studio.Script(edit.title().strip(), musicStyle, cuts, job.script().destination()));
 		boolean pendingPhotos = script.cuts().stream().anyMatch(cut -> cut.photo() == null);
 		boolean saved = pendingPhotos ? jobs.updateScriptAndPrepare(job, owner, script) : jobs.updateScript(job, owner, script);
 		if (!saved) throw new ResponseStatusException(HttpStatus.CONFLICT);
@@ -457,7 +458,7 @@ class StudioController {
 			}
 		}
 		cuts.set(index, cuts.get(index).withPhoto(photo));
-		var script = new Studio.Script(job.script().title(), job.script().musicStyle(), List.copyOf(cuts));
+		var script = job.script().withCuts(List.copyOf(cuts));
 		if (!jobs.updateScript(job, owner, script)) throw new ResponseStatusException(HttpStatus.CONFLICT);
 		return studioView(load(job.id(), owner));
 	}

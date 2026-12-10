@@ -74,7 +74,7 @@ class StudioReferences {
 					var found = reserve(flow, index, photo, urls, fingerprints);
 					if (found != null) {
 						cuts.set(index, cut.withPhoto(found));
-						var progress = new Studio.Script(script.title(), script.musicStyle(), List.copyOf(cuts));
+						var progress = script.withCuts(List.copyOf(cuts));
 						if (!saveProgress.test(progress)) return Optional.empty();
 						break;
 					}
@@ -90,13 +90,13 @@ class StudioReferences {
 				var accepted = reserve(flow, index, generated, urls, fingerprints);
 				if (accepted != null) {
 					cuts.set(index, cut.withPhoto(accepted));
-					if (!saveProgress.test(new Studio.Script(script.title(), script.musicStyle(), List.copyOf(cuts)))) {
+					if (!saveProgress.test(script.withCuts(List.copyOf(cuts)))) {
 						return Optional.empty();
 					}
 				}
 			}
 		}
-		return Optional.of(new Studio.Script(script.title(), script.musicStyle(), List.copyOf(cuts)));
+		return Optional.of(script.withCuts(List.copyOf(cuts)));
 	}
 
 	private Studio.Photo generate(UUID flow, int index, Studio.Cut cut) {

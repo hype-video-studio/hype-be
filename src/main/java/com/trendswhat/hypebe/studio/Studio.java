@@ -40,9 +40,20 @@ final class Studio {
 		}
 	}
 
-	record Draft(String title, String musicStyle, List<DraftCut> cuts) {}
+	record Destination(String name, String english) {}
 
-	record DraftCut(String title, String place, String scene, String motion, String lyric, Integer seconds, Boolean continuePrevious) {}
+	record Draft(String title, String musicStyle, List<DraftCut> cuts, Destination destination) {
+		Draft(String title, String musicStyle, List<DraftCut> cuts) {
+			this(title, musicStyle, cuts, null);
+		}
+	}
+
+	record DraftCut(String title, String place, String scene, String motion, String lyric, Integer seconds,
+			Boolean continuePrevious, String placeEnglish) {
+		DraftCut(String title, String place, String scene, String motion, String lyric, Integer seconds, Boolean continuePrevious) {
+			this(title, place, scene, motion, lyric, seconds, continuePrevious, null);
+		}
+	}
 
 	record ScriptEdit(@NotBlank String revision, @NotBlank @Size(max = 100) String title,
 			@Size(max = 180) String musicStyle,
@@ -79,9 +90,15 @@ final class Studio {
 	}
 
 	record Cut(String title, String place, String scene, String motion, String lyric, Photo photo,
-			int startSecond, int endSecond, boolean continuePrevious) {
+			int startSecond, int endSecond, boolean continuePrevious,
+			@JsonInclude(JsonInclude.Include.NON_NULL) String placeEnglish) {
+		Cut(String title, String place, String scene, String motion, String lyric, Photo photo,
+				int startSecond, int endSecond, boolean continuePrevious) {
+			this(title, place, scene, motion, lyric, photo, startSecond, endSecond, continuePrevious, null);
+		}
+
 		Cut withPhoto(Photo source) {
-			return new Cut(title, place, scene, motion, lyric, source, startSecond, endSecond, continuePrevious);
+			return new Cut(title, place, scene, motion, lyric, source, startSecond, endSecond, continuePrevious, placeEnglish);
 		}
 	}
 
@@ -91,7 +108,16 @@ final class Studio {
 		int seconds() { return endSecond - startSecond; }
 	}
 
-	record Script(String title, String musicStyle, List<Cut> cuts) {
+	record Script(String title, String musicStyle, List<Cut> cuts,
+			@JsonInclude(JsonInclude.Include.NON_NULL) Destination destination) {
+		Script(String title, String musicStyle, List<Cut> cuts) {
+			this(title, musicStyle, cuts, null);
+		}
+
+		Script withCuts(List<Cut> updated) {
+			return new Script(title, musicStyle, updated, destination);
+		}
+
 		Script reorder(List<Integer> order) {
 			var original = cuts;
 			if (order.size() != original.size() || order.stream().distinct().count() != original.size()
@@ -106,11 +132,11 @@ final class Studio {
 				int end = start + source.endSecond() - source.startSecond();
 				boolean connected = previous >= 0 && previous == index - 1 && source.continuePrevious();
 				cuts.add(new Cut(source.title(), source.place(), source.scene(), source.motion(), source.lyric(),
-						source.photo(), start, end, connected));
+						source.photo(), start, end, connected, source.placeEnglish()));
 				start = end;
 				previous = index;
 			}
-			return new Script(title, musicStyle, List.copyOf(cuts));
+			return withCuts(List.copyOf(cuts));
 		}
 	}
 

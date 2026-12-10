@@ -737,7 +737,7 @@ class StudioFiles {
 				}
 			}
 			var command = new ArrayList<>(List.of("ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y"));
-			prepareCreditFont(work);
+			var titles = TravelVideoTitles.prepare(work, prepareTitleFont(work), job.script(), photo -> cachedPhoto(job.id(), photo));
 			for (int index = 0; index < assets.size(); index++) {
 				var asset = assets.get(index);
 				if (!hasStoredAsset(job.id(), asset)) throw new IOException("Generated asset is missing or changed");
@@ -746,7 +746,6 @@ class StudioFiles {
 			if (job.audioUpload() != null) command.addAll(List.of("-i", audio(job.id(), job.audioUpload()).toString()));
 			var filter = new StringBuilder();
 			var concatenation = new StringBuilder();
-			var credits = new java.util.LinkedHashSet<String>();
 			for (int index = 0; index < clips.size(); index++) {
 				var segment = clips.get(index).segment();
 				filter.append("[%d:v]fps=24,scale=720:1280:force_original_aspect_ratio=decrease,"
@@ -754,29 +753,18 @@ class StudioFiles {
 						.append("pad=720:1280:(ow-iw)/2:(oh-ih)/2,setsar=1,")
 						.append("tpad=stop_mode=clone:stop_duration=").append(segment.seconds())
 						.append(",trim=duration=").append(segment.seconds()).append(",setpts=PTS-STARTPTS");
-				for (var shot : segment.shots()) {
-					var photo = job.script().cuts().get(shot.cutIndex()).photo();
-					var label = photo.credit() + " / " + photo.license() + " / AI 영상화";
-					var creditFile = "credit-" + index + "-" + shot.cutIndex() + ".txt";
-					Files.writeString(work.resolve(creditFile), label);
-				credits.add(photo.sourceUrl() == null ? label : label + " " + photo.sourceUrl() + " " + photo.url()
-						+ (photo.licenseUrl() == null ? "" : " " + photo.licenseUrl()));
-				filter.append(",drawtext=fontfile=credits-font.ttc:textfile=").append(creditFile)
-							.append(":expansion=none:fontcolor=white:fontsize=22:box=1:boxcolor=black@0.72")
-							.append(":boxborderw=7:x=20:y=h-th-28:enable='gte(t,").append(shot.startSecond())
-							.append(")*lt(t,").append(shot.endSecond()).append(")'");
-				}
 				filter.append("[v").append(index).append("];");
 				concatenation.append("[v").append(index).append("]");
 			}
-			filter.append(concatenation).append("concat=n=").append(clips.size()).append(":v=1:a=0[out]");
+			filter.append(concatenation).append("concat=n=").append(clips.size()).append(":v=1:a=0")
+					.append(titles.filters()).append("[out]");
 			if (hasAudio) {
 				filter.append(";[").append(clips.size()).append(":a]apad,atrim=duration=").append(Studio.TOTAL_SECONDS).append("[audio]");
 			}
 			command.addAll(List.of("-filter_complex_threads", "2", "-filter_complex", filter.toString(), "-map", "[out]"));
 			if (hasAudio) command.addAll(List.of("-map", "[audio]", "-c:a", "aac"));
 			command.addAll(List.of("-c:v", "libx264", "-threads:v", "2", "-preset", "veryfast", "-pix_fmt", "yuv420p",
-					"-movflags", "+faststart", "-metadata", "comment=" + String.join(" | ", credits), "video.mp4"));
+					"-movflags", "+faststart", "-metadata", "comment=" + titles.metadata(), "video.mp4"));
 			run(work, command, 180);
 			validateOutput(work, work.resolve("video.mp4"), hasAudio);
 			Files.move(work.resolve("video.mp4"), output, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
@@ -820,18 +808,20 @@ class StudioFiles {
 		return false;
 	}
 
-	private static void prepareCreditFont(Path work) throws IOException, InterruptedException {
-		run(work, List.of("fc-match", "-f", "%{file}", "Noto Sans CJK KR:lang=ko"), 10);
+	private static Font prepareTitleFont(Path work) throws IOException, InterruptedException {
+		run(work, List.of("fc-match", "-f", "%{file}", "Noto Serif CJK KR:lang=ko"), 10);
 		var source = Path.of(Files.readString(work.resolve("process.out")).strip());
-		if (!Files.isRegularFile(source)) throw new IOException("Korean credit font is unavailable");
+		if (!Files.isRegularFile(source)) throw new IOException("Korean title font is unavailable");
 		try {
-			if (Font.createFonts(source.toFile())[0].canDisplayUpTo("한국관광공사 AI 영상화") != -1) {
-				throw new IOException("Credit font cannot render Korean");
+			var font = Font.createFonts(source.toFile())[0];
+			if (font.canDisplayUpTo("한국관광공사 AI 영상화") != -1) {
+				throw new IOException("Title font cannot render Korean");
 			}
+			Files.copy(source, work.resolve(TravelVideoTitles.FONT_FILE));
+			return font;
 		} catch (FontFormatException ex) {
-			throw new IOException("Credit font is invalid", ex);
+			throw new IOException("Title font is invalid", ex);
 		}
-		Files.copy(source, work.resolve("credits-font.ttc"));
 	}
 
 	private static void clear(Path work) throws IOException {
