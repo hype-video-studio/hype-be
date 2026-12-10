@@ -25,7 +25,11 @@ class StudioProviders {
 		this.videos = byId(videos, MediaGenerator::id);
 		this.tracks = byId(tracks, MusicGenerator::id);
 		this.defaultScript = defaultScript;
-		this.defaultVideo = "agnes".equals(defaultVideo) ? AgnesVideoGenerator.ID : defaultVideo;
+		this.defaultVideo = switch (defaultVideo) {
+			case "agnes" -> AgnesVideoGenerator.ID;
+			case "byteplus" -> BytePlusVideoGenerator.ID;
+			default -> defaultVideo;
+		};
 		this.defaultMusic = defaultMusic;
 	}
 

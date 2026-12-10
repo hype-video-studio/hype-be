@@ -169,8 +169,7 @@ class StudioController {
 		if (job.scriptEditable() && !references.complete(id, job.script())) {
 			throw new ResponseStatusException(HttpStatus.CONFLICT);
 		}
-		var assets = new ArrayList<>(job.assets().stream().filter(asset -> asset.segment() != null)
-				.map(Studio.Asset::retry).toList());
+		var assets = new ArrayList<>(videoAssetsForPlan(job).stream().map(Studio.Asset::retry).toList());
 		if (assets.isEmpty()) {
 			var media = providers.video();
 			if (media == null || !media.available()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
@@ -591,7 +590,7 @@ class StudioController {
 	}
 
 	private Studio.View studioView(Studio.Job job) {
-		var submitted = job.assets().stream().filter(asset -> asset.segment() != null).toList();
+		var submitted = videoAssetsForPlan(job);
 		var media = submitted.isEmpty() ? providers.video() : providers.video(submitted.getFirst().provider());
 		Studio.VideoPlan plan = null;
 		if (!submitted.isEmpty()) {
@@ -621,6 +620,16 @@ class StudioController {
 				job.scriptRevision(), job.selection().audioMode(), job.audioUpload(), videoId, musicId,
 				plan == null ? "" : plan.segments())).getBytes(StandardCharsets.UTF_8));
 		return job.view(plan, revision, renders(job), media != null && media.canUseLocalPhotos());
+	}
+
+	private List<Studio.Asset> videoAssetsForPlan(Studio.Job job) {
+		var assets = job.assets().stream().filter(asset -> asset.segment() != null).toList();
+		var selected = providers.video();
+		if (job.status() == VIDEO_FAILED && job.publishedRenderId() == null && selected != null
+				&& assets.stream().anyMatch(asset -> !selected.id().equals(asset.provider()))) {
+			return List.of();
+		}
+		return assets;
 	}
 
 	private static List<Integer> continuityBreaks(Studio.Script script, List<Studio.Segment> segments) {

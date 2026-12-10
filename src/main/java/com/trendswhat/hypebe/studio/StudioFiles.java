@@ -3,7 +3,9 @@ package com.trendswhat.hypebe.studio;
 import java.awt.Color;
 import java.awt.Font;
 import java.awt.FontFormatException;
+import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -15,6 +17,7 @@ import java.nio.file.StandardCopyOption;
 import java.security.DigestInputStream;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -158,6 +161,30 @@ class StudioFiles {
 			return photo;
 		} finally {
 			clear(work);
+		}
+	}
+
+	String videoFirstFrame(UUID flow, Studio.Photo photo) throws IOException {
+		var cached = cachedPhoto(flow, photo);
+		if (!Files.isRegularFile(cached) && !savePhoto(flow, photo)) throw new IOException("Reference photo unavailable");
+		var source = readLocalPhoto(cached, 1);
+		int width = 720;
+		int height = 1280;
+		int cropWidth = Math.max(1, Math.min(source.getWidth(), source.getHeight() * width / height));
+		int cropHeight = Math.max(1, Math.min(source.getHeight(), source.getWidth() * height / width));
+		int x = (source.getWidth() - cropWidth) / 2;
+		int y = (source.getHeight() - cropHeight) / 2;
+		var portrait = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+		var graphics = portrait.createGraphics();
+		try {
+			graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+			graphics.drawImage(source, 0, 0, width, height, x, y, x + cropWidth, y + cropHeight, null);
+		} finally {
+			graphics.dispose();
+		}
+		try (var image = new ByteArrayOutputStream()) {
+			if (!ImageIO.write(portrait, "jpeg", image)) throw new IOException("JPEG encoder unavailable");
+			return "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(image.toByteArray());
 		}
 	}
 

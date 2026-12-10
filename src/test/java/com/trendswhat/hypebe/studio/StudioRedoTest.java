@@ -124,6 +124,24 @@ class StudioRedoTest {
 	}
 
 	@Test
+	void retryingAnUnpublishedFailureUsesTheNewProviderPlan() {
+		var failedAssets = existing("previous-provider");
+		var failed = job(failedAssets, Studio.Status.VIDEO_FAILED, null, null, List.of());
+		when(jobs.find(flow, 42L)).thenReturn(Optional.of(failed));
+		var view = controller.view(flow, user);
+		assertTrue(view.videoPlan().segmentStatuses().isEmpty());
+		var assets = view.videoPlan().segments().stream()
+				.map(segment -> Studio.Asset.waiting(AgnesVideoGenerator.ID, segment)).toList();
+		var pending = job(assets, Studio.Status.VIDEO_PENDING, null, null, List.of());
+		when(jobs.find(flow, 42L)).thenReturn(Optional.of(failed), Optional.of(pending));
+		when(jobs.requestVideo(failed, 42L, assets)).thenReturn(true);
+
+		assertEquals(HttpStatus.ACCEPTED, controller.createVideo(flow, user,
+				new StudioController.VideoRequest(true, view.videoRevision())).getStatusCode());
+		verify(jobs).requestVideo(failed, 42L, assets);
+	}
+
+	@Test
 	void servesOldPlaybackAndThePreviewIndependentlyUntilPublished() throws Exception {
 		var assets = existing(AgnesVideoGenerator.ID);
 		var oldId = UUID.randomUUID();

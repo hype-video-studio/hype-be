@@ -138,6 +138,10 @@ class StudioWorker {
 		} catch (MediaGenerator.QueueFull ex) {
 			defer(job, assets, index, asset, "QUEUE_FULL", 30, 10, ex.retryAfterSeconds());
 			return;
+		} catch (MediaGenerator.QuotaExhausted ex) {
+			assets.set(index, asset.withStatus(FAILED, null, null));
+			if (jobs.checkpoint(job, assets)) fail(job, asset, "VIDEO_QUOTA_EXHAUSTED");
+			return;
 		} catch (MediaGenerator.Rejected ex) {
 			assets.set(index, asset.withStatus(FAILED, null, null));
 			if (jobs.checkpoint(job, assets)) fail(job, asset, "VIDEO_REJECTED");
