@@ -2,6 +2,7 @@ package com.trendswhat.hypebe.studio;
 
 import java.util.List;
 
+import com.trendswhat.hypebe.flow.service.CityPromotionCatalog;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.client.ChatClient;
@@ -38,7 +39,7 @@ class OpenAiScriptGeneratorTest {
 		var builder = mock(ChatClient.Builder.class);
 		var chat = mock(ChatClient.class);
 		when(builder.build()).thenReturn(chat);
-		var writer = new OpenAiScriptGenerator(builder, new ObjectMapper(),
+		var writer = new OpenAiScriptGenerator(builder, new ObjectMapper(), mock(CityPromotionCatalog.class),
 				"test-key", "https://apihub.agnes-ai.com/v1");
 
 		assertFalse(writer.available());
@@ -56,7 +57,7 @@ class OpenAiScriptGeneratorTest {
 				   "motion":"Slow push toward Woljeonggyo Bridge.","lyric":"","seconds":10,"continuePrevious":false}
 				]}
 				""")))));
-		var writer = new OpenAiScriptGenerator(ChatClient.builder(model), new ObjectMapper(),
+		var writer = new OpenAiScriptGenerator(ChatClient.builder(model), new ObjectMapper(), mock(CityPromotionCatalog.class),
 				"test-key", "https://api.openai.com/v1");
 		var selection = new Studio.Selection(Studio.IdeaKind.story, "경주 여행", "조용한 아침", Studio.AudioMode.SILENT);
 		var draft = writer.generate("경주 월정교만 보여주는 영상", selection);
@@ -66,5 +67,19 @@ class OpenAiScriptGeneratorTest {
 		assertTrue(request.getValue().getSystemMessage().getText().contains("every cut must keep that exact landmark"));
 		assertTrue(request.getValue().getUserMessage().getText().contains("경주 월정교만 보여주는 영상"));
 		assertEquals("경주 월정교", draft.cuts().getFirst().place());
+	}
+
+	@Test
+	void requiresEveryVerifiedStopAndRejectsSingleLandmarkCityDrafts() {
+		var stops = List.of("경주 대릉원 일원", "경주 첨성대", "월정교");
+		var cuts = stops.stream().map(OpenAiScriptGeneratorTest::at).toList();
+		assertTrue(OpenAiScriptGenerator.coversRoute(new Studio.Draft("경주", "", cuts), stops));
+		assertFalse(OpenAiScriptGenerator.coversRoute(new Studio.Draft("경주", "",
+				List.of(at("경주 첨성대"), at("경주 첨성대"), at("경주 첨성대"))), stops));
+		assertFalse(OpenAiScriptGenerator.coversRoute(new Studio.Draft("경주", "", cuts.reversed()), stops));
+	}
+
+	private static Studio.DraftCut at(String place) {
+		return new Studio.DraftCut(place, place, "", "", "", 10, false);
 	}
 }
