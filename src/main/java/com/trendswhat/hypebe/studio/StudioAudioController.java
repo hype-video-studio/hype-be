@@ -157,7 +157,7 @@ class StudioAudioController {
 			var sequence = timeline == null ? picture : files.renderEditorPicture(id, picture, timeline.clips());
 			var mixed = files.mixEditorAudio(id, sequence, edit);
 			if (timeline == null) return new Export(mixed, false);
-			var captions = StudioTimeline.captions(timeline.clips(), StudioTimeline.sourceCuts(source));
+			var captions = StudioTimeline.captions(timeline, StudioTimeline.sourceCuts(source));
 			return new Export(files.bindEditorCaptions(id, mixed, captions), true);
 		} catch (IOException ex) {
 			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);

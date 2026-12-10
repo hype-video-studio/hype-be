@@ -37,12 +37,21 @@ final class StudioTimeline {
 
 	record Marker(@Min(0) @Max(TOTAL_FRAMES) int frame, @NotBlank @Size(max = 50) String label) {}
 
+	record Caption(@Min(0) @Max(TOTAL_FRAMES - 1) int startFrame,
+			@Min(1) @Max(TOTAL_FRAMES) int endFrame, @NotBlank @Size(max = 300) String text) {}
+
 	record Arrangement(@Min(0) long revision,
 			@NotNull @Size(min = 1, max = MAX_CLIPS) List<@NotNull @Valid Clip> clips,
-			@NotNull @Size(max = MAX_MARKERS) List<@NotNull @Valid Marker> markers) {
+			@NotNull @Size(max = MAX_MARKERS) List<@NotNull @Valid Marker> markers,
+			@Size(max = 80) List<@NotNull @Valid Caption> captions) {
+		Arrangement(long revision, List<Clip> clips, List<Marker> markers) {
+			this(revision, clips, markers, null);
+		}
+
 		Arrangement {
 			if (clips != null) clips = Collections.unmodifiableList(new ArrayList<>(clips));
 			if (markers != null) markers = Collections.unmodifiableList(new ArrayList<>(markers));
+			if (captions != null) captions = Collections.unmodifiableList(new ArrayList<>(captions));
 		}
 	}
 
@@ -82,7 +91,24 @@ final class StudioTimeline {
 						|| marker.label().isBlank() || marker.label().codePoints().anyMatch(Character::isISOControl))) {
 			throw new IllegalArgumentException("Invalid sequence markers");
 		}
-		return new Arrangement(edit.revision(), edit.clips(), markers);
+		return new Arrangement(edit.revision(), edit.clips(), markers, normalizeCaptions(edit.captions()));
+	}
+
+	private static List<Caption> normalizeCaptions(List<Caption> captions) {
+		if (captions == null) return null;
+		var ordered = captions.stream().map(cue -> new Caption(cue.startFrame(), cue.endFrame(),
+				cue.text().lines().map(String::strip).filter(line -> !line.isEmpty())
+						.collect(java.util.stream.Collectors.joining("\n"))))
+				.sorted(Comparator.comparingInt(Caption::startFrame)).toList();
+		int previousEnd = 0;
+		for (var cue : ordered) {
+			if (cue.startFrame() < previousEnd || cue.endFrame() <= cue.startFrame() || cue.endFrame() > TOTAL_FRAMES
+					|| cue.text().isBlank() || cue.text().codePoints().anyMatch(c -> c != '\n' && c != '\t' && Character.isISOControl(c))) {
+				throw new IllegalArgumentException("Invalid caption track");
+			}
+			previousEnd = cue.endFrame();
+		}
+		return ordered;
 	}
 
 	// The vertical project stays 30 seconds. Split, move and roll each preserve every source frame.
@@ -124,6 +150,13 @@ final class StudioTimeline {
 			outputStart += clip.length();
 		}
 		appendCue(text, cue, cueStart, cueEnd);
+		return text.toString();
+	}
+
+	static String captions(Arrangement arrangement, List<SourceCut> cuts) {
+		if (arrangement.captions() == null) return captions(arrangement.clips(), cuts);
+		var text = new StringBuilder("WEBVTT\n\n");
+		arrangement.captions().forEach(cue -> appendCue(text, cue.text(), cue.startFrame(), cue.endFrame()));
 		return text.toString();
 	}
 
