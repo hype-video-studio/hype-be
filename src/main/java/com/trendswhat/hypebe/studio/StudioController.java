@@ -16,6 +16,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 
 import com.trendswhat.hypebe.auth.repository.Users;
+import com.trendswhat.hypebe.flow.repository.FlowRepository;
 
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
@@ -51,14 +52,16 @@ class StudioController {
 
 	private final StudioRepository jobs;
 	private final Users users;
+	private final FlowRepository flows;
 	private final StudioProviders providers;
 	private final StudioFiles files;
 	private final StudioReferences references;
 
-	StudioController(StudioRepository jobs, Users users, StudioProviders providers,
+	StudioController(StudioRepository jobs, Users users, FlowRepository flows, StudioProviders providers,
 			StudioFiles files, StudioReferences references) {
 		this.jobs = jobs;
 		this.users = users;
+		this.flows = flows;
 		this.providers = providers;
 		this.files = files;
 		this.references = references;
@@ -78,7 +81,11 @@ class StudioController {
 			var writer = providers.script();
 			if (writer == null || !writer.available()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
 			if (job.prompt().length() > 2_000) throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
-			switch (jobs.requestScript(id, owner, selection, writer.id())) {
+			var itinerary = flows.findByIdAndOwner(id, owner).map(FlowRepository.Flow::ideas).flatMap(ideas -> ideas.stream()
+					.filter(idea -> idea.kind().name().equals(selection.kind().name()) && idea.title().equals(selection.title()))
+					.findFirst()).map(idea -> idea.itinerary()).orElseGet(List::of);
+			var verifiedSelection = new Studio.Selection(selection.kind(), selection.title(), selection.hook(), selection.audioMode(), itinerary);
+			switch (jobs.requestScript(id, owner, verifiedSelection, writer.id())) {
 				case LIMIT_REACHED -> throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
 				case MISSING -> throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 				default -> {
@@ -345,7 +352,7 @@ class StudioController {
 	private boolean replaceAudio(Studio.Job job, long owner, String upload, boolean mute) {
 		var selection = job.selection();
 		if (mute) selection = new Studio.Selection(selection.kind(), selection.title(), selection.hook(),
-				Studio.AudioMode.SILENT);
+				Studio.AudioMode.SILENT, selection.itinerary());
 		var assets = job.assets().stream()
 				.filter(asset -> asset.segment() != null || (!mute && upload == null)).toList();
 		var status = job.status() == VIDEO_UNCERTAIN ? VIDEO_FAILED : job.status();

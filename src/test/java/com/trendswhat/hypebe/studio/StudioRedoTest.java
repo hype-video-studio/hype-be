@@ -8,6 +8,8 @@ import java.util.UUID;
 import java.util.stream.IntStream;
 
 import com.trendswhat.hypebe.auth.repository.Users;
+import com.trendswhat.hypebe.flow.repository.FlowRepository;
+import com.trendswhat.hypebe.flow.service.FlowIdeas;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -47,11 +49,32 @@ class StudioRedoTest {
 		when(media.maximumSeconds()).thenReturn(12);
 		when(media.maximumReferences()).thenReturn(5);
 		var providers = new StudioProviders(List.of(), List.of(media), List.of(), "openai", "agnes", "ace-step");
-		controller = new StudioController(jobs, users, providers, files, mock(StudioReferences.class));
+		controller = new StudioController(jobs, users, mock(FlowRepository.class), providers, files, mock(StudioReferences.class));
 		var image = Files.writeString(temp.resolve("reference.jpg"), "saved reference");
 		when(files.photo(eq(flow), anyInt(), any())).thenReturn(image);
 		when(files.video(flow, null)).thenReturn(Files.writeString(temp.resolve("video.mp4"), "old video"));
 		when(files.hasStoredAsset(eq(flow), any())).thenReturn(true);
+	}
+
+	@Test
+	void scriptsUseTheChosenSavedItineraryRatherThanClientProvidedPlaces() {
+		var flows = mock(FlowRepository.class);
+		var writer = mock(ScriptGenerator.class);
+		when(writer.id()).thenReturn("openai");
+		when(writer.available()).thenReturn(true);
+		var providers = new StudioProviders(List.of(writer), List.of(media), List.of(), "openai", "agnes", "ace-step");
+		var studio = new StudioController(jobs, users, flows, providers, files, mock(StudioReferences.class));
+		var stops = List.of("부산 용두산공원", "광안리해수욕장", "태종대");
+		var card = new FlowIdeas.Idea(FlowIdeas.Kind.kind1, "부산 여행", "부산의 하루", "세 곳을 따라가는 영상", null, stops);
+		var requested = new Studio.Selection(Studio.IdeaKind.kind1, card.title(), card.hook(), Studio.AudioMode.SILENT, List.of("다른 장소"));
+		var verified = new Studio.Selection(requested.kind(), requested.title(), requested.hook(), requested.audioMode(), stops);
+		var initial = job(List.of(), null, null, null, List.of());
+		when(jobs.find(flow, 42L)).thenReturn(Optional.of(initial));
+		when(flows.findByIdAndOwner(flow, 42L)).thenReturn(Optional.of(new FlowRepository.Flow("부산 홍보영상", List.of(card))));
+		when(jobs.requestScript(flow, 42L, verified, "openai")).thenReturn(StudioRepository.ScriptRequest.QUEUED);
+
+		assertEquals(HttpStatus.ACCEPTED, studio.script(flow, user, requested).getStatusCode());
+		verify(jobs).requestScript(flow, 42L, verified, "openai");
 	}
 
 	@Test

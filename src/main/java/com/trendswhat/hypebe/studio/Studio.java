@@ -29,7 +29,16 @@ final class Studio {
 			@NotNull IdeaKind kind,
 			@NotBlank @Size(max = 160) String title,
 			@NotBlank @Size(max = 500) String hook,
-			@NotNull AudioMode audioMode) {}
+			@NotNull AudioMode audioMode,
+			@Size(max = MAX_CUTS) List<@NotBlank @Size(max = 100) String> itinerary) {
+		Selection(IdeaKind kind, String title, String hook, AudioMode audioMode) {
+			this(kind, title, hook, audioMode, List.of());
+		}
+
+		Selection {
+			itinerary = itinerary == null ? List.of() : List.copyOf(itinerary);
+		}
+	}
 
 	record Draft(String title, String musicStyle, List<DraftCut> cuts) {}
 

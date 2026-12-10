@@ -39,8 +39,8 @@ class OpenAiScriptGenerator implements ScriptGenerator {
 	@Override
 	public Studio.Draft generate(String topic, Studio.Selection selection) {
 		if (!available) throw new IllegalStateException("The OpenAI script provider is unavailable");
-		var stops = cityPromotions.placesFor(topic, selection.kind().name())
-				.orElseGet(List::of).stream().map(CityPromotionCatalog.Place::name).toList();
+		var stops = selection.itinerary().isEmpty()
+				? cityPromotions.placesFor(topic, selection.kind().name()) : selection.itinerary();
 		var draft = requestDraft(topic, selection, stops, false);
 		if (stops.isEmpty() || coversRoute(draft, stops)) return draft;
 		draft = requestDraft(topic, selection, stops, true);

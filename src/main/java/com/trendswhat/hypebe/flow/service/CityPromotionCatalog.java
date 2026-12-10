@@ -1,10 +1,10 @@
 package com.trendswhat.hypebe.flow.service;
 
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
-import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -13,75 +13,210 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class CityPromotionCatalog {
-	private static final Pattern GYEONGJU_OVERVIEW = Pattern.compile(
-			"^(?:경상북도\\s*)?경주(?:시)?(?:를|을|의)?\\s*(?:전체(?:적(?:인|으로))?\\s*)?"
+	private static final Pattern OVERVIEW = Pattern.compile(
+			"^(?<area>[가-힣]+(?:\\s+[가-힣]+){0,2}?)(?:를|을|의)?\\s*(?:(?:전체(?:적(?:인|으로))?|전역|지역|도시)\\s*)?"
+				+ "(?:\\d{1,2}\\s*초\\s*)?"
 				+ "(?:관광\\s*|여행\\s*)?(?:홍보(?:하는)?|소개(?:하는)?|여행|관광)\\s*영상(?:을|이)?"
 				+ "(?:\\s*(?:만들어\\s*줘|만들어\\s*주세요|만들고\\s*싶어|부탁해|추천해\\s*줘))?[.!?\\s]*$");
-	private static final List<Route> GYEONGJU_ROUTES = List.of(
-			new Route("경주 신라 왕경", "경주, 신라의 왕경을 한 바퀴",
-					List.of(1492402L, 126207L, 128526L, 2603509L), "서정적 포크 · 미디엄 템포",
-					List.of("대릉원 능선 너머 아침이 번져", "첨성대 아래 시간이 흐르고 월지에 불빛이 내려", "월정교를 건너 다시 경주로")),
-			new Route("경주 세계유산", "경주, 세계유산에서 박물관까지",
-					List.of(126166L, 126216L, 129778L), "시네마틱 어쿠스틱 · 느린 템포",
-					List.of("불국사 돌계단을 따라 걷는 길", "석굴암을 지나 신라의 흔적을 만나", "박물관에 남은 이야기가 경주를 부르네")),
-			new Route("경주 마을과 호수", "경주, 골목과 호수 사이",
-					List.of(2658227L, 127855L, 126134L), "인디 팝 · 미디엄 템포",
-					List.of("황리단길 골목마다 발걸음이 모여", "양동마을 지붕 위로 바람이 불고", "보문호 물결 끝에 경주가 남아")));
-	private static final List<Long> GYEONGJU_IDS = GYEONGJU_ROUTES.stream().flatMap(route -> route.ids().stream()).distinct().toList();
+	private static final Pattern REGION_SUFFIX = Pattern.compile("(통합특별시|특별자치시|특별자치도|특별시|광역시|도)$");
+	private static final Pattern DISTRICT_SUFFIX = Pattern.compile("[시군구]$");
+	private static final Pattern PARENS = Pattern.compile("\\s*(?:\\[[^]]*]|\\([^)]*\\))");
+	private static final Pattern FRESH = Pattern.compile(
+			"오늘|내일|모레|이번|올해|내년|요즘|지금|현재|최신|최근|주말|예정|개최|일정|축제|행사|공연|전시|예약|운영\\s*시간|입장료|휴무"
+				+ "|(?:\\d{4}\\s*년|\\d{1,2}\\s*월)");
+	private static final Pattern MULTI_AREA = Pattern.compile("비교|또는|\\s및\\s|\\s하고\\s|대비");
+	private static final List<String> THEMES = List.of("여행의 첫인상", "장소를 따라 걷는 길", "여행의 여운");
+	private static final List<String> MUSIC = List.of("미디엄 템포 포크", "경쾌한 인디 팝", "느린 시네마틱 어쿠스틱");
+
 	private final JdbcClient db;
 
 	CityPromotionCatalog(JdbcClient db) {
 		this.db = db;
 	}
 
-	public record Place(long id, String name) {
+	record Area(String code, String province, String district) {
 		String label() {
-			return name.replaceFirst("^경주\\s+", "").replaceFirst("\\s*\\[.*]$", "");
+			return district.isEmpty() ? REGION_SUFFIX.matcher(province).replaceFirst("") : DISTRICT_SUFFIX.matcher(district).replaceFirst("");
+		}
+
+		boolean matches(String subject) {
+			var provinceAlias = REGION_SUFFIX.matcher(province).replaceFirst("");
+			if (district.isEmpty()) return subject.equals(province) || subject.equals(provinceAlias)
+					|| (province.endsWith("시") && subject.equals(provinceAlias + "시"));
+			var districtAlias = DISTRICT_SUFFIX.matcher(district).replaceFirst("");
+			return subject.equals(district) || subject.equals(districtAlias)
+					|| subject.equals(province + " " + district) || subject.equals(province + " " + districtAlias)
+					|| subject.equals(provinceAlias + " " + district) || subject.equals(provinceAlias + " " + districtAlias);
 		}
 	}
 
-	private record Route(String topic, String title, List<Long> ids, String genre, List<String> lyrics) {
-		List<Place> places(Map<Long, Place> places) {
-			return ids.stream().map(places::get).toList();
-		}
+	record Place(long id, String name, String category, String district) {
+		String label() { return PARENS.matcher(name).replaceAll("").strip(); }
 	}
 
-	public Optional<List<Place>> placesFor(String prompt, String kind) {
-		return loadPlaces(prompt).map(places -> {
-			int index = switch (kind) {
-				case "kind2" -> 1;
-				case "kind3" -> 2;
-				default -> 0;
-			};
-			return GYEONGJU_ROUTES.get(index).places(places);
-		});
-	}
+	public record SearchHint(String area, List<String> keywords, String code, String district) {}
+	record Landmark(String title, String address, String overview) {}
 
 	Optional<FlowIdeas> ideasFor(String prompt) {
-		return loadPlaces(prompt).map(places -> {
+		return routesFor(prompt).map(routes -> {
 			var ideas = new ArrayList<FlowIdeas.Idea>();
-			for (int index = 0; index < GYEONGJU_ROUTES.size(); index++) {
-				var route = GYEONGJU_ROUTES.get(index);
-				var itinerary = route.places(places).stream().map(Place::label).collect(Collectors.joining(" → "));
-				ideas.add(new FlowIdeas.Idea(FlowIdeas.Kind.values()[index], route.topic(), route.title(),
-						itinerary, new FlowIdeas.Lyrics(route.title(), route.genre(), route.lyrics())));
+			for (int index = 0; index < routes.places().size(); index++) {
+				var stops = routes.places().get(index);
+				var itinerary = stops.stream().map(Place::label).collect(Collectors.joining(" → "));
+				var label = routes.area().label();
+				var title = label + ", " + THEMES.get(index);
+				var names = stops.stream().map(Place::name).toList();
+				var lyrics = List.of("첫 장면을 여는 " + stops.getFirst().label(),
+						stops.get(1).label() + "에서 이어지는 발걸음", stops.getLast().label() + "에 남는 " + label + "의 시간");
+				ideas.add(new FlowIdeas.Idea(FlowIdeas.Kind.values()[index], label + " " + THEMES.get(index), title,
+						itinerary, new FlowIdeas.Lyrics(title, MUSIC.get(index), lyrics), names));
 			}
 			return new FlowIdeas(ideas);
 		});
 	}
 
-	static boolean isGyeongjuOverview(String prompt) {
-		return GYEONGJU_OVERVIEW.matcher(prompt.strip()).matches();
+	// Saved cards created before itineraries were persisted can still use the current area plan.
+	public List<String> placesFor(String prompt, String kind) {
+		return routesFor(prompt).map(routes -> {
+			int index = switch (kind) {
+				case "kind2" -> 1;
+				case "kind3" -> 2;
+				default -> 0;
+			};
+			return routes.places().get(index).stream().map(Place::name).toList();
+		}).orElseGet(List::of);
 	}
 
-	private Optional<Map<Long, Place>> loadPlaces(String prompt) {
-		if (!isGyeongjuOverview(prompt)) return Optional.empty();
-		var places = db.sql("""
-				SELECT content_id, title FROM tourism_places
-				WHERE content_id IN (:ids) AND address LIKE '%경주시%' AND image_license = 'Type1'
-				""").param("ids", GYEONGJU_IDS)
-				.query((row, index) -> new Place(row.getLong("content_id"), row.getString("title"))).list()
-				.stream().collect(Collectors.toMap(Place::id, Function.identity()));
-		return places.keySet().containsAll(GYEONGJU_IDS) ? Optional.of(places) : Optional.empty();
+	static boolean needsFreshSources(String prompt) { return FRESH.matcher(prompt).find(); }
+
+	Optional<Landmark> exactLandmark(String prompt, Optional<SearchHint> hint) {
+		var subject = overviewSubject(prompt);
+		if (subject.isEmpty()) return Optional.empty();
+		String phrase = subject.get();
+		if (hint.isPresent() && hint.get().keywords().isEmpty()) return Optional.empty();
+		var area = hint.map(SearchHint::area).orElse("");
+		var finds = exactTitle(phrase, area);
+		if (!finds.isEmpty()) return finds.size() == 1 ? Optional.of(finds.getFirst()) : Optional.empty();
+		if (hint.isEmpty()) return Optional.empty();
+		var local = exactTitle(String.join(" ", hint.get().keywords()), area);
+		return local.size() == 1 ? Optional.of(local.getFirst()) : Optional.empty();
+	}
+
+	private List<Landmark> exactTitle(String title, String area) {
+		return db.sql("""
+				SELECT title, COALESCE(address, '') AS address, LEFT(overview, 500) AS overview FROM tourism_places
+				WHERE REPLACE(TRIM(SUBSTRING_INDEX(title, ' [', 1)), ' ', '') = :title
+				  AND (:area = '' OR LOCATE(:area, address) > 0)
+				  AND COALESCE(overview, '') <> '' AND CHAR_LENGTH(title) BETWEEN 2 AND 100
+				ORDER BY content_id LIMIT 2
+				""").param("title", title.replace(" ", "")).param("area", area)
+				.query((row, index) -> new Landmark(row.getString("title"), row.getString("address"),
+						row.getString("overview"))).list();
+	}
+
+	Optional<SearchHint> searchHint(String prompt) {
+		if (MULTI_AREA.matcher(prompt).find()) return Optional.empty();
+		var words = prompt.strip().replaceAll("[,;!?]", " ").split("\\s+");
+		var areas = areas();
+		for (int count = Math.min(2, words.length); count >= 1; count--) {
+			var lead = String.join(" ", java.util.Arrays.copyOf(words, count)).replaceFirst("(에서|으로|의|를|을)$", "");
+			var area = resolve(lead, areas);
+			if (area.isEmpty()) continue;
+			var keywords = java.util.Arrays.stream(words).skip(count)
+					.map(word -> word.replaceFirst("(에서|으로|의|를|을)$", ""))
+					.filter(word -> word.matches("[가-힣]{2,16}"))
+					.filter(word -> !List.of("관광", "여행", "홍보", "소개", "영상", "홍보영상", "여행영상", "만들어줘", "추천해줘", "추천").contains(word))
+					.distinct().limit(6).toList();
+			var location = area.get();
+			if (keywords.stream().map(word -> resolve(word, areas)).flatMap(Optional::stream)
+					.anyMatch(other -> !location.code().equals(other.code()))) return Optional.empty();
+			return Optional.of(new SearchHint(location.district().isEmpty() ? location.label() : location.district(),
+					keywords, location.code(), location.district()));
+		}
+		return Optional.empty();
+	}
+
+	private record Routes(Area area, List<List<Place>> places) {}
+
+	private Optional<Routes> routesFor(String prompt) {
+		var subject = overviewSubject(prompt);
+		if (subject.isEmpty()) return Optional.empty();
+		return resolve(subject.get(), areas()).flatMap(area -> {
+			var candidates = db.sql("""
+					SELECT content_id, title, COALESCE(category_2, '') AS category,
+					       SUBSTRING_INDEX(SUBSTRING_INDEX(TRIM(address), ' ', 2), ' ', -1) AS locality
+					FROM tourism_places
+					WHERE region_code = :region
+					  AND (:district = '' OR SUBSTRING_INDEX(SUBSTRING_INDEX(TRIM(address), ' ', 2), ' ', -1) = :district)
+					  AND image_license = 'Type1' AND COALESCE(image_url, '') <> ''
+					  AND COALESCE(overview, '') <> '' AND CHAR_LENGTH(title) BETWEEN 2 AND 100
+					ORDER BY content_id
+					""").param("region", area.code()).param("district", area.district())
+					.query((row, index) -> new Place(row.getLong("content_id"), row.getString("title"),
+							row.getString("category"), row.getString("locality"))).list();
+			var routes = distinctRoutes(candidates);
+			return routes.isEmpty() ? Optional.empty() : Optional.of(new Routes(area, routes));
+		});
+	}
+
+	static Optional<String> overviewSubject(String prompt) {
+		var match = OVERVIEW.matcher(prompt.strip());
+		return match.matches() && !needsFreshSources(prompt)
+				? Optional.of(match.group("area").replaceAll("\\s+", " ").replaceFirst("(를|을|의)$", "")) : Optional.empty();
+	}
+
+	private List<Area> areas() {
+		return db.sql("""
+				SELECT DISTINCT region_code,
+				       SUBSTRING_INDEX(TRIM(address), ' ', 1) AS province,
+				       SUBSTRING_INDEX(SUBSTRING_INDEX(TRIM(address), ' ', 2), ' ', -1) AS locality
+				FROM tourism_places WHERE region_code IS NOT NULL AND address LIKE '% %'
+				""").query((row, index) -> new Area(row.getString("region_code"), row.getString("province"), row.getString("locality"))).list();
+	}
+
+	static Optional<Area> resolve(String subject, List<Area> addresses) {
+		var matches = new LinkedHashMap<String, Area>();
+		for (var address : addresses) {
+			var province = new Area(address.code(), address.province(), "");
+			if (province.matches(subject)) matches.put(address.code() + "/", province);
+			if (DISTRICT_SUFFIX.matcher(address.district()).find() && address.matches(subject)) {
+				matches.put(address.code() + "/" + address.district(), address);
+			}
+		}
+		if (matches.size() == 1) return matches.values().stream().findFirst();
+		// A short island name such as "제주" can share an alias with its capital city.
+		var wholeRegion = matches.values().stream().filter(area -> area.district().isEmpty()).findFirst();
+		return wholeRegion.filter(region -> matches.values().stream().allMatch(area -> region.code().equals(area.code())));
+	}
+
+	static List<List<Place>> distinctRoutes(List<Place> candidates) {
+		var seen = new HashSet<String>();
+		var unique = candidates.stream().filter(place -> seen.add(place.label().replaceAll("[^\\p{L}\\p{N}]", ""))).toList();
+		if (unique.size() < 3) return List.of();
+		var available = new ArrayList<>(unique);
+		var routes = new ArrayList<List<Place>>();
+		int size = available.size() >= 12 ? 4 : 3;
+		for (int route = 0; route < 3; route++) {
+			if (available.size() < size) {
+				for (int offset = 0; offset < unique.size(); offset++) {
+					var place = unique.get((route + offset) % unique.size());
+					if (!available.contains(place)) available.add(place);
+				}
+			}
+			var itinerary = new ArrayList<Place>();
+			var categories = new HashSet<String>();
+			var districts = new HashSet<String>();
+			for (int stop = 0; stop < size; stop++) {
+				var next = available.stream().filter(place -> !categories.contains(place.category()) && !districts.contains(place.district()))
+						.findFirst().or(() -> available.stream().filter(place -> !categories.contains(place.category())).findFirst())
+						.orElseGet(available::getFirst);
+				itinerary.add(next);
+				categories.add(next.category());
+				districts.add(next.district());
+				available.remove(next);
+			}
+			routes.add(List.copyOf(itinerary));
+		}
+		return List.copyOf(routes);
 	}
 }

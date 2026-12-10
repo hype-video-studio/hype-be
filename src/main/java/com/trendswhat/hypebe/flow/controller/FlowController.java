@@ -69,6 +69,7 @@ class FlowController {
 	@GetMapping("/api/flows/{id}")
 	FlowRepository.Flow get(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user) {
 		return flows.findByIdAndOwner(id, users.idForSubject(user.getSubject()))
+				.map(ideas::forDisplay)
 				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
 	}
 

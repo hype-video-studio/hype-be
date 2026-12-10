@@ -1,42 +1,58 @@
 package com.trendswhat.hypebe.flow.service;
 
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.Test;
-import org.springframework.jdbc.core.RowMapper;
-import org.springframework.jdbc.core.simple.JdbcClient;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.*;
-import static org.mockito.Mockito.*;
 
 class CityPromotionCatalogTest {
+	private static final List<CityPromotionCatalog.Area> ADDRESSES = List.of(
+			new CityPromotionCatalog.Area("47", "경상북도", "경주시"),
+			new CityPromotionCatalog.Area("26", "부산광역시", "해운대구"),
+			new CityPromotionCatalog.Area("26", "부산광역시", "중구"),
+			new CityPromotionCatalog.Area("26", "부산", "중구"),
+			new CityPromotionCatalog.Area("11", "서울특별시", "중구"));
+
 	@Test
-	void distinguishesAnEntireCityFromASpecificAttractionOrEvent() {
-		assertTrue(CityPromotionCatalog.isGyeongjuOverview("경주 홍보영상"));
-		assertTrue(CityPromotionCatalog.isGyeongjuOverview("경주시 전체적인 관광 홍보 영상 만들어 줘!"));
-		assertTrue(CityPromotionCatalog.isGyeongjuOverview("경주를 홍보하는 영상"));
-		assertFalse(CityPromotionCatalog.isGyeongjuOverview("경주 첨성대 홍보영상"));
-		assertFalse(CityPromotionCatalog.isGyeongjuOverview("경주 12월 축제 홍보영상"));
+	void resolvesTheSameCityWideRequestRulesAcrossDifferentRegions() {
+		assertEquals("경주", CityPromotionCatalog.overviewSubject("경주 홍보영상").orElseThrow());
+		assertEquals("부산", CityPromotionCatalog.overviewSubject("부산을 홍보하는 영상").orElseThrow());
+		assertEquals("서울특별시", CityPromotionCatalog.overviewSubject("서울특별시 전체적인 관광 홍보 영상 만들어 줘!").orElseThrow());
+		assertEquals("경주 첨성대", CityPromotionCatalog.overviewSubject("경주 첨성대 홍보영상").orElseThrow());
+		assertTrue(CityPromotionCatalog.resolve("경주 첨성대", ADDRESSES).isEmpty());
+		assertTrue(CityPromotionCatalog.overviewSubject("경주 12월 축제 홍보영상").isEmpty());
+		assertEquals("경주시", CityPromotionCatalog.resolve("경상북도 경주", ADDRESSES).orElseThrow().district());
+		assertEquals("26", CityPromotionCatalog.resolve("부산", ADDRESSES).orElseThrow().code());
+		assertTrue(CityPromotionCatalog.resolve("중구", ADDRESSES).isEmpty());
+		assertEquals("서울특별시", CityPromotionCatalog.resolve("서울 중구", ADDRESSES).orElseThrow().province());
 	}
 
 	@Test
-	void eachFastCardHasItsOwnTourismRoute() {
-		JdbcClient db = mock(JdbcClient.class, RETURNS_DEEP_STUBS);
-		when(db.sql(anyString()).param(eq("ids"), anyList()).query(org.mockito.ArgumentMatchers.<RowMapper<CityPromotionCatalog.Place>>any()).list())
-				.thenReturn(List.of(
-						new CityPromotionCatalog.Place(1492402, "경주 대릉원 일원"), new CityPromotionCatalog.Place(126207, "경주 첨성대"),
-						new CityPromotionCatalog.Place(128526, "경주 동궁과 월지"), new CityPromotionCatalog.Place(2603509, "월정교"),
-						new CityPromotionCatalog.Place(126166, "경주 불국사 [유네스코 세계유산]"), new CityPromotionCatalog.Place(126216, "경주 석굴암"),
-						new CityPromotionCatalog.Place(129778, "국립경주박물관"), new CityPromotionCatalog.Place(2658227, "경주 황리단길"),
-						new CityPromotionCatalog.Place(127855, "경주 양동마을"), new CityPromotionCatalog.Place(126134, "보문호")));
-		var catalog = new CityPromotionCatalog(db);
-		var ideas = catalog.ideasFor("경주 홍보영상").orElseThrow().ideas();
-		assertEquals(3, ideas.size());
-		assertTrue(ideas.getFirst().hook().contains("대릉원 일원 → 첨성대 → 동궁과 월지 → 월정교"));
-		assertTrue(ideas.stream().allMatch(idea -> idea.hook().split(" → ").length >= 3));
-		assertEquals(List.of("경주 황리단길", "경주 양동마을", "보문호"),
-				catalog.placesFor("경주 홍보영상", "kind3").orElseThrow().stream().map(CityPromotionCatalog.Place::name).toList());
-		assertTrue(catalog.ideasFor("경주 월정교만 보여주는 홍보영상").isEmpty());
+	void makesThreeCityWideRoutesWithDifferentVerifiedStopsWhenEnoughAreAvailable() {
+		var places = IntStream.rangeClosed(1, 12)
+				.mapToObj(id -> new CityPromotionCatalog.Place(id, "장소 " + id, "category " + id % 4, "district " + id % 3)).toList();
+		var routes = CityPromotionCatalog.distinctRoutes(places);
+		assertEquals(3, routes.size());
+		assertTrue(routes.stream().allMatch(route -> route.size() == 4));
+		var selected = new HashSet<>(routes.stream().flatMap(List::stream).map(CityPromotionCatalog.Place::id).toList());
+		assertEquals(12, selected.size());
+		assertTrue(CityPromotionCatalog.distinctRoutes(places.subList(0, 2)).isEmpty());
+		assertTrue(CityPromotionCatalog.distinctRoutes(places.subList(0, 3)).stream()
+				.allMatch(route -> route.stream().distinct().count() == 3));
+	}
+
+	@Test
+	void onlySkipsWebWhenStableEvidenceCoversTheRequest() {
+		assertTrue(CityPromotionCatalog.needsFreshSources("부산 이번 주말 축제 일정"));
+		assertTrue(CityPromotionCatalog.needsFreshSources("수원 화성 운영 시간"));
+		assertFalse(CityPromotionCatalog.needsFreshSources("부산 해안 여행 홍보영상"));
+		var request = new TourismIdeaGenerator.Search("경주시", List.of("첨성대"));
+		List<Map<String, Object>> single = List.of(Map.of("title", "경주 첨성대 [안내]", "overview", "신라 시대 유적", "score", 6));
+		assertTrue(TourismIdeaGenerator.hasEnoughEvidence("경주 첨성대 홍보영상", request, single));
+		assertFalse(TourismIdeaGenerator.hasEnoughEvidence("경주 월정교 홍보영상", request, single));
 	}
 }

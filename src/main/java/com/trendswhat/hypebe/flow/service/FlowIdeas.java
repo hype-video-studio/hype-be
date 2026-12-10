@@ -4,7 +4,15 @@ import java.util.List;
 
 public record FlowIdeas(List<Idea> ideas) {
 	public enum Kind { kind1, kind2, kind3 }
-	public record Idea(Kind kind, String topic, String title, String hook, Lyrics lyrics) {}
+	public record Idea(Kind kind, String topic, String title, String hook, Lyrics lyrics, List<String> itinerary) {
+		public Idea(Kind kind, String topic, String title, String hook, Lyrics lyrics) {
+			this(kind, topic, title, hook, lyrics, List.of());
+		}
+
+		public Idea {
+			itinerary = itinerary == null ? List.of() : List.copyOf(itinerary);
+		}
+	}
 	public record Lyrics(String title, String genre, List<String> lines) {
 		public Lyrics {
 			lines = List.copyOf(lines);
