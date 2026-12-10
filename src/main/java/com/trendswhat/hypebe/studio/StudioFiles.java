@@ -436,7 +436,7 @@ class StudioFiles {
 			var staged = work.resolve("visual.mp4");
 			run(work, List.of("ffmpeg", "-v", "error", "-nostdin", "-protocol_whitelist", "file,pipe", "-threads", "1",
 					"-f", "mov", "-i", "source", "-map", "0:v:0", "-an", "-filter_threads", "1",
-					"-vf", "scale=720:1280:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,fps=24",
+					"-vf", containedScale(720, 1280) + ",fps=24",
 					"-frames:v", Integer.toString(StudioAudio.TOTAL_FRAMES), "-metadata:s:v", "rotate=0", "-map_metadata", "-1",
 					"-c:v", "libx264", "-threads:v", "2", "-preset", "veryfast", "-pix_fmt", "yuv420p", staged.toString()), 65);
 			run(work, List.of("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=nb_frames",
@@ -445,7 +445,7 @@ class StudioFiles {
 			if (frames < 1 || frames > StudioAudio.TOTAL_FRAMES) throw new IOException("Unsupported MP4 duration");
 			var asset = new StudioVisual.Asset(id, name, kind, frames);
 			run(work, List.of("ffmpeg", "-v", "error", "-nostdin", "-threads", "1", "-i", staged.toString(),
-					"-frames:v", "1", "-vf", "scale=240:-2", "-threads", "1", "poster.jpg"), 15);
+					"-frames:v", "1", "-vf", containedScale(240, 426), "-threads", "1", "poster.jpg"), 15);
 			Files.move(staged, editorVisual(flow, asset), StandardCopyOption.ATOMIC_MOVE);
 			try {
 				Files.move(work.resolve("poster.jpg"), editorVisualThumbnail(flow, asset), StandardCopyOption.ATOMIC_MOVE);
@@ -461,11 +461,16 @@ class StudioFiles {
 		}
 	}
 
+	private static String containedScale(int width, int height) {
+		String factor = "min(" + width + "/iw," + height + "/ih)";
+		return "scale=w='max(2,trunc(iw*" + factor + "/2)*2)':h='max(2,trunc(ih*" + factor + "/2)*2)',setsar=1";
+	}
+
 	Path renderEditorPicture(UUID flow, Path source, StudioTimeline.Arrangement edit, Map<UUID, StudioVisual.Asset> assets)
 			throws IOException, InterruptedException {
 		var picture = renderEditorPicture(flow, source, edit.clips());
 		if (edit.visuals().isEmpty()) return picture;
-		var id = Studio.digest(("visual-layers-v1\n" + fingerprint(picture) + "\n" + edit.visuals())
+		var id = Studio.digest(("visual-layers-v2\n" + fingerprint(picture) + "\n" + edit.visuals())
 				.getBytes(StandardCharsets.UTF_8));
 		var output = editorPicture(flow, id);
 		if (Files.isRegularFile(output)) return output;
@@ -484,8 +489,7 @@ class StudioFiles {
 				filters.append(';').append('[').append(index + 1).append(":v]")
 						.append("trim=start_frame=").append(clip.sourceInFrame())
 						.append(":end_frame=").append(clip.sourceInFrame() + clip.durationFrames())
-						.append(",scale=").append(width).append(':').append(height)
-						.append(":force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1");
+						.append(',').append(containedScale(width, height));
 				if (full) {
 					filters.append(",format=rgb24,pad=720:1280:(ow-iw)/2:(oh-ih)/2:black");
 				} else {
