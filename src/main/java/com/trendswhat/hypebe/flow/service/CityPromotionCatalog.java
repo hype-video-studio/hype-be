@@ -104,10 +104,10 @@ public class CityPromotionCatalog {
 
 	private List<Landmark> exactTitle(String title, String area) {
 		return db.sql("""
-				SELECT title, COALESCE(address, '') AS address, LEFT(overview, 500) AS overview FROM tourism_places
+				SELECT title, address, LEFT(COALESCE(overview, ''), 500) AS overview FROM tourism_places
 				WHERE REPLACE(TRIM(SUBSTRING_INDEX(title, ' [', 1)), ' ', '') = :title
 				  AND (:area = '' OR LOCATE(:area, address) > 0)
-				  AND COALESCE(overview, '') <> '' AND CHAR_LENGTH(title) BETWEEN 2 AND 100
+				  AND COALESCE(address, '') <> '' AND CHAR_LENGTH(title) BETWEEN 2 AND 100
 				ORDER BY content_id LIMIT 2
 				""").param("title", title.replace(" ", "")).param("area", area)
 				.query((row, index) -> new Landmark(row.getString("title"), row.getString("address"),
@@ -149,9 +149,9 @@ public class CityPromotionCatalog {
 					WHERE region_code = :region
 					  AND (:district = '' OR SUBSTRING_INDEX(SUBSTRING_INDEX(TRIM(address), ' ', 2), ' ', -1) = :district)
 					  AND image_license = 'Type1' AND COALESCE(image_url, '') <> ''
-					  AND COALESCE(overview, '') <> '' AND CHAR_LENGTH(title) BETWEEN 2 AND 100
-					ORDER BY content_id
-					""").param("region", area.code()).param("district", area.district())
+					  AND COALESCE(address, '') <> '' AND CHAR_LENGTH(title) BETWEEN 2 AND 100
+					ORDER BY (LEFT(title, CHAR_LENGTH(:label)) = :label) DESC, content_id
+					""").param("region", area.code()).param("district", area.district()).param("label", area.label())
 					.query((row, index) -> new Place(row.getLong("content_id"), row.getString("title"),
 							row.getString("category"), row.getString("locality"))).list();
 			var routes = distinctRoutes(candidates);
@@ -167,10 +167,22 @@ public class CityPromotionCatalog {
 
 	private List<Area> areas() {
 		return db.sql("""
-				SELECT DISTINCT region_code,
-				       SUBSTRING_INDEX(TRIM(address), ' ', 1) AS province,
-				       SUBSTRING_INDEX(SUBSTRING_INDEX(TRIM(address), ' ', 2), ' ', -1) AS locality
-				FROM tourism_places WHERE region_code IS NOT NULL AND address LIKE '% %'
+				WITH address_counts AS (
+				    SELECT region_code, SUBSTRING_INDEX(TRIM(address), ' ', 1) AS province,
+				           SUBSTRING_INDEX(SUBSTRING_INDEX(TRIM(address), ' ', 2), ' ', -1) AS locality,
+				           COUNT(*) AS listings
+				    FROM tourism_places WHERE region_code IS NOT NULL AND address LIKE '% %'
+				    GROUP BY region_code, province, locality
+				), province_counts AS (
+				    SELECT region_code, province, SUM(listings) AS listings FROM address_counts GROUP BY region_code, province
+				), matching_codes AS (
+				    SELECT region_code, province,
+				           DENSE_RANK() OVER (PARTITION BY province ORDER BY listings DESC) AS rank_by_count
+				    FROM province_counts
+				)
+				SELECT address_counts.region_code, address_counts.province, locality
+				FROM address_counts JOIN matching_codes USING (region_code, province)
+				WHERE rank_by_count = 1
 				""").query((row, index) -> new Area(row.getString("region_code"), row.getString("province"), row.getString("locality"))).list();
 	}
 
