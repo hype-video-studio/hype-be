@@ -13,6 +13,8 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.stream.IntStream;
 
+import com.trendswhat.hypebe.studio.StudioVisual.Placement;
+
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -43,15 +45,17 @@ final class StudioTimeline {
 	record Arrangement(@Min(0) long revision,
 			@NotNull @Size(min = 1, max = MAX_CLIPS) List<@NotNull @Valid Clip> clips,
 			@NotNull @Size(max = MAX_MARKERS) List<@NotNull @Valid Marker> markers,
-			@Size(max = 80) List<@NotNull @Valid Caption> captions) {
+			@Size(max = 80) List<@NotNull @Valid Caption> captions,
+			@Size(max = StudioVisual.MAX_PLACEMENTS) List<@NotNull @Valid Placement> visuals) {
 		Arrangement(long revision, List<Clip> clips, List<Marker> markers) {
-			this(revision, clips, markers, null);
+			this(revision, clips, markers, null, List.of());
 		}
 
 		Arrangement {
 			if (clips != null) clips = Collections.unmodifiableList(new ArrayList<>(clips));
 			if (markers != null) markers = Collections.unmodifiableList(new ArrayList<>(markers));
 			if (captions != null) captions = Collections.unmodifiableList(new ArrayList<>(captions));
+			visuals = visuals == null ? List.of() : Collections.unmodifiableList(new ArrayList<>(visuals));
 		}
 	}
 
@@ -91,7 +95,8 @@ final class StudioTimeline {
 						|| marker.label().isBlank() || marker.label().codePoints().anyMatch(Character::isISOControl))) {
 			throw new IllegalArgumentException("Invalid sequence markers");
 		}
-		return new Arrangement(edit.revision(), edit.clips(), markers, normalizeCaptions(edit.captions()));
+		return new Arrangement(edit.revision(), edit.clips(), markers, normalizeCaptions(edit.captions()),
+				StudioVisual.normalize(edit.visuals()));
 	}
 
 	private static List<Caption> normalizeCaptions(List<Caption> captions) {
@@ -173,6 +178,10 @@ final class StudioTimeline {
 
 	static boolean needsRender(List<Clip> clips) {
 		return !isSourceOrder(clips) || clips.stream().anyMatch(Clip::hasFade);
+	}
+
+	static boolean needsRender(Arrangement arrangement) {
+		return needsRender(arrangement.clips()) || !arrangement.visuals().isEmpty();
 	}
 
 	static boolean isSourceOrder(List<Clip> clips) {

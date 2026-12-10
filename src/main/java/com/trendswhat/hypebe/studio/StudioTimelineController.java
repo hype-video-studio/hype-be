@@ -3,6 +3,7 @@ package com.trendswhat.hypebe.studio;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import com.trendswhat.hypebe.auth.repository.Users;
@@ -32,13 +33,16 @@ class StudioTimelineController {
 	private static final MediaType MP4 = MediaType.parseMediaType("video/mp4");
 	private final StudioRepository jobs;
 	private final StudioTimelineRepository timelines;
+	private final StudioVisualRepository visuals;
 	private final Users users;
 	private final StudioFiles files;
 	private final StudioTranscodeSlots ffmpeg;
 
-	StudioTimelineController(StudioRepository jobs, StudioTimelineRepository timelines, Users users, StudioFiles files, StudioTranscodeSlots ffmpeg) {
+	StudioTimelineController(StudioRepository jobs, StudioTimelineRepository timelines, StudioVisualRepository visuals,
+			Users users, StudioFiles files, StudioTranscodeSlots ffmpeg) {
 		this.jobs = jobs;
 		this.timelines = timelines;
+		this.visuals = visuals;
 		this.users = users;
 		this.files = files;
 		this.ffmpeg = ffmpeg;
@@ -63,7 +67,9 @@ class StudioTimelineController {
 		var original = StudioTimeline.original(cuts);
 		if (!StudioTimeline.validClips(original.clips(), cuts.size())) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 		try {
-			return timelines.save(id, owner, StudioTimeline.sourceKey(source), original, StudioTimeline.normalize(edit, cuts.size()))
+			var normalized = StudioTimeline.normalize(edit, cuts.size());
+			visuals.check(id, normalized);
+			return timelines.save(id, owner, StudioTimeline.sourceKey(source), original, normalized)
 					.orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT));
 		} catch (IllegalArgumentException invalid) {
 			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
@@ -76,15 +82,18 @@ class StudioTimelineController {
 		var source = sourceForEditor(id, version, users.idForSubject(user.getSubject()));
 		var original = files.video(id, source.legacy() ? null : source.id());
 		var changes = StudioTimeline.sourceCuts(source);
+		StudioTimeline.Arrangement normalized;
+		Map<UUID, StudioVisual.Asset> assets;
 		try {
-			StudioTimeline.normalize(edit, changes.size());
+			normalized = StudioTimeline.normalize(edit, changes.size());
+			assets = visuals.check(id, normalized);
 		} catch (IllegalArgumentException invalid) {
 			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
 		}
-		if (!StudioTimeline.needsRender(edit.clips())) return new Preview(null);
+		if (!StudioTimeline.needsRender(normalized)) return new Preview(null);
 		if (!ffmpeg.tryAcquire()) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
 		try {
-			var path = files.renderEditorPicture(id, original, edit.clips());
+			var path = files.renderEditorPicture(id, original, normalized, assets);
 			var filename = path.getFileName().toString();
 			return new Preview(filename.substring("editor-picture-".length(), filename.length() - ".mp4".length()));
 		} catch (IOException ex) {

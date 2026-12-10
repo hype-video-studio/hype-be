@@ -50,6 +50,8 @@ class SecurityConfiguration {
 								PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST,
 										"/api/flows/{id}/studio/audio-edit/exports"),
 								PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST,
+										"/api/flows/{id}/studio/timeline/media"),
+								PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST,
 										"/api/flows/{id}/studio/timeline/previews"))
 						.ignoringRequestMatchers(PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.PUT,
 								"/api/flows/{id}/studio/photos/{index}/choices/{choiceId}"),

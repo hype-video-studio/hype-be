@@ -16,6 +16,7 @@ class StudioTimelineRepository {
 	private static final TypeReference<List<StudioTimeline.Clip>> CLIPS = new TypeReference<>() {};
 	private static final TypeReference<List<StudioTimeline.Marker>> MARKERS = new TypeReference<>() {};
 	private static final TypeReference<List<StudioTimeline.Caption>> CAPTIONS = new TypeReference<>() {};
+	private static final TypeReference<List<StudioVisual.Placement>> VISUALS = new TypeReference<>() {};
 	private final JdbcClient db;
 	private final ObjectMapper json;
 
@@ -25,11 +26,12 @@ class StudioTimelineRepository {
 	}
 
 	StudioTimeline.Arrangement arrangement(UUID flow, String source, StudioTimeline.Arrangement original) {
-		return db.sql("SELECT revision, clips, markers, captions FROM studio_picture_timeline WHERE flow_id = :flow AND source_key = :source")
+		return db.sql("SELECT revision, clips, markers, captions, visuals FROM studio_picture_timeline WHERE flow_id = :flow AND source_key = :source")
 				.param("flow", flow.toString()).param("source", source).query((row, index) ->
 						new StudioTimeline.Arrangement(row.getLong("revision"), json.readValue(row.getString("clips"), CLIPS),
 								json.readValue(row.getString("markers"), MARKERS),
-								json.readValue(Objects.toString(row.getString("captions"), "null"), CAPTIONS)))
+								json.readValue(Objects.toString(row.getString("captions"), "null"), CAPTIONS),
+								json.readValue(Objects.toString(row.getString("visuals"), "[]"), VISUALS)))
 				.optional().orElse(original);
 	}
 
@@ -41,15 +43,16 @@ class StudioTimelineRepository {
 		var current = arrangement(flow, source, original);
 		if (current.revision() != edit.revision()) return Optional.empty();
 		if (current.clips().equals(edit.clips()) && current.markers().equals(edit.markers())
-				&& Objects.equals(current.captions(), edit.captions())) return Optional.of(current);
-		var saved = new StudioTimeline.Arrangement(current.revision() + 1, edit.clips(), edit.markers(), edit.captions());
+				&& Objects.equals(current.captions(), edit.captions()) && current.visuals().equals(edit.visuals())) return Optional.of(current);
+		var saved = new StudioTimeline.Arrangement(current.revision() + 1, edit.clips(), edit.markers(), edit.captions(), edit.visuals());
 		db.sql("""
-				INSERT INTO studio_picture_timeline (flow_id, source_key, revision, clips, markers, captions)
-				VALUES (:flow, :source, :revision, :clips, :markers, :captions)
-				ON DUPLICATE KEY UPDATE revision = :revision, clips = :clips, markers = :markers, captions = :captions
+				INSERT INTO studio_picture_timeline (flow_id, source_key, revision, clips, markers, captions, visuals)
+				VALUES (:flow, :source, :revision, :clips, :markers, :captions, :visuals)
+				ON DUPLICATE KEY UPDATE revision = :revision, clips = :clips, markers = :markers, captions = :captions, visuals = :visuals
 				""").param("flow", flow.toString()).param("source", source).param("revision", saved.revision())
 				.param("clips", json.writeValueAsString(saved.clips())).param("markers", json.writeValueAsString(saved.markers()))
-				.param("captions", json.writeValueAsString(saved.captions())).update();
+				.param("captions", json.writeValueAsString(saved.captions()))
+				.param("visuals", json.writeValueAsString(saved.visuals())).update();
 		return Optional.of(saved);
 	}
 }

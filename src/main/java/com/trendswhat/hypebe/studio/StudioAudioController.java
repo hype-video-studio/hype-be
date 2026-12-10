@@ -43,15 +43,17 @@ class StudioAudioController {
 	private final StudioRepository jobs;
 	private final StudioAudioRepository audio;
 	private final StudioTimelineRepository timelines;
+	private final StudioVisualRepository visuals;
 	private final Users users;
 	private final StudioFiles files;
 	private final StudioTranscodeSlots ffmpeg;
 
 	StudioAudioController(StudioRepository jobs, StudioAudioRepository audio, StudioTimelineRepository timelines,
-			Users users, StudioFiles files, StudioTranscodeSlots ffmpeg) {
+			StudioVisualRepository visuals, Users users, StudioFiles files, StudioTranscodeSlots ffmpeg) {
 		this.jobs = jobs;
 		this.audio = audio;
 		this.timelines = timelines;
+		this.visuals = visuals;
 		this.users = users;
 		this.files = files;
 		this.ffmpeg = ffmpeg;
@@ -154,12 +156,12 @@ class StudioAudioController {
 		var timeline = request.timelineRevision() == null ? null : exportTimeline(id, source, request.timelineRevision());
 		if (!ffmpeg.tryAcquire()) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
 		try {
-			var sequence = timeline == null ? picture : files.renderEditorPicture(id, picture, timeline.clips());
+			var sequence = timeline == null ? picture : files.renderEditorPicture(id, picture, timeline, visuals.check(id, timeline));
 			var mixed = files.mixEditorAudio(id, sequence, edit);
 			if (timeline == null) return new Export(mixed, false);
 			var captions = StudioTimeline.captions(timeline, StudioTimeline.sourceCuts(source));
 			return new Export(files.bindEditorCaptions(id, mixed, captions), true);
-		} catch (IOException ex) {
+		} catch (IOException | IllegalArgumentException ex) {
 			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
 		} catch (InterruptedException ex) {
 			Thread.currentThread().interrupt();

@@ -17,6 +17,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -161,6 +162,10 @@ class StudioFiles {
 	}
 
 	private static BufferedImage readLocalPhoto(Path source) throws IOException {
+		return readLocalPhoto(source, 240);
+	}
+
+	private static BufferedImage readLocalPhoto(Path source, int minimumSide) throws IOException {
 		try (var input = ImageIO.createImageInputStream(source.toFile())) {
 			if (input == null) throw new IOException("Unsupported image");
 			var readers = ImageIO.getImageReaders(input);
@@ -173,7 +178,7 @@ class StudioFiles {
 				reader.setInput(input, true, true);
 				int width = reader.getWidth(0);
 				int height = reader.getHeight(0);
-				if (width < 240 || height < 240 || (long) width * height > 24_000_000) {
+				if (width < minimumSide || height < minimumSide || (long) width * height > 24_000_000) {
 					throw new IOException("Unsupported image dimensions");
 				}
 				return reader.read(0);
@@ -383,6 +388,128 @@ class StudioFiles {
 
 	Path editorPicture(UUID flow, String id) {
 		return root.resolve(flow.toString()).resolve("editor-picture-" + id + ".mp4");
+	}
+
+	Path editorVisual(UUID flow, StudioVisual.Asset asset) {
+		return root.resolve(flow.toString()).resolve("editor-visual-" + asset.id()
+				+ (asset.kind() == StudioVisual.Kind.PHOTO ? ".png" : ".mp4"));
+	}
+
+	Path editorVisualThumbnail(UUID flow, StudioVisual.Asset asset) {
+		var source = editorVisual(flow, asset);
+		return asset.kind() == StudioVisual.Kind.PHOTO ? source : source.resolveSibling(source.getFileName() + ".jpg");
+	}
+
+	StudioVisual.Asset saveEditorVisual(UUID flow, String name, StudioVisual.Kind kind, InputStream content)
+			throws IOException, InterruptedException {
+		var folder = root.resolve(flow.toString());
+		Files.createDirectories(folder);
+		var id = UUID.randomUUID();
+		var work = Files.createTempDirectory(folder, "visual-media-");
+		try {
+			var source = work.resolve("source");
+			writeBounded(content, source, kind == StudioVisual.Kind.PHOTO ? MAX_PHOTO_BYTES : StudioVisual.MAX_VIDEO_BYTES);
+			if (kind == StudioVisual.Kind.PHOTO) {
+				var image = readLocalPhoto(source, 1);
+				double scale = Math.min(1.0, 1280.0 / Math.max(image.getWidth(), image.getHeight()));
+				var resized = new BufferedImage(Math.max(1, (int) (image.getWidth() * scale)),
+						Math.max(1, (int) (image.getHeight() * scale)), BufferedImage.TYPE_INT_ARGB);
+				var graphics = resized.createGraphics();
+				try {
+					graphics.drawImage(image, 0, 0, resized.getWidth(), resized.getHeight(), null);
+				} finally {
+					graphics.dispose();
+				}
+				var staged = work.resolve("visual.png");
+				if (!ImageIO.write(resized, "png", staged.toFile())) throw new IOException("PNG encoder unavailable");
+				var asset = new StudioVisual.Asset(id, name, kind, StudioAudio.TOTAL_FRAMES);
+				Files.move(staged, editorVisual(flow, asset), StandardCopyOption.ATOMIC_MOVE);
+				return asset;
+			}
+			run(work, List.of("ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe", "-f", "mov", "-select_streams", "v:0",
+					"-show_entries", "stream=width,height", "-of", "csv=p=0", "source"), 10);
+			var dimensions = Files.readString(work.resolve("process.out")).strip().split(",");
+			if (dimensions.length != 2 || Long.parseLong(dimensions[0]) * Long.parseLong(dimensions[1]) > 8_294_400
+					|| Integer.parseInt(dimensions[0]) < 2 || Integer.parseInt(dimensions[1]) < 2) {
+				throw new IOException("Unsupported MP4 dimensions");
+			}
+			var staged = work.resolve("visual.mp4");
+			run(work, List.of("ffmpeg", "-v", "error", "-nostdin", "-protocol_whitelist", "file,pipe", "-threads", "1",
+					"-f", "mov", "-i", "source", "-map", "0:v:0", "-an", "-filter_threads", "1",
+					"-vf", "scale=720:1280:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,fps=24",
+					"-frames:v", Integer.toString(StudioAudio.TOTAL_FRAMES), "-metadata:s:v", "rotate=0", "-map_metadata", "-1",
+					"-c:v", "libx264", "-threads:v", "2", "-preset", "veryfast", "-pix_fmt", "yuv420p", staged.toString()), 65);
+			run(work, List.of("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=nb_frames",
+					"-of", "default=nw=1:nk=1", staged.toString()), 10);
+			int frames = Integer.parseInt(Files.readString(work.resolve("process.out")).strip());
+			if (frames < 1 || frames > StudioAudio.TOTAL_FRAMES) throw new IOException("Unsupported MP4 duration");
+			var asset = new StudioVisual.Asset(id, name, kind, frames);
+			run(work, List.of("ffmpeg", "-v", "error", "-nostdin", "-threads", "1", "-i", staged.toString(),
+					"-frames:v", "1", "-vf", "scale=240:-2", "-threads", "1", "poster.jpg"), 15);
+			Files.move(staged, editorVisual(flow, asset), StandardCopyOption.ATOMIC_MOVE);
+			try {
+				Files.move(work.resolve("poster.jpg"), editorVisualThumbnail(flow, asset), StandardCopyOption.ATOMIC_MOVE);
+			} catch (IOException error) {
+				Files.deleteIfExists(editorVisual(flow, asset));
+				throw error;
+			}
+			return asset;
+		} catch (NumberFormatException error) {
+			throw new IOException("Visual media format is unsupported", error);
+		} finally {
+			clear(work);
+		}
+	}
+
+	Path renderEditorPicture(UUID flow, Path source, StudioTimeline.Arrangement edit, Map<UUID, StudioVisual.Asset> assets)
+			throws IOException, InterruptedException {
+		var picture = renderEditorPicture(flow, source, edit.clips());
+		if (edit.visuals().isEmpty()) return picture;
+		var id = Studio.digest(("visual-layers-v1\n" + fingerprint(picture) + "\n" + edit.visuals())
+				.getBytes(StandardCharsets.UTF_8));
+		var output = editorPicture(flow, id);
+		if (Files.isRegularFile(output)) return output;
+		var work = Files.createTempDirectory(output.getParent(), "visual-composite-");
+		try {
+			var args = new ArrayList<>(List.of("ffmpeg", "-v", "error", "-nostdin", "-threads", "1", "-i", picture.toString()));
+			var filters = new StringBuilder("[0:v]setpts=PTS-STARTPTS[base0]");
+			int index = 0;
+			for (var clip : edit.visuals()) {
+				var asset = assets.get(clip.assetId());
+				if (asset.kind() == StudioVisual.Kind.PHOTO) args.addAll(List.of("-loop", "1", "-framerate", "24"));
+				args.addAll(List.of("-threads", "1", "-i", editorVisual(flow, asset).toString()));
+				boolean full = clip.layer() == StudioVisual.Layer.REPLACEMENT;
+				int width = full ? 720 : 260;
+				int height = full ? 1280 : 360;
+				filters.append(';').append('[').append(index + 1).append(":v]")
+						.append("trim=start_frame=").append(clip.sourceInFrame())
+						.append(":end_frame=").append(clip.sourceInFrame() + clip.durationFrames())
+						.append(",scale=").append(width).append(':').append(height)
+						.append(":force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1");
+				if (full) {
+					filters.append(",format=rgb24,pad=720:1280:(ow-iw)/2:(oh-ih)/2:black");
+				} else {
+					filters.append(",format=rgba");
+				}
+				filters.append(",setpts=(N+").append(clip.startFrame()).append(")/(24*TB)[media").append(index).append(']')
+						.append(";[base").append(index).append("][media").append(index).append("]overlay=")
+						.append(full ? "x=0:y=0" : "x=main_w-overlay_w-24:y=24")
+						.append(":eof_action=pass:repeatlast=0:enable='gte(t,").append(clip.startFrame() / 24.0)
+						.append(")*lt(t,").append(clip.endFrame() / 24.0).append(")'[base").append(++index).append(']');
+			}
+			var staged = work.resolve("composite.mp4");
+			args.addAll(List.of("-filter_complex_threads", "1", "-filter_complex", filters.toString(), "-map", "[base" + index + "]",
+					"-map", "0:a:0?", "-map_metadata", "0", "-c:a", "copy", "-c:v", "libx264", "-threads:v", "2",
+					"-preset", "veryfast", "-bf", "0", "-pix_fmt", "yuv420p", "-frames:v", Integer.toString(StudioAudio.TOTAL_FRAMES),
+					"-video_track_timescale", "12288", "-movflags", "+faststart", staged.toString()));
+			run(work, args, 95);
+			validatePicture(work, staged);
+			validateEditorClock(work, staged);
+			Files.move(staged, output, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+			return output;
+		} finally {
+			clear(work);
+		}
 	}
 
 	Path renderEditorPicture(UUID flow, Path source, List<StudioTimeline.Clip> clips)
