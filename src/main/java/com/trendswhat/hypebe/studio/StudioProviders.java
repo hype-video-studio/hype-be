@@ -37,10 +37,11 @@ class StudioProviders {
 	ScriptGenerator script(String id) { return id == null ? script() : scripts.get(id); }
 	MediaGenerator video() { return videos.get(defaultVideo); }
 	MusicGenerator music() { return tracks.get(defaultMusic); }
+	MusicGenerator music(String id) { return tracks.get(id); }
 	MediaGenerator video(String id) { return videos.get(id); }
 
 	GenerationProvider forAsset(Studio.Asset asset) {
-		return asset.segment() == null ? tracks.get(asset.provider()) : video(asset.provider());
+		return asset.segment() == null ? music(asset.provider()) : video(asset.provider());
 	}
 
 	private static <T> Map<String, T> byId(List<T> adapters, Function<T, String> id) {

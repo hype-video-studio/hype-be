@@ -12,6 +12,7 @@ import java.util.UUID;
 import java.util.stream.IntStream;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -174,14 +175,25 @@ final class Studio {
 		}
 	}
 
+	record AudioWork(String provider, @JsonInclude(JsonInclude.Include.NON_NULL) BigDecimal estimatedUsd) {}
+
 	record VideoPlan(List<Segment> segments, List<AssetStatus> segmentStatuses, List<Integer> segmentProgress, int readySegments,
 			Integer maximumSeconds, Integer maximumReferences, List<Integer> continuityBreaks, VideoWork newWork,
-			String provider) {
+			String provider, AudioWork newAudio) {
 		List<Segment> plannedSubmissions() {
 			if (segmentStatuses.isEmpty()) return segments;
 			return IntStream.range(0, segments.size())
 					.filter(index -> segmentStatuses.get(index) == AssetStatus.WAITING || segmentStatuses.get(index) == AssetStatus.FAILED)
 					.mapToObj(segments::get).toList();
+		}
+
+		@JsonProperty("estimatedTotalUsd")
+		@JsonInclude(JsonInclude.Include.NON_NULL)
+		BigDecimal estimatedTotalUsd() {
+			if (newWork == null && newAudio == null) return null;
+			var video = newWork == null ? BigDecimal.ZERO : newWork.estimatedUsd();
+			var audio = newAudio == null ? BigDecimal.ZERO : newAudio.estimatedUsd();
+			return video == null || audio == null ? null : video.add(audio);
 		}
 	}
 
@@ -251,6 +263,10 @@ final class Studio {
 			long started = status == AssetStatus.SUBMITTED ? java.time.Instant.now().getEpochSecond() : submittedAt;
 			return new Asset(provider, status, remoteId, url, segment, contentHash, 0, started, progress);
 		}
+
+		boolean needsSubmission() {
+			return status == AssetStatus.WAITING || status == AssetStatus.FAILED;
+		}
 	}
 
 	record Job(UUID id, String prompt, Status status, Selection selection, Script script, List<Asset> assets,
@@ -265,6 +281,14 @@ final class Studio {
 		}
 		String scriptRevision() {
 			return savedScript == null ? null : digest(savedScript.getBytes(StandardCharsets.UTF_8));
+		}
+
+		boolean usesGeneratedMusic() {
+			return selection != null && audioUpload == null && selection.audioMode() != AudioMode.SILENT;
+		}
+
+		Asset audioAsset() {
+			return assets.stream().filter(asset -> asset.segment() == null).findFirst().orElse(null);
 		}
 
 		boolean scriptEditable() {

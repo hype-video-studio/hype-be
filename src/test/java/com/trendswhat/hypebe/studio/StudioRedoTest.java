@@ -1,5 +1,6 @@
 package com.trendswhat.hypebe.studio;
 
+import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -171,6 +172,31 @@ class StudioRedoTest {
 				new StudioController.VideoRequest(true, first.videoRevision())));
 		assertEquals(HttpStatus.CONFLICT, failure.getStatusCode());
 		verify(jobs, never()).requestVideo(any(), anyLong(), anyList());
+	}
+
+	@Test
+	void includesNewMusicInTheQuoteAndRejectsAnApprovalAfterThePriceChanges() {
+		var music = mock(MusicGenerator.class);
+		when(music.id()).thenReturn("ace-step");
+		when(music.estimateUsd(30)).thenReturn(new BigDecimal("0.0444"), new BigDecimal("0.075"), null);
+		when(media.estimateUsd(30)).thenReturn(new BigDecimal("1.50"));
+		var providers = new StudioProviders(List.of(), List.of(media), List.of(music), "openai", "agnes", "ace-step");
+		var studio = new StudioController(jobs, users, mock(FlowRepository.class), providers, files, mock(StudioReferences.class));
+		var audio = new Studio.Selection(selection.kind(), selection.title(), selection.hook(), Studio.AudioMode.INSTRUMENTAL);
+		var draft = new Studio.Job(flow, "서울", Studio.Status.REVIEW, audio, script, List.of(), null, null, null,
+				"{}", "[]", "openai", "{}");
+		when(jobs.find(flow, 42L)).thenReturn(Optional.of(draft));
+
+		var quote = studio.view(flow, user);
+		assertEquals(new BigDecimal("1.5444"), quote.videoPlan().estimatedTotalUsd());
+		assertEquals(music.id(), quote.videoPlan().newAudio().provider());
+		assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class, () -> studio.createVideo(flow, user,
+				new StudioController.VideoRequest(true, quote.videoRevision()))).getStatusCode());
+		verify(jobs, never()).requestVideo(any(), anyLong(), anyList());
+
+		var unknown = studio.view(flow, user).videoPlan();
+		assertNotNull(unknown.newAudio());
+		assertNull(unknown.estimatedTotalUsd());
 	}
 
 	@Test

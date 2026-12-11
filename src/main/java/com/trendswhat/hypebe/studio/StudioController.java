@@ -185,8 +185,8 @@ class StudioController {
 			if (view.videoPlan() == null) throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
 			for (var segment : view.videoPlan().segments()) assets.add(Studio.Asset.waiting(media.id(), segment));
 		}
-		if (job.audioUpload() == null && job.selection().audioMode() != Studio.AudioMode.SILENT) {
-			var track = job.assets().stream().filter(asset -> asset.segment() == null).findFirst().orElse(null);
+		if (job.usesGeneratedMusic()) {
+			var track = job.audioAsset();
 			if (track == null) {
 				var music = providers.music();
 				if (music == null || !music.available()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
@@ -596,6 +596,12 @@ class StudioController {
 	private Studio.View studioView(Studio.Job job) {
 		var submitted = videoAssetsForPlan(job);
 		var media = submitted.isEmpty() ? providers.video() : providers.video(submitted.getFirst().provider());
+		var track = job.audioAsset();
+		var music = track == null ? providers.music() : providers.music(track.provider());
+		var musicId = track == null ? music == null ? null : music.id() : track.provider();
+		var newAudio = job.usesGeneratedMusic() && (track == null || track.needsSubmission())
+				? new Studio.AudioWork(musicId, music == null ? null : music.estimateUsd(Studio.TOTAL_SECONDS))
+				: null;
 		Studio.VideoPlan plan = null;
 		if (!submitted.isEmpty()) {
 			int ready = (int) submitted.stream().filter(asset -> asset.status() == Studio.AssetStatus.READY).count();
@@ -606,25 +612,21 @@ class StudioController {
 					ready,
 					media == null ? null : media.maximumSeconds(), media == null ? null : media.maximumReferences(),
 					continuityBreaks(job.script(), segments),
-					Studio.VideoWork.of(submitted.stream().filter(asset -> asset.status() == Studio.AssetStatus.WAITING
-							|| asset.status() == Studio.AssetStatus.FAILED).map(Studio.Asset::segment).toList(), media),
-					submitted.getFirst().provider());
+					Studio.VideoWork.of(submitted.stream().filter(Studio.Asset::needsSubmission).map(Studio.Asset::segment).toList(), media),
+					submitted.getFirst().provider(), newAudio);
 		} else if (media != null && job.script() != null && job.script().cuts().stream().noneMatch(cut -> cut.photo() == null)) {
 			try {
 				var segments = SegmentPlanner.plan(job.script().cuts(), media.minimumSeconds(), media.maximumSeconds(),
 						media.maximumReferences(), media.reusesImageReferences());
 				plan = new Studio.VideoPlan(segments, List.of(), List.of(), 0, media.maximumSeconds(),
-						media.maximumReferences(), continuityBreaks(job.script(), segments), Studio.VideoWork.of(segments, media), media.id());
+						media.maximumReferences(), continuityBreaks(job.script(), segments),
+						Studio.VideoWork.of(segments, media), media.id(), newAudio);
 			} catch (IllegalArgumentException ignored) {
 				// The selected model cannot cover this timeline with its current limits.
 			}
 		}
-		var music = providers.music();
-		var videoId = submitted.isEmpty() ? media == null ? "" : media.id() : submitted.getFirst().provider();
-		var musicId = job.assets().stream().filter(asset -> asset.segment() == null).findFirst()
-				.map(Studio.Asset::provider).orElse(music == null ? "" : music.id());
 		String revision = job.script() == null ? null : Studio.digest(("%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s".formatted(
-				job.scriptRevision(), job.selection().audioMode(), job.audioUpload(), videoId, musicId,
+				job.scriptRevision(), job.selection().audioMode(), job.audioUpload(), plan == null ? null : plan.provider(), newAudio,
 				plan == null ? "" : plan.segments(), plan == null ? "" : plan.plannedSubmissions(),
 				plan == null ? "" : plan.newWork())).getBytes(StandardCharsets.UTF_8));
 		return job.view(plan, revision, renders(job), media != null && media.canUseLocalPhotos());
