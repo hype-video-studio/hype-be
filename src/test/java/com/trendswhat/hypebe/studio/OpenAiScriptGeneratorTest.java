@@ -14,6 +14,7 @@ import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.chat.prompt.Prompt;
 import tools.jackson.databind.ObjectMapper;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -77,6 +78,32 @@ class OpenAiScriptGeneratorTest {
 		assertFalse(OpenAiScriptGenerator.coversRoute(new Studio.Draft("경주", "",
 				List.of(at("경주 첨성대"), at("경주 첨성대"), at("경주 첨성대"))), stops));
 		assertFalse(OpenAiScriptGenerator.coversRoute(new Studio.Draft("경주", "", cuts.reversed()), stops));
+	}
+
+	@Test
+	void sendsTheSelectedPublicPhotoAndItsPlaceInTheSameStoryboardRequest() {
+		var model = mock(ChatModel.class);
+		var json = new ObjectMapper();
+		var stops = List.of("경주 첨성대", "경주월드 어뮤즈먼트", "경주 보문관광단지");
+		var result = new Studio.Draft("경주", "", stops.stream().map(OpenAiScriptGeneratorTest::at).toList());
+		when(model.getOptions()).thenReturn(ChatOptions.builder().build());
+		when(model.call(any(Prompt.class))).thenReturn(
+				new ChatResponse(List.of(new Generation(new AssistantMessage(json.writeValueAsString(result))))));
+		var writer = new OpenAiScriptGenerator(ChatClient.builder(model), json, mock(CityPromotionCatalog.class),
+				"test-key", "https://api.openai.com/v1");
+		var itinerary = new Studio.Selection(Studio.IdeaKind.story, "경주 여행", "여행", Studio.AudioMode.SILENT, stops);
+		var photo = new Studio.Photo("https://example.com/entrance.jpg", "https://example.com", "Archive", "CC0");
+		byte[] bytes = {1, 2, 3};
+
+		writer.generate("경주 전체를 보여주세요", itinerary,
+				() -> List.of(new ScriptGenerator.PhotoInput(stops.get(1), photo, bytes)));
+
+		var request = ArgumentCaptor.forClass(Prompt.class);
+		verify(model).call(request.capture());
+		var user = request.getValue().getUserMessage();
+		assertTrue(user.getText().contains("1. 경주월드 어뮤즈먼트"));
+		assertEquals(1, user.getMedia().size());
+		assertArrayEquals(bytes, user.getMedia().getFirst().getDataAsByteArray());
 	}
 
 	private static Studio.DraftCut at(String place) {

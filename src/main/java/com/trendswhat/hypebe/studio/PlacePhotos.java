@@ -64,7 +64,7 @@ class PlacePhotos {
 		return new Studio.Photo(image, source, credit, "공공누리 제1유형", TOUR_LICENSE, null, null);
 	}
 
-	private List<Studio.Photo> snapshot(String place) {
+	List<Studio.Photo> snapshot(String place) {
 		var matches = snapshotMatches(normalized(place), "");
 		var exact = matches.size() == 1 ? matches.getFirst() : List.<Studio.Photo>of();
 		var parts = place.strip().split("\\s+", 2);

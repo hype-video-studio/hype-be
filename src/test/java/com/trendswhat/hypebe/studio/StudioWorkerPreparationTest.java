@@ -34,7 +34,7 @@ class StudioWorkerPreparationTest {
 		when(writer.available()).thenReturn(true);
 		when(providers.script(job.scriptProvider())).thenReturn(writer);
 		when(jobs.beginScriptSubmission(job)).thenReturn(true);
-		when(writer.generate(job.prompt(), job.selection()))
+		when(writer.generate(eq(job.prompt()), eq(job.selection()), any()))
 				.thenReturn(new Studio.Draft("서울 여행", null, List.of(cut, cut, cut)));
 		when(jobs.checkpointScript(eq(job), any())).thenReturn(true);
 		when(references.resolve(eq(job.id()), any(), any())).thenAnswer(call -> {

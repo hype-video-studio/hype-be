@@ -15,6 +15,10 @@ import java.util.function.Predicate;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 import org.springframework.stereotype.Component;
@@ -39,6 +43,36 @@ class StudioReferences {
 		this.files = files;
 		this.json = json;
 		this.images = images;
+	}
+
+	List<ScriptGenerator.PhotoInput> storyboardPhotos(UUID flow, List<String> itinerary) {
+		if (itinerary.isEmpty()) return List.of();
+		var lookups = itinerary.stream().distinct().limit(Studio.MAX_CUTS)
+				.<Callable<ScriptGenerator.PhotoInput>>map(place -> () -> storyboardPhoto(flow, place)).toList();
+		var executor = Executors.newVirtualThreadPerTaskExecutor();
+		try {
+			var pending = executor.invokeAll(lookups, 4, TimeUnit.SECONDS);
+			var hashes = new HashSet<String>();
+			return pending.stream().filter(task -> task.state() == Future.State.SUCCESS)
+					.map(Future::resultNow).filter(java.util.Objects::nonNull)
+					.filter(input -> hashes.add(input.photo().contentHash())).toList();
+		} catch (InterruptedException interrupted) {
+			Thread.currentThread().interrupt();
+			throw new IllegalStateException("Storyboard preparation was interrupted", interrupted);
+		} finally {
+			executor.shutdownNow();
+		}
+	}
+
+	private ScriptGenerator.PhotoInput storyboardPhoto(UUID flow, String place) throws IOException {
+		for (var photo : places.snapshot(place).stream().limit(2).toList()) {
+			if (photo.origin() != null || !files.savePhoto(flow, photo)) continue;
+			var hash = files.photoFingerprint(flow, 0, photo);
+			if (hash != null) {
+				return new ScriptGenerator.PhotoInput(place, photo.withHash(hash), files.storyboardPhoto(flow, photo));
+			}
+		}
+		return null;
 	}
 
 	Studio.Script resolve(UUID flow, Studio.Script script) {

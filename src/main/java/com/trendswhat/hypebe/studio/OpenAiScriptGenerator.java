@@ -2,13 +2,17 @@ package com.trendswhat.hypebe.studio;
 
 import java.net.URI;
 import java.util.List;
+import java.util.function.Supplier;
 
 import com.trendswhat.hypebe.flow.service.CityPromotionCatalog;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.content.Media;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.stereotype.Component;
+import org.springframework.util.MimeTypeUtils;
 import tools.jackson.databind.ObjectMapper;
 
 @Component
@@ -38,22 +42,37 @@ class OpenAiScriptGenerator implements ScriptGenerator {
 
 	@Override
 	public Studio.Draft generate(String topic, Studio.Selection selection) {
+		return generate(topic, selection, List::of);
+	}
+
+	@Override
+	public Studio.Draft generate(String topic, Studio.Selection selection, Supplier<List<PhotoInput>> referencePhotos) {
 		if (!available) throw new IllegalStateException("The OpenAI script provider is unavailable");
 		var stops = selection.itinerary().isEmpty()
 				? cityPromotions.placesFor(topic, selection.kind().name()) : selection.itinerary();
-		var draft = requestDraft(topic, selection, stops, false);
+		var photos = stops.isEmpty() ? List.<PhotoInput>of() : referencePhotos.get();
+		var draft = requestDraft(topic, selection, stops, photos, false);
 		if (stops.isEmpty() || coversRoute(draft, stops)) return draft;
-		draft = requestDraft(topic, selection, stops, true);
+		draft = requestDraft(topic, selection, stops, photos, true);
 		if (!coversRoute(draft, stops)) throw new IllegalArgumentException("The city overview missed verified places");
 		return draft;
 	}
 
-	private Studio.Draft requestDraft(String topic, Studio.Selection selection, List<String> stops, boolean retry) {
-		var input = "Topic:\n" + topic + "\nSelected idea:\n" + json.writeValueAsString(selection);
+	private Studio.Draft requestDraft(String topic, Studio.Selection selection, List<String> stops, List<PhotoInput> photos,
+			boolean retry) {
+		var input = new StringBuilder("Topic:\n").append(topic).append("\nSelected idea:\n").append(json.writeValueAsString(selection));
 		if (!stops.isEmpty()) {
-			input += "\nVerified city itinerary, whose order and exact place names are required:\n" + json.writeValueAsString(stops);
-			if (retry) input += "\nThe previous draft missed a required stop. Check each stop against the cuts before returning.";
+			input.append("\nVerified city itinerary, whose order and exact place names are required:\n").append(json.writeValueAsString(stops));
+			if (retry) input.append("\nThe previous draft missed a required stop. Check each stop against the cuts before returning.");
 		}
+		if (!photos.isEmpty()) {
+			input.append("\nSelected reference photos, in attachment order:\n");
+			for (int index = 0; index < photos.size(); index++) {
+				input.append(index + 1).append(". ").append(photos.get(index).place()).append('\n');
+			}
+		}
+		var images = photos.stream().map(photo -> new Media(MimeTypeUtils.IMAGE_JPEG, new ByteArrayResource(photo.jpeg())))
+				.toArray(Media[]::new);
 		var result = chat.prompt()
 				.system("""
 						Write a Korean 30-second travel film storyboard that can be made by animating real landmark photos.
@@ -80,12 +99,18 @@ class OpenAiScriptGenerator implements ScriptGenerator {
 						and an English motion prompt under 450 characters. Verify that the place, scene and motion all depict the same
 						landmark and framing. Set continuePrevious only when the shot must continue the preceding camera or subject motion.
 
+						When a stop has an attached reference photo, write its title, scene and motion only from visibly depicted subjects.
+						Use one cut per pictured stop unless a continuous movement needs two cuts of the same photo. In that case mark the
+						second cut continuePrevious. Preserve the pictured viewing angle and use central features suitable for a vertical crop.
+						Known attractions, architectural details and landscapes outside the pictured scene cannot appear in that cut.
+						If a stop has no attached reference, describe the landmark at a general scale without promising a specific view.
+
 						For VOCAL, give an English musicStyle and one short original Korean lyric per cut.
 						For INSTRUMENTAL, give an English musicStyle with empty lyrics. For SILENT, leave musicStyle and lyrics empty.
 						""")
-				.user(input)
+				.user(user -> user.text(input.toString()).media(images))
 				.call().responseEntity(Studio.Draft.class);
-		log.info("OpenAI storyboard generated with model {}", result.response().getMetadata().getModel());
+		log.info("OpenAI storyboard generated with model {} and {} reference photos", result.response().getMetadata().getModel(), photos.size());
 		return result.entity();
 	}
 

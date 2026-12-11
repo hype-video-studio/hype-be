@@ -109,16 +109,7 @@ class StudioFiles {
 				download(photo.url(), temporary, MAX_PHOTO_BYTES);
 				var source = ImageIO.read(temporary.toFile());
 				if (source == null || source.getWidth() < 240 || source.getHeight() < 240) return false;
-				double scale = Math.min(1.0, 1600.0 / Math.max(source.getWidth(), source.getHeight()));
-				var jpg = new BufferedImage((int) (source.getWidth() * scale),
-						(int) (source.getHeight() * scale), BufferedImage.TYPE_INT_RGB);
-				var graphics = jpg.createGraphics();
-				try {
-					graphics.drawImage(source, 0, 0, jpg.getWidth(), jpg.getHeight(), Color.BLACK, null);
-				} finally {
-					graphics.dispose();
-				}
-				if (!ImageIO.write(jpg, "jpg", temporary.toFile())) return false;
+				if (!ImageIO.write(fitReference(source, 1600), "jpg", temporary.toFile())) return false;
 				if (photo.contentHash() != null && !photo.contentHash().equals(fingerprint(temporary))) return false;
 				Files.move(temporary, destination, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
 				return true;
@@ -145,16 +136,7 @@ class StudioFiles {
 			writeBounded(input, staged, MAX_PHOTO_BYTES);
 			var image = readLocalPhoto(staged);
 			var jpeg = work.resolve("reference.jpg");
-			double scale = Math.min(1.0, 1600.0 / Math.max(image.getWidth(), image.getHeight()));
-			var rgb = new BufferedImage((int) (image.getWidth() * scale),
-					(int) (image.getHeight() * scale), BufferedImage.TYPE_INT_RGB);
-			var graphics = rgb.createGraphics();
-			try {
-				graphics.drawImage(image, 0, 0, rgb.getWidth(), rgb.getHeight(), Color.BLACK, null);
-			} finally {
-				graphics.dispose();
-			}
-			if (!ImageIO.write(rgb, "jpg", jpeg.toFile())) throw new IOException("JPEG encoder is unavailable");
+			if (!ImageIO.write(fitReference(image, 1600), "jpg", jpeg.toFile())) throw new IOException("JPEG encoder is unavailable");
 			var hash = fingerprint(jpeg);
 			var photo = Studio.Photo.local(origin, inputKey == null ? hash : inputKey, hash);
 			Files.move(jpeg, cachedPhoto(flow, photo), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
@@ -162,6 +144,27 @@ class StudioFiles {
 		} finally {
 			clear(work);
 		}
+	}
+
+	byte[] storyboardPhoto(UUID flow, Studio.Photo photo) throws IOException {
+		var jpg = fitReference(readLocalPhoto(cachedPhoto(flow, photo), 1), 512);
+		try (var bytes = new ByteArrayOutputStream()) {
+			if (!ImageIO.write(jpg, "jpg", bytes)) throw new IOException("JPEG encoder is unavailable");
+			return bytes.toByteArray();
+		}
+	}
+
+	private static BufferedImage fitReference(BufferedImage source, int longestSide) {
+		double scale = Math.min(1.0, (double) longestSide / Math.max(source.getWidth(), source.getHeight()));
+		var rgb = new BufferedImage(Math.max(1, (int) (source.getWidth() * scale)),
+				Math.max(1, (int) (source.getHeight() * scale)), BufferedImage.TYPE_INT_RGB);
+		var graphics = rgb.createGraphics();
+		try {
+			graphics.drawImage(source, 0, 0, rgb.getWidth(), rgb.getHeight(), Color.BLACK, null);
+		} finally {
+			graphics.dispose();
+		}
+		return rgb;
 	}
 
 	String videoFirstFrame(UUID flow, Studio.Photo photo) throws IOException {

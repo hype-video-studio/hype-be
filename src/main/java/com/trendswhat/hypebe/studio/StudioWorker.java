@@ -3,6 +3,7 @@ package com.trendswhat.hypebe.studio;
 import java.io.IOException;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 
 import org.slf4j.Logger;
@@ -69,7 +70,12 @@ class StudioWorker {
 	private Studio.Script writeDraft(Studio.Job job) {
 		var writer = providers.script(job.scriptProvider());
 		if (writer == null || !writer.available()) throw new IllegalStateException("Script provider unavailable");
-		var draft = writer.generate(job.prompt(), job.selection());
+		var sourcePhotos = new HashMap<String, Studio.Photo>();
+		var draft = writer.generate(job.prompt(), job.selection(), () -> {
+			var inputs = references.storyboardPhotos(job.id(), job.selection().itinerary());
+			for (var input : inputs) sourcePhotos.put(input.place(), input.photo());
+			return inputs;
+		});
 		if (draft == null || draft.cuts() == null || draft.cuts().size() < Studio.MIN_CUTS || draft.cuts().size() > Studio.MAX_CUTS) {
 			throw new IllegalArgumentException("Expected three to eight scenes");
 		}
@@ -79,9 +85,10 @@ class StudioWorker {
 		for (var proposed : draft.cuts()) {
 			int index = cuts.size();
 			int end = start + durations.get(index);
-			cuts.add(new Studio.Cut(text(proposed.title(), 60), text(proposed.place(), 100), text(proposed.scene(), 350),
+			var place = text(proposed.place(), 100);
+			cuts.add(new Studio.Cut(text(proposed.title(), 60), place, text(proposed.scene(), 350),
 					text(proposed.motion(), 550), job.selection().audioMode() == Studio.AudioMode.VOCAL ? optionalText(proposed.lyric(), 100) : null,
-					null, start, end, index > 0 && Boolean.TRUE.equals(proposed.continuePrevious()), optionalText(proposed.placeEnglish(), 90)));
+					sourcePhotos.remove(place), start, end, index > 0 && Boolean.TRUE.equals(proposed.continuePrevious()), optionalText(proposed.placeEnglish(), 90)));
 			start = end;
 		}
 		var destination = draft.destination();
