@@ -159,6 +159,21 @@ class StudioRedoTest {
 	}
 
 	@Test
+	void refusesAnApprovalOfAnOlderVideoQuote() {
+		var draft = job(List.of(), Studio.Status.REVIEW, null, null, List.of());
+		when(jobs.find(flow, 42L)).thenReturn(Optional.of(draft));
+		when(media.estimateUsd(30)).thenReturn(new java.math.BigDecimal("1.50"), new java.math.BigDecimal("1.60"));
+
+		var first = controller.view(flow, user);
+		assertEquals(AgnesVideoGenerator.ID, first.videoPlan().provider());
+		assertEquals(30, first.videoPlan().newWork().seconds());
+		var failure = assertThrows(ResponseStatusException.class, () -> controller.createVideo(flow, user,
+				new StudioController.VideoRequest(true, first.videoRevision())));
+		assertEquals(HttpStatus.CONFLICT, failure.getStatusCode());
+		verify(jobs, never()).requestVideo(any(), anyLong(), anyList());
+	}
+
+	@Test
 	void retryingAnUnpublishedFailureUsesTheNewProviderPlan() {
 		var failedAssets = existing("previous-provider");
 		var failed = job(failedAssets, Studio.Status.VIDEO_FAILED, null, null, List.of());

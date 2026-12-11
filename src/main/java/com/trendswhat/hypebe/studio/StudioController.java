@@ -607,13 +607,14 @@ class StudioController {
 					media == null ? null : media.maximumSeconds(), media == null ? null : media.maximumReferences(),
 					continuityBreaks(job.script(), segments),
 					Studio.VideoWork.of(submitted.stream().filter(asset -> asset.status() == Studio.AssetStatus.WAITING
-							|| asset.status() == Studio.AssetStatus.FAILED).map(Studio.Asset::segment).toList(), media));
+							|| asset.status() == Studio.AssetStatus.FAILED).map(Studio.Asset::segment).toList(), media),
+					submitted.getFirst().provider());
 		} else if (media != null && job.script() != null && job.script().cuts().stream().noneMatch(cut -> cut.photo() == null)) {
 			try {
 				var segments = SegmentPlanner.plan(job.script().cuts(), media.minimumSeconds(), media.maximumSeconds(),
 						media.maximumReferences(), media.reusesImageReferences());
 				plan = new Studio.VideoPlan(segments, List.of(), List.of(), 0, media.maximumSeconds(),
-						media.maximumReferences(), continuityBreaks(job.script(), segments), Studio.VideoWork.of(segments, media));
+						media.maximumReferences(), continuityBreaks(job.script(), segments), Studio.VideoWork.of(segments, media), media.id());
 			} catch (IllegalArgumentException ignored) {
 				// The selected model cannot cover this timeline with its current limits.
 			}
@@ -622,9 +623,10 @@ class StudioController {
 		var videoId = submitted.isEmpty() ? media == null ? "" : media.id() : submitted.getFirst().provider();
 		var musicId = job.assets().stream().filter(asset -> asset.segment() == null).findFirst()
 				.map(Studio.Asset::provider).orElse(music == null ? "" : music.id());
-		String revision = job.script() == null ? null : Studio.digest(("%s\n%s\n%s\n%s\n%s\n%s".formatted(
+		String revision = job.script() == null ? null : Studio.digest(("%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s".formatted(
 				job.scriptRevision(), job.selection().audioMode(), job.audioUpload(), videoId, musicId,
-				plan == null ? "" : plan.segments())).getBytes(StandardCharsets.UTF_8));
+				plan == null ? "" : plan.segments(), plan == null ? "" : plan.plannedSubmissions(),
+				plan == null ? "" : plan.newWork())).getBytes(StandardCharsets.UTF_8));
 		return job.view(plan, revision, renders(job), media != null && media.canUseLocalPhotos());
 	}
 

@@ -9,6 +9,7 @@ import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.IntStream;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.validation.constraints.Min;
@@ -174,7 +175,15 @@ final class Studio {
 	}
 
 	record VideoPlan(List<Segment> segments, List<AssetStatus> segmentStatuses, List<Integer> segmentProgress, int readySegments,
-			Integer maximumSeconds, Integer maximumReferences, List<Integer> continuityBreaks, VideoWork newWork) {}
+			Integer maximumSeconds, Integer maximumReferences, List<Integer> continuityBreaks, VideoWork newWork,
+			String provider) {
+		List<Segment> plannedSubmissions() {
+			if (segmentStatuses.isEmpty()) return segments;
+			return IntStream.range(0, segments.size())
+					.filter(index -> segmentStatuses.get(index) == AssetStatus.WAITING || segmentStatuses.get(index) == AssetStatus.FAILED)
+					.mapToObj(segments::get).toList();
+		}
+	}
 
 	record View(String prompt, Status status, Selection selection, Script script, String scriptRevision,
 			String videoRevision, boolean scriptEditable, VideoPlan videoPlan,
