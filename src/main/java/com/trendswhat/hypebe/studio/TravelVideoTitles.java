@@ -99,10 +99,12 @@ final class TravelVideoTitles {
 		var ending = "gte(t," + (Studio.TOTAL_SECONDS - ENDING_SECONDS) + ")";
 		var titleTiming = "lt(n," + OPENING_END_FRAME + ")+" + ending;
 		var destination = script.destination();
-		var title = lines(destination == null ? script.title() : destination.name(), 60);
+		var titleText = normalized(destination == null ? script.title() : destination.name());
+		int titleSize = titleSize(titleText);
+		var title = lines(titleText, titleSize);
 		var english = lines(destination == null ? null : Objects.toString(destination.english(), "").toUpperCase(Locale.ROOT), 25);
-		int height = title.size() * 68 + english.size() * 33;
-		int y = appendLines(title, 60, CENTER, "(h-" + height + ")/2", titleTiming, TextStyle.LIGHT);
+		int height = title.size() * (titleSize + 8) + english.size() * 33;
+		int y = appendLines(title, titleSize, CENTER, "(h-" + height + ")/2", titleTiming, TextStyle.LIGHT);
 		appendLines(english, 25, CENTER, "(h-" + height + ")/2+" + y, titleTiming, TextStyle.LIGHT);
 
 		if (!credits.isEmpty()) {
@@ -159,8 +161,19 @@ final class TravelVideoTitles {
 		}
 	}
 
+	private static String normalized(String value) {
+		return Objects.toString(value, "").replaceAll("[\\p{Z}\\s\\p{Cc}]+", " ").strip();
+	}
+
+	private int titleSize(String text) {
+		var large = font.deriveFont(60.0f);
+		double widest = java.util.Arrays.stream(text.split(" "))
+				.mapToDouble(word -> large.getStringBounds(word, FONT_CONTEXT).getWidth()).max().orElse(0);
+		return Math.clamp((int) Math.floor(60 * MAX_LINE_WIDTH / Math.max(widest, MAX_LINE_WIDTH)), 26, 60);
+	}
+
 	private List<String> lines(String value, int size) {
-		var text = Objects.toString(value, "").replaceAll("[\\p{Z}\\s\\p{Cc}]+", " ").strip();
+		var text = normalized(value);
 		if (text.isEmpty()) return List.of();
 		var attributed = new AttributedString(text);
 		attributed.addAttribute(TextAttribute.FONT, font.deriveFont((float) size));
@@ -169,7 +182,17 @@ final class TravelVideoTitles {
 		while (measurer.getPosition() < text.length()) {
 			int start = measurer.getPosition();
 			measurer.nextLayout(MAX_LINE_WIDTH);
-			lines.add(text.substring(start, measurer.getPosition()).strip());
+			int end = measurer.getPosition();
+			if (end < text.length() && text.charAt(end) != ' ' && text.charAt(end - 1) != ' ') {
+				int boundary = text.lastIndexOf(' ', end - 1);
+				if (boundary > start) {
+					end = boundary;
+					measurer.setPosition(boundary + 1);
+				}
+			}
+			if (end < text.length() && text.charAt(end) == ' ') measurer.setPosition(end + 1);
+			var line = text.substring(start, end).strip();
+			if (!line.isEmpty()) lines.add(line);
 		}
 		return lines;
 	}

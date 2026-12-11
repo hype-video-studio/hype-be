@@ -2,6 +2,7 @@ package com.trendswhat.hypebe.studio;
 
 import java.awt.Font;
 import java.awt.Color;
+import java.awt.geom.AffineTransform;
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -69,5 +70,19 @@ class TravelVideoTitlesTest {
 		assertThat(Files.readString(work.resolve("title-1.txt"))).isEqualTo("기존 프로젝트");
 		assertThat(layout.filters()).doesNotContain("boxcolor");
 		assertThat(layout.metadata()).isEmpty();
+	}
+
+	@Test
+	void wrapsAKoreanTitleBetweenWords() throws Exception {
+		var title = "서울, 마당에서 마당으로";
+		var script = new Studio.Script(title, null,
+				List.of(new Studio.Cut("장면", "문묘", "", "", null, null, 0, 30, false)));
+		var font = new Font(Font.MONOSPACED, Font.PLAIN, 24)
+				.deriveFont(AffineTransform.getScaleInstance(1.6, 1));
+
+		TravelVideoTitles.prepare(work, font, script, photo -> null);
+
+		assertThat(Files.readString(work.resolve("title-1.txt"))).isEqualTo("서울, 마당에서");
+		assertThat(Files.readString(work.resolve("title-2.txt"))).isEqualTo("마당으로");
 	}
 }

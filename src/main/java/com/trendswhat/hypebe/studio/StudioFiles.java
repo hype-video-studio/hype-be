@@ -517,7 +517,7 @@ class StudioFiles {
 		var picture = renderEditorPicture(flow, clean == null ? original : clean, edit, assets);
 		if (clean == null) return picture;
 		var spans = StudioTimeline.sourceSpans(edit.clips(), StudioTimeline.sourceCuts(version));
-		var id = Studio.digest(("editor-titles-v1\n" + picture.getFileName() + "\n" + version.script() + "\n" + spans)
+		var id = Studio.digest(("editor-titles-v2\n" + picture.getFileName() + "\n" + version.script() + "\n" + spans)
 				.getBytes(StandardCharsets.UTF_8));
 		var output = editorPicture(flow, id);
 		if (Files.isRegularFile(output)) return output;
