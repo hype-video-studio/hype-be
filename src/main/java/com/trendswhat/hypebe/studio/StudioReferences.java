@@ -57,6 +57,10 @@ class StudioReferences {
 		for (int index = 0; index < cuts.size(); index++) {
 			var cut = cuts.get(index);
 			if (cut.photo() != null) {
+				if (index > 0 && cut.continuesFrom(cuts.get(index - 1))) {
+					cuts.set(index, cut.withPhoto(cuts.get(index - 1).photo()));
+					continue;
+				}
 				if (!Files.isRegularFile(files.photo(flow, index, cut.photo()))) files.savePhoto(flow, cut.photo());
 				var found = reserve(flow, index, cut.photo(), urls, fingerprints);
 				cuts.set(index, cut.withPhoto(found));
@@ -66,6 +70,12 @@ class StudioReferences {
 		for (int index = 0; index < cuts.size(); index++) {
 			var cut = cuts.get(index);
 			if (cut.photo() != null) continue;
+			var shared = precedingPhoto(cuts, index);
+			if (shared != null) {
+				cuts.set(index, cut.withPhoto(shared));
+				if (!saveProgress.test(script.withCuts(List.copyOf(cuts)))) return Optional.empty();
+				continue;
+			}
 			var key = cut.place().replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
 			var candidates = options.computeIfAbsent(key, ignored -> places.candidates(cut.place()).iterator());
 			while (candidates.hasNext()) {
@@ -85,9 +95,12 @@ class StudioReferences {
 			for (int index = 0; index < cuts.size(); index++) {
 				var cut = cuts.get(index);
 				if (cut.photo() != null) continue;
-				var generated = generate(flow, index, cut);
-				if (generated == null) break;
-				var accepted = reserve(flow, index, generated, urls, fingerprints);
+				var accepted = precedingPhoto(cuts, index);
+				if (accepted == null) {
+					var generated = generate(flow, index, cut);
+					if (generated == null) break;
+					accepted = reserve(flow, index, generated, urls, fingerprints);
+				}
 				if (accepted != null) {
 					cuts.set(index, cut.withPhoto(accepted));
 					if (!saveProgress.test(script.withCuts(List.copyOf(cuts)))) {
@@ -97,6 +110,12 @@ class StudioReferences {
 			}
 		}
 		return Optional.of(script.withCuts(List.copyOf(cuts)));
+	}
+
+	private static Studio.Photo precedingPhoto(List<Studio.Cut> cuts, int index) {
+		if (index == 0) return null;
+		var previous = cuts.get(index - 1);
+		return cuts.get(index).continuesMotionFrom(previous) ? previous.photo() : null;
 	}
 
 	private Studio.Photo generate(UUID flow, int index, Studio.Cut cut) {
@@ -160,7 +179,9 @@ class StudioReferences {
 		var urls = new HashSet<String>();
 		var fingerprints = new HashSet<String>();
 		for (int index = 0; index < script.cuts().size(); index++) {
-			var photo = script.cuts().get(index).photo();
+			var cut = script.cuts().get(index);
+			if (index > 0 && cut.continuesFrom(script.cuts().get(index - 1))) continue;
+			var photo = cut.photo();
 			if (photo == null || reserve(flow, index, photo, urls, fingerprints) == null) return false;
 		}
 		return true;

@@ -34,7 +34,7 @@ class StudioRedoTest {
 	private final Studio.Selection selection = new Studio.Selection(Studio.IdeaKind.story, "서울", "여행", Studio.AudioMode.SILENT);
 	private final Studio.Script script = new Studio.Script("서울", null, IntStream.range(0, 3).mapToObj(index ->
 			new Studio.Cut("컷 " + index, "서울", "장면", "움직임", null,
-					new Studio.Photo("https://example.com/" + index, "https://example.com", "사진", "CC0"),
+					new Studio.Photo("https://example.com/" + (index == 1 ? 0 : index), "https://example.com", "사진", "CC0"),
 					index * 10, (index + 1) * 10, index == 1)).toList());
 	@TempDir Path temp;
 	private StudioController controller;
@@ -101,9 +101,21 @@ class StudioRedoTest {
 		assertEquals(List.of(WAITING, WAITING, READY), view.videoPlan().segmentStatuses());
 		assertEquals(replaces, view.renders().replacedSegments());
 		assertEquals(published, view.renders().published());
+		assertEquals(20, view.renders().plan().clips().get(1).work().seconds());
+		assertEquals(20, view.videoPlan().newWork().seconds());
 
 		assertEquals(HttpStatus.ACCEPTED, controller.redo(flow, user, request).getStatusCode());
 		verify(jobs, times(1)).requestReplacement(eq(original), eq(42L), eq(attempt), any(), eq(pendingAssets), eq(replaces));
+	}
+
+	@Test
+	void anIndependentCutExposesOnlyItsOwnRegenerationDuration() {
+		var base = new Studio.Version(null, true, selection, script, existing(AgnesVideoGenerator.ID), null, List.of());
+		var choice = StudioRedo.clips(base, media).getLast();
+		assertEquals(List.of(2), choice.segments());
+		assertEquals(List.of(2), choice.cuts());
+		assertEquals(10, choice.work().seconds());
+		assertNull(choice.work().estimatedUsd());
 	}
 
 	@Test

@@ -1,8 +1,11 @@
 package com.trendswhat.hypebe.studio;
 
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
@@ -100,6 +103,15 @@ final class Studio {
 		Cut withPhoto(Photo source) {
 			return new Cut(title, place, scene, motion, lyric, source, startSecond, endSecond, continuePrevious, placeEnglish);
 		}
+
+		boolean continuesMotionFrom(Cut previous) {
+			return continuePrevious && place.equals(previous.place());
+		}
+
+		boolean continuesFrom(Cut previous) {
+			return continuesMotionFrom(previous) && photo != null && previous.photo() != null
+					&& photo.url().equals(previous.photo().url());
+		}
 	}
 
 	record Shot(int cutIndex, int startSecond, int endSecond) {}
@@ -112,6 +124,20 @@ final class Studio {
 			@JsonInclude(JsonInclude.Include.NON_NULL) Destination destination) {
 		Script(String title, String musicStyle, List<Cut> cuts) {
 			this(title, musicStyle, cuts, null);
+		}
+
+		Script clearDisconnectedPhotoReuse() {
+			var used = new HashSet<String>();
+			var checked = new ArrayList<Cut>(cuts.size());
+			for (var cut : cuts) {
+				var photo = cut.photo();
+				if (photo != null && !used.add(photo.url())
+						&& (checked.isEmpty() || !cut.continuesFrom(checked.getLast()))) {
+					cut = cut.withPhoto(null);
+				}
+				checked.add(cut);
+			}
+			return withCuts(List.copyOf(checked));
 		}
 
 		Script withCuts(List<Cut> updated) {
@@ -140,8 +166,15 @@ final class Studio {
 		}
 	}
 
+	record VideoWork(int seconds, @JsonInclude(JsonInclude.Include.NON_NULL) BigDecimal estimatedUsd) {
+		static VideoWork of(List<Segment> segments, MediaGenerator model) {
+			int seconds = segments.stream().mapToInt(Segment::renderSeconds).sum();
+			return seconds == 0 ? null : new VideoWork(seconds, model == null ? null : model.estimateUsd(seconds));
+		}
+	}
+
 	record VideoPlan(List<Segment> segments, List<AssetStatus> segmentStatuses, List<Integer> segmentProgress, int readySegments,
-			Integer maximumSeconds, Integer maximumReferences, List<Integer> continuityBreaks) {}
+			Integer maximumSeconds, Integer maximumReferences, List<Integer> continuityBreaks, VideoWork newWork) {}
 
 	record View(String prompt, Status status, Selection selection, Script script, String scriptRevision,
 			String videoRevision, boolean scriptEditable, VideoPlan videoPlan,
@@ -153,9 +186,9 @@ final class Studio {
 
 	record VersionView(UUID id, boolean legacy, List<Segment> segments, List<Integer> replacedSegments) {}
 
-	record RedoPlan(String provider, boolean available, Integer fullRequests, List<ClipRedo> clips) {}
+	record RedoPlan(String provider, boolean available, Integer fullRequests, VideoWork fullWork, List<ClipRedo> clips) {}
 
-	record ClipRedo(int index, List<Integer> segments, List<Integer> cuts) {}
+	record ClipRedo(int index, List<Integer> segments, List<Integer> cuts, VideoWork work) {}
 
 	record Version(UUID id, boolean legacy, Selection selection, Script script, List<Asset> assets,
 			String audioUpload, List<Integer> replacedSegments) {

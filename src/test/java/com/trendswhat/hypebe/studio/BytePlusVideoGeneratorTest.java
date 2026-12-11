@@ -13,6 +13,7 @@ import org.springframework.web.client.RestClient;
 import tools.jackson.databind.ObjectMapper;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.hamcrest.Matchers.containsString;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.*;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.*;
@@ -75,6 +76,26 @@ class BytePlusVideoGeneratorTest {
 				new Studio.Photo("https://example.com/other.jpg", "https://example.com", "Credit", "CC BY"), 3, 6, false);
 		var mixed = new Studio.Segment(0, 6, 6, List.of(new Studio.Shot(0, 0, 3), new Studio.Shot(1, 3, 6)));
 		assertThrows(MediaGenerator.Rejected.class, () -> adapter.submitSegment(flow, mixed, List.of(cut, other)));
+		remote.verify();
+	}
+
+	@Test
+	void keepsASharedReferenceAndEstimatesEachSecondOfTheActualRequestedClip() {
+		var following = new Studio.Cut("Follow-up", cut.place(), "Closer view", "Continue moving", null,
+				photo, 6, 12, true);
+		var grouped = new Studio.Segment(0, 12, 12, List.of(new Studio.Shot(0, 0, 6), new Studio.Shot(1, 6, 12)));
+		remote.expect(requestTo(TASKS))
+				.andExpect(jsonPath("$.duration").value(12))
+				.andExpect(jsonPath("$.content.length()").value(2))
+				.andExpect(jsonPath("$.content[0].text").value(containsString("without a jump cut")))
+				.andRespond(withSuccess("{\"id\":\"" + TICKET + "\"}", MediaType.APPLICATION_JSON));
+
+		assertEquals(TICKET, adapter.submitSegment(flow, grouped, List.of(cut, following)));
+		var shortWork = Studio.VideoWork.of(List.of(segment), adapter);
+		var fullWork = Studio.VideoWork.of(List.of(grouped), adapter);
+		assertEquals(0, shortWork.estimatedUsd().multiply(java.math.BigDecimal.TWO).compareTo(fullWork.estimatedUsd()));
+		assertEquals(12, fullWork.seconds());
+		assertEquals(0, fullWork.estimatedUsd().compareTo(new java.math.BigDecimal("0.61776")));
 		remote.verify();
 	}
 

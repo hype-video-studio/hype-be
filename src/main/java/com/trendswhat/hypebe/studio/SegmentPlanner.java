@@ -48,10 +48,14 @@ final class SegmentPlanner {
 				segments.add(segment);
 				segments.addAll(suffix.segments());
 				var boundary = boundaries[next];
+				int grouped = suffix.groupedIndependentCuts();
+				for (int second = start + 1; second < next; second++) {
+					if (boundaries[second] == Boundary.INDEPENDENT) grouped++;
+				}
 				var candidate = new Candidate(segments,
-						suffix.brokenLinks() + (boundary == Boundary.MOTION_LINK ? 1 : 0),
+						grouped,
 						suffix.splitCuts() + (boundary == Boundary.INSIDE_CUT ? 1 : 0),
-						suffix.samePlaceJoins() + (boundary == Boundary.SAME_PLACE ? 1 : 0));
+						suffix.brokenLinks() + (boundary == Boundary.MOTION_LINK ? 1 : 0));
 				if (best[start] == null || PREFERENCE.compare(candidate, best[start]) < 0) best[start] = candidate;
 			}
 		}
@@ -72,28 +76,26 @@ final class SegmentPlanner {
 
 	private static Boundary[] boundaries(List<Studio.Cut> cuts) {
 		var boundaries = new Boundary[Studio.TOTAL_SECONDS + 1];
-		Arrays.fill(boundaries, Boundary.TRANSITION);
+		Arrays.fill(boundaries, Boundary.INDEPENDENT);
 		for (int i = 0; i < cuts.size(); i++) {
 			var cut = cuts.get(i);
 			Arrays.fill(boundaries, cut.startSecond() + 1, cut.endSecond(), Boundary.INSIDE_CUT);
-			if (i + 1 < cuts.size()) {
-				var later = cuts.get(i + 1);
-				if (later.continuePrevious()) boundaries[cut.endSecond()] = Boundary.MOTION_LINK;
-				else if (cut.place().equals(later.place())) boundaries[cut.endSecond()] = Boundary.SAME_PLACE;
+			if (i + 1 < cuts.size() && cuts.get(i + 1).continuesFrom(cut)) {
+				boundaries[cut.endSecond()] = Boundary.MOTION_LINK;
 			}
 		}
 		return boundaries;
 	}
 
-	private enum Boundary { TRANSITION, MOTION_LINK, INSIDE_CUT, SAME_PLACE }
+	private enum Boundary { INDEPENDENT, MOTION_LINK, INSIDE_CUT }
 
-	private record Candidate(List<Studio.Segment> segments, int brokenLinks, int splitCuts, int samePlaceJoins) {}
+	private record Candidate(List<Studio.Segment> segments, int groupedIndependentCuts, int splitCuts, int brokenLinks) {}
 
 	private static final Comparator<Candidate> PREFERENCE = Comparator
-			.comparingInt((Candidate candidate) -> candidate.segments().size())
-			.thenComparingInt(Candidate::brokenLinks)
+			.comparingInt(Candidate::groupedIndependentCuts)
 			.thenComparingInt(Candidate::splitCuts)
-			.thenComparingInt(Candidate::samePlaceJoins);
+			.thenComparingInt(Candidate::brokenLinks)
+			.thenComparingInt(candidate -> candidate.segments().size());
 
 	private SegmentPlanner() {}
 }

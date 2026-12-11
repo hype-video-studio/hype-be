@@ -121,6 +121,7 @@ class StudioController {
 					? saved.photo() : null;
 			var lyric = job.selection().audioMode() == Studio.AudioMode.VOCAL ? optionalText(change.lyric()) : null;
 			boolean connected = index > 0 && Objects.requireNonNullElse(change.continuePrevious(), saved.continuePrevious());
+			if (connected && !saved.continuePrevious() && place.equals(cuts.getLast().place())) photo = null;
 			cuts.add(new Studio.Cut(change.title().strip(), place, change.scene().strip(), change.motion().strip(),
 					lyric, photo, saved.startSecond(), saved.endSecond(), connected,
 					place.equals(saved.place()) ? saved.placeEnglish() : null));
@@ -143,7 +144,7 @@ class StudioController {
 		}
 		Studio.Script script;
 		try {
-			script = job.script().reorder(edit.order());
+			script = job.script().reorder(edit.order()).clearDisconnectedPhotoReuse();
 		} catch (IllegalArgumentException invalid) {
 			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
 		}
@@ -458,8 +459,10 @@ class StudioController {
 			}
 		}
 		cuts.set(index, cuts.get(index).withPhoto(photo));
-		var script = job.script().withCuts(List.copyOf(cuts));
-		if (!jobs.updateScript(job, owner, script)) throw new ResponseStatusException(HttpStatus.CONFLICT);
+		var script = job.script().withCuts(List.copyOf(cuts)).clearDisconnectedPhotoReuse();
+		boolean pendingPhotos = script.cuts().stream().anyMatch(cut -> cut.photo() == null);
+		boolean saved = pendingPhotos ? jobs.updateScriptAndPrepare(job, owner, script) : jobs.updateScript(job, owner, script);
+		if (!saved) throw new ResponseStatusException(HttpStatus.CONFLICT);
 		return studioView(load(job.id(), owner));
 	}
 
@@ -584,7 +587,7 @@ class StudioController {
 		if (base != null && media != null && hasVersionPhotos(job.id(), base)) {
 			var full = StudioRedo.full(base, media);
 			plan = new Studio.RedoPlan(media.id(), media.available(), full.isEmpty() ? null : full.size(),
-					StudioRedo.clips(base, media));
+					Studio.VideoWork.of(full, media), StudioRedo.clips(base, media));
 		}
 		return new Studio.Renders(job.publishedRenderId(), job.renderId(), job.replacedSegments(),
 				versions.stream().map(Studio.Version::view).toList(), plan);
@@ -602,13 +605,15 @@ class StudioController {
 					submitted.stream().map(asset -> asset.status() == Studio.AssetStatus.READY ? Integer.valueOf(100) : asset.progress()).toList(),
 					ready,
 					media == null ? null : media.maximumSeconds(), media == null ? null : media.maximumReferences(),
-					continuityBreaks(job.script(), segments));
+					continuityBreaks(job.script(), segments),
+					Studio.VideoWork.of(submitted.stream().filter(asset -> asset.status() == Studio.AssetStatus.WAITING
+							|| asset.status() == Studio.AssetStatus.FAILED).map(Studio.Asset::segment).toList(), media));
 		} else if (media != null && job.script() != null && job.script().cuts().stream().noneMatch(cut -> cut.photo() == null)) {
 			try {
 				var segments = SegmentPlanner.plan(job.script().cuts(), media.minimumSeconds(), media.maximumSeconds(),
 						media.maximumReferences(), media.reusesImageReferences());
 				plan = new Studio.VideoPlan(segments, List.of(), List.of(), 0, media.maximumSeconds(),
-						media.maximumReferences(), continuityBreaks(job.script(), segments));
+						media.maximumReferences(), continuityBreaks(job.script(), segments), Studio.VideoWork.of(segments, media));
 			} catch (IllegalArgumentException ignored) {
 				// The selected model cannot cover this timeline with its current limits.
 			}
@@ -635,8 +640,7 @@ class StudioController {
 
 	private static List<Integer> continuityBreaks(Studio.Script script, List<Studio.Segment> segments) {
 		return segments.stream().skip(1).map(Studio.Segment::startSecond).filter(second ->
-				script.cuts().stream().anyMatch(cut -> cut.startSecond() == second && cut.continuePrevious()
-						|| cut.startSecond() < second && second < cut.endSecond())).toList();
+				StudioRedo.linkedAt(script.cuts(), second)).toList();
 	}
 
 	private static ResponseEntity<Resource> file(java.nio.file.Path path, MediaType type) {

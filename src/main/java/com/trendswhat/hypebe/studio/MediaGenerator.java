@@ -1,5 +1,6 @@
 package com.trendswhat.hypebe.studio;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
 
@@ -9,6 +10,7 @@ interface MediaGenerator extends GenerationProvider {
 	int maximumReferences();
 	default boolean reusesImageReferences() { return false; }
 	default boolean canUseLocalPhotos() { return true; }
+	default BigDecimal estimateUsd(int renderSeconds) { return null; }
 	String submitSegment(UUID flow, Studio.Segment segment, List<Studio.Cut> cuts);
 	class QueueFull extends RuntimeException {
 		private final int retryAfterSeconds;

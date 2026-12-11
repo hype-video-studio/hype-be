@@ -27,8 +27,8 @@ final class StudioRedo {
 		for (int index = 0; index < video.size(); index++) {
 			int first = index;
 			int last = index;
-			while (first > 0 && linked(cuts, video.get(first).segment().startSecond())) first--;
-			while (last + 1 < video.size() && linked(cuts, video.get(last).segment().endSecond())) last++;
+			while (first > 0 && linkedAt(cuts, video.get(first).segment().startSecond())) first--;
+			while (last + 1 < video.size() && linkedAt(cuts, video.get(last).segment().endSecond())) last++;
 			var segmentIndices = IntStream.rangeClosed(first, last).boxed().toList();
 			boolean compatible = true;
 			for (int i = 0; i < video.size(); i++) {
@@ -41,9 +41,10 @@ final class StudioRedo {
 				}
 			}
 			if (!compatible) continue;
-			var affectedCuts = segmentIndices.stream().flatMap(i -> video.get(i).segment().shots().stream())
+			var segments = segmentIndices.stream().map(i -> video.get(i).segment()).toList();
+			var affectedCuts = segments.stream().flatMap(segment -> segment.shots().stream())
 					.map(Studio.Shot::cutIndex).distinct().sorted().toList();
-			result.add(new Studio.ClipRedo(index, segmentIndices, affectedCuts));
+			result.add(new Studio.ClipRedo(index, segmentIndices, affectedCuts, Studio.VideoWork.of(segments, model)));
 		}
 		return List.copyOf(result);
 	}
@@ -56,8 +57,12 @@ final class StudioRedo {
 		return (model.reusesImageReferences() ? images.distinct() : images).count() <= model.maximumReferences();
 	}
 
-	private static boolean linked(List<Studio.Cut> cuts, int second) {
-		return cuts.stream().anyMatch(cut -> (cut.startSecond() < second && second < cut.endSecond())
-				|| (cut.startSecond() == second && cut.continuePrevious()));
+	static boolean linkedAt(List<Studio.Cut> cuts, int second) {
+		for (int i = 0; i < cuts.size(); i++) {
+			var cut = cuts.get(i);
+			if (cut.startSecond() < second && second < cut.endSecond()) return true;
+			if (cut.startSecond() == second) return i > 0 && cut.continuesFrom(cuts.get(i - 1));
+		}
+		return false;
 	}
 }

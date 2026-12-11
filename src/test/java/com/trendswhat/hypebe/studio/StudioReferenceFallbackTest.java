@@ -58,6 +58,31 @@ class StudioReferenceFallbackTest {
 		verify(images, never()).generate(second);
 	}
 
+	@Test
+	void sharesAPhotoOnlyForConsecutiveMotionAtTheSamePlaceAndReleasesItAfterReordering() throws Exception {
+		var flow = UUID.randomUUID();
+		var files = spy(new StudioFiles());
+		ReflectionTestUtils.setField(files, "root", temp);
+		var places = mock(PlacePhotos.class);
+		var images = mock(ReferenceImageGenerator.class);
+		var anchor = files.saveLocalPhoto(flow, StudioPhotoLinksTest.sample(300, 400), Studio.PhotoOrigin.UPLOAD, null);
+		var another = new Studio.Photo("https://example.org/other.jpg", "https://example.org", "Official", "CC0");
+		var first = cut("첨성대", 0, anchor);
+		var linked = new Studio.Cut("접근", "첨성대", "가까운 정면", "카메라 전진", null, null, 10, 20, true);
+		var separate = cut("첨성대", 20, null);
+		when(places.candidates("첨성대")).thenAnswer(call -> Stream.of(another));
+		doReturn(true).when(files).savePhoto(flow, another);
+		doReturn("other-fingerprint").when(files).photoFingerprint(eq(flow), eq(2), argThat(p -> another.url().equals(p.url())));
+
+		var references = new StudioReferences(places, files, new ObjectMapper(), images);
+		var prepared = references.resolve(flow, new Studio.Script("경주", null, List.of(first, linked, separate)));
+		assertEquals(anchor, prepared.cuts().get(1).photo());
+		assertEquals(another.url(), prepared.cuts().getLast().photo().url());
+		assertTrue(references.complete(flow, prepared));
+		var moved = prepared.reorder(List.of(0, 2, 1)).clearDisconnectedPhotoReuse();
+		assertNull(moved.cuts().getLast().photo());
+	}
+
 	private static Studio.Cut cut(String place, int start, Studio.Photo photo) {
 		return new Studio.Cut(place, place, "산책길", "Static framing", null, photo, start, start + 10, false);
 	}

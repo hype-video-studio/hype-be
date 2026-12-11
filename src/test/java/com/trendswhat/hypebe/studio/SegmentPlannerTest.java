@@ -10,11 +10,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SegmentPlannerTest {
 	@Test
-	void coversEightCutsInThreeAgnesRequests() {
+	void keepsIndependentAgnesCutsSeparateExceptWhenTheyAreTooShort() {
 		var cuts = cuts(3, 3, 4, 4, 4, 4, 4, 4);
 		var segments = SegmentPlanner.plan(cuts, 4, 12, 5, true);
-		assertEquals(List.of(10, 12, 8), segments.stream().map(Studio.Segment::seconds).toList());
-		assertEquals(List.of(3, 3, 2), segments.stream().map(segment -> segment.shots().size()).toList());
+		assertEquals(List.of(6, 4, 4, 4, 4, 4, 4), segments.stream().map(Studio.Segment::seconds).toList());
+		assertEquals(List.of(2, 1, 1, 1, 1, 1, 1), segments.stream().map(segment -> segment.shots().size()).toList());
 		assertEquals(30, segments.stream().mapToInt(Studio.Segment::seconds).sum());
 		assertEquals(8, segments.stream().flatMap(segment -> segment.shots().stream())
 				.map(Studio.Shot::cutIndex).distinct().count());
@@ -34,6 +34,10 @@ class SegmentPlannerTest {
 	@Test
 	void usesTwoRequestsWhenTheSelectedProviderAllows15Seconds() {
 		var cuts = cuts(4, 5, 6, 4, 5, 6);
+		continueWithPhoto(cuts, 1, 0, true);
+		continueWithPhoto(cuts, 2, 0, true);
+		continueWithPhoto(cuts, 4, 3, true);
+		continueWithPhoto(cuts, 5, 3, true);
 		var segments = SegmentPlanner.plan(cuts, 4, 15, 5, true);
 		assertEquals(List.of(15, 15), segments.stream().map(Studio.Segment::renderSeconds).toList());
 		assertEquals(List.of(3, 3), segments.stream().map(segment -> segment.shots().size()).toList());
@@ -44,29 +48,46 @@ class SegmentPlannerTest {
 	}
 
 	@Test
-	void movesTheRequestBoundaryToKeepLinkedShotsTogetherWithoutAnExtraRequest() {
-		var cuts = cuts(3, 3, 4, 4, 4, 4, 4, 4);
-		var next = cuts.get(3);
-		cuts.set(3, new Studio.Cut(next.title(), next.place(), next.scene(), next.motion(), next.lyric(),
-				next.photo(), next.startSecond(), next.endSecond(), true));
+	void groupsLinkedShotsWithoutAddingAnIndependentShotThatSharesTheSamePhoto() {
+		var cuts = cuts(6, 6, 6, 6, 6);
+		continueWithPhoto(cuts, 1, 0, true);
+		continueWithPhoto(cuts, 2, 0, false);
 		var segments = SegmentPlanner.plan(cuts, 4, 12, 5, true);
-		assertEquals(List.of(6, 12, 12), segments.stream().map(Studio.Segment::seconds).toList());
-		var linked = segments.get(1);
-		assertEquals(List.of(2, 3, 4), linked.shots().stream().map(Studio.Shot::cutIndex).toList());
+		assertEquals(List.of(12, 6, 6, 6), segments.stream().map(Studio.Segment::seconds).toList());
+		var linked = segments.getFirst();
+		assertEquals(List.of(0, 1), linked.shots().stream().map(Studio.Shot::cutIndex).toList());
 		assertTrue(AgnesVideoGenerator.requestBody(linked, cuts).get("prompt").toString()
 				.contains("Carry the preceding shot's movement into this shot."));
+	}
+
+	@Test
+	void keepsDifferentPlacesAsIndependentSeedanceRequestsEvenWhenTheDraftAsksToContinue() {
+		var cuts = cuts(5, 5, 5, 5, 5, 5);
+		var next = cuts.get(1);
+		cuts.set(1, new Studio.Cut(next.title(), next.place(), next.scene(), next.motion(), next.lyric(),
+				next.photo(), next.startSecond(), next.endSecond(), true));
+		var segments = SegmentPlanner.plan(cuts, 2, 12, 1, true);
+		assertEquals(List.of(5, 5, 5, 5, 5, 5), segments.stream().map(Studio.Segment::seconds).toList());
+		assertTrue(segments.stream().allMatch(segment -> segment.shots().size() == 1));
 	}
 
 	@Test
 	void splitsAtValidSecondsWhenShotOrReferenceLimitsPreventWholeCuts() {
 		var cuts = cuts(2, 2, 2, 2, 2, 2, 12, 6);
 		var agnes = SegmentPlanner.plan(cuts, 4, 12, 5, true);
-		assertEquals(3, agnes.size());
+		assertEquals(5, agnes.size());
 		assertTrue(agnes.stream().allMatch(segment -> segment.seconds() >= 4
 				&& segment.seconds() <= 12 && segment.shots().size() <= 5));
 		var ltx = SegmentPlanner.plan(cuts, 1, 8, 1, false);
 		assertEquals(9, ltx.size());
 		assertEquals(30, ltx.stream().mapToInt(Studio.Segment::seconds).sum());
+	}
+
+	private static void continueWithPhoto(List<Studio.Cut> cuts, int index, int source, boolean continues) {
+		var cut = cuts.get(index);
+		var anchor = cuts.get(source);
+		cuts.set(index, new Studio.Cut(cut.title(), anchor.place(), cut.scene(), cut.motion(), cut.lyric(),
+				anchor.photo(), cut.startSecond(), cut.endSecond(), continues));
 	}
 
 	@Test

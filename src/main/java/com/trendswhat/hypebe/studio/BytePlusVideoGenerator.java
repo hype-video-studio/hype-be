@@ -1,6 +1,7 @@
 package com.trendswhat.hypebe.studio;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.net.URI;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -25,6 +26,8 @@ import tools.jackson.databind.ObjectMapper;
 class BytePlusVideoGenerator implements MediaGenerator, GenerationProvider.ProgressReporting {
 	static final String ID = "byteplus-seedance-1.0-pro";
 	private static final String MODEL = "seedance-1-0-pro-250528";
+	private static final BigDecimal ONLINE_USD_PER_MILLION_TOKENS = new BigDecimal("2.50");
+	private static final long PORTRAIT_720P_TOKENS_PER_SECOND = 704L * 1248 * 24 / 1024;
 	private static final String TASKS = "/api/v3/contents/generations/tasks";
 	private static final Pattern TASK_ID = Pattern.compile("cgt-[A-Za-z0-9-]{1,96}");
 	private static final Set<String> ASSET_HOSTS = Set.of("ark-content-generation-ap-southeast-1.tos-ap-southeast-1.volces.com");
@@ -59,6 +62,11 @@ class BytePlusVideoGenerator implements MediaGenerator, GenerationProvider.Progr
 	@Override public int maximumSeconds() { return 12; }
 	@Override public int maximumReferences() { return 1; }
 	@Override public boolean reusesImageReferences() { return true; }
+	@Override
+	public BigDecimal estimateUsd(int renderSeconds) {
+		return ONLINE_USD_PER_MILLION_TOKENS.multiply(BigDecimal.valueOf(PORTRAIT_720P_TOKENS_PER_SECOND * renderSeconds))
+				.movePointLeft(6);
+	}
 
 	@Override
 	public String submitSegment(UUID flow, Studio.Segment segment, List<Studio.Cut> cuts) {
@@ -98,11 +106,16 @@ class BytePlusVideoGenerator implements MediaGenerator, GenerationProvider.Progr
 				Preserve the architecture and details of the first frame. Do not invent landmarks, add signage or insert titles.
 				Follow these time ranges in order:
 				""");
+		Studio.Cut previous = null;
 		for (var shot : segment.shots()) {
 			var cut = cuts.get(shot.cutIndex());
 			if (cut.photo() == null || !reference.url().equals(cut.photo().url())) throw new Rejected();
 			prompt.append("%d–%d seconds: %s%nCamera motion: %s%n".formatted(
 					shot.startSecond(), shot.endSecond(), cut.scene(), cut.motion()));
+			if (previous != null && cut.continuesFrom(previous)) {
+				prompt.append("Continue the preceding shot's camera movement without a jump cut.\n");
+			}
+			previous = cut;
 		}
 		return Map.of("model", MODEL, "resolution", "720p", "ratio", "9:16",
 				"duration", segment.renderSeconds(), "watermark", false, "content", List.of(
