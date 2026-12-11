@@ -46,9 +46,11 @@ New video plans keep independent cuts in separate requests and group consecutive
 
 Completed assets are put in the studio volume as soon as the provider returns a result. Retries read the existing task ID after a transient retrieval error. If the submit outcome is unknown, confirm the request was unaccepted in the provider's history before reopening submission. An accepted external request can outlive a project deletion. Daily script requests are limited per owner.
 
-## Existing dev databases
+## Existing databases
 
-The default Flyway location uses the studio V7–V9. A database that already applied dev's V7–V9 must use those original migrations so their stored checksums validate. On a local database copy, generate that location with `python3 tools/prepare_dev_migrations.py /path/to/new/migrations --ref origin/dev`, then start with `--spring.flyway.locations=filesystem:/path/to/new/migrations`. Pin the commit that matches the database. V10 and V11 add the studio schema and JDBC session tables where needed. V12 adds the video version history. Keep using the same location for later releases on that database lineage.
+The default Flyway location uses the dev V7–V9 migrations. Use it for a new database, a database that has reached V6, or a database that has applied that dev history.
+
+Some studio builds applied a different V7–V9. If the history lists `create_flow_studio`, `add_flow_created_at` and `add_flow_deleted_at`, find the commit that supplied those migrations. Generate a location with `python3 tools/prepare_dev_migrations.py /path/to/new/migrations --ref <original-commit>` and set `--spring.flyway.locations=filesystem:/path/to/new/migrations` on a database copy. For example, `cc5b139` contains those studio versions. Flyway validates the original checksums while applying the current migrations. Regenerate the location with the same pinned commit when upgrading this database to a later release.
 
 ## Deployment
 
