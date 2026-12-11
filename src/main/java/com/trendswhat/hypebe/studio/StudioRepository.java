@@ -21,10 +21,12 @@ class StudioRepository {
 	private static final TypeReference<List<Integer>> SEGMENTS = new TypeReference<>() {};
 	private final JdbcClient db;
 	private final ObjectMapper json;
+	private final StudioTimelineRepository timelines;
 
-	StudioRepository(JdbcClient db, ObjectMapper json) {
+	StudioRepository(JdbcClient db, ObjectMapper json, StudioTimelineRepository timelines) {
 		this.db = db;
 		this.json = json;
+		this.timelines = timelines;
 	}
 
 	Optional<Studio.Job> find(UUID id, long owner) {
@@ -102,7 +104,8 @@ class StudioRepository {
 				.param("oldAssets", job.savedAssets()).param("oldScript", job.savedScript())
 				.param("selection", json.writeValueAsString(base.selection())).param("script", json.writeValueAsString(base.script()))
 				.param("audio", base.audioUpload()).param("assets", json.writeValueAsString(assets)).update() == 1;
-		if (started && base.id() == null) {
+		if (!started) return false;
+		if (base.id() == null) {
 			db.sql("""
 					INSERT INTO studio_video_version (flow_id, id, legacy, selection, script, assets, audio_upload)
 					VALUES (:flow, :id, true, :selection, :script, :assets, :audio)
@@ -110,7 +113,8 @@ class StudioRepository {
 					.param("selection", job.savedSelection()).param("script", job.savedScript())
 					.param("assets", json.writeValueAsString(job.assets())).param("audio", job.audioUpload()).update();
 		}
-		return started;
+		timelines.snapshot(job.id(), StudioTimeline.sourceKey(base), requestId);
+		return true;
 	}
 
 	boolean publish(Studio.Job job, long owner, UUID version) {

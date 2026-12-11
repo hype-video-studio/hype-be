@@ -40,6 +40,15 @@ class StudioTimelineRepository {
 				.optional().orElse(original);
 	}
 
+	void snapshot(UUID flow, String source, UUID version) {
+		db.sql("""
+				INSERT INTO studio_picture_timeline (flow_id, source_key, revision, clips, markers, captions, visuals)
+				SELECT flow_id, :version, 1, clips, markers, captions, visuals
+				FROM studio_picture_timeline WHERE flow_id = :flow AND source_key = :source
+				ON DUPLICATE KEY UPDATE source_key = :version
+				""").param("flow", flow.toString()).param("source", source).param("version", version.toString()).update();
+	}
+
 	@Transactional
 	Optional<StudioTimeline.Arrangement> save(UUID flow, long owner, String source,
 			StudioTimeline.Arrangement original, StudioTimeline.Arrangement edit) {
