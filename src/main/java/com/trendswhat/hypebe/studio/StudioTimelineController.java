@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Semaphore;
 
 import com.trendswhat.hypebe.auth.repository.Users;
 import jakarta.validation.Valid;
@@ -37,6 +38,7 @@ class StudioTimelineController {
 	private final Users users;
 	private final StudioFiles files;
 	private final StudioTranscodeSlots ffmpeg;
+	private final Semaphore stills = new Semaphore(1);
 
 	StudioTimelineController(StudioRepository jobs, StudioTimelineRepository timelines, StudioVisualRepository visuals,
 			Users users, StudioFiles files, StudioTranscodeSlots ffmpeg) {
@@ -156,11 +158,11 @@ class StudioTimelineController {
 		try {
 			var still = files.editorFrame(picture, frame);
 			if (!Files.isRegularFile(still)) {
-				if (!ffmpeg.tryAcquire()) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
+				if (!stills.tryAcquire()) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
 				try {
 					files.extractEditorFrame(picture, frame, still);
 				} finally {
-					ffmpeg.release();
+					stills.release();
 				}
 			}
 			return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.IMAGE_JPEG)
