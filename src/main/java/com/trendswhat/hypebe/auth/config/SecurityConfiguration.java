@@ -28,8 +28,8 @@ class SecurityConfiguration {
 				.cors(Customizer.withDefaults())
 				.authorizeHttpRequests(auth -> auth
 						.requestMatchers("/actuator/health", "/actuator/health/**", "/error").permitAll()
-						.requestMatchers(HttpMethod.GET, "/api/studio/references/{flow}/{key}/{expires}/{file}").permitAll()
-						.requestMatchers(HttpMethod.HEAD, "/api/studio/references/{flow}/{key}/{expires}/{file}").permitAll()
+						.requestMatchers(HttpMethod.GET, "/release.json", "/api/studio/references/{flow}/{key}/{expires}/{file}").permitAll()
+						.requestMatchers(HttpMethod.HEAD, "/release.json", "/api/studio/references/{flow}/{key}/{expires}/{file}").permitAll()
 						.anyRequest().authenticated())
 				.exceptionHandling(errors -> errors.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
 				.requestCache(AbstractHttpConfigurer::disable)
