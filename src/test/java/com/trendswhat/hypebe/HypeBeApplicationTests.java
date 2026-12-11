@@ -36,6 +36,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.http.HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS;
 import static org.springframework.http.HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN;
 import static org.springframework.http.HttpHeaders.ACCESS_CONTROL_REQUEST_HEADERS;
 import static org.springframework.http.HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD;
@@ -77,6 +78,14 @@ class HypeBeApplicationTests {
 	@Test
 	void anonymousProfileRequiresAuthentication() throws Exception {
 		mvc.perform(get("/api/auth/me")).andExpect(status().isUnauthorized());
+	}
+
+	@Test
+	void allowedFrontendCanReadAnonymousProfileResponse() throws Exception {
+		mvc.perform(get("/api/auth/me").header(ORIGIN, "http://localhost:3003"))
+				.andExpect(status().isUnauthorized())
+				.andExpect(header().string(ACCESS_CONTROL_ALLOW_ORIGIN, "http://localhost:3003"))
+				.andExpect(header().string(ACCESS_CONTROL_ALLOW_CREDENTIALS, "true"));
 	}
 
 	@Test
