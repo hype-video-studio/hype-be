@@ -349,25 +349,41 @@ class StudioFiles {
 		return root.resolve(flow.toString()).resolve("editor-caption-" + id + ".vtt");
 	}
 
-	String bindEditorCaptions(UUID flow, String mixId, String captions) throws IOException {
-		var id = Studio.digest(("export-vtt1\n" + mixId + "\n" + captions).getBytes(StandardCharsets.UTF_8));
+	String bindEditorCaptions(UUID flow, String mixId, List<StudioTimeline.Caption> cues) throws IOException, InterruptedException {
+		var captions = StudioTimeline.captions(cues);
+		var id = Studio.digest(("export-subtitles-v1\n" + mixId + "\n" + captions).getBytes(StandardCharsets.UTF_8));
 		var caption = editorCaptionFile(flow, id);
-		if (!Files.isRegularFile(caption)) {
-			var staged = Files.createTempFile(caption.getParent(), "editor-caption-", ".tmp");
-			try {
-				Files.writeString(staged, captions);
-				Files.move(staged, caption, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-			} finally {
-				Files.deleteIfExists(staged);
-			}
-		}
 		var video = editorExport(flow, id);
+		if (Files.isRegularFile(caption) && Files.isRegularFile(video)) return id;
+		var work = Files.createTempDirectory(video.getParent(), "final-subtitles-");
 		try {
-			Files.createLink(video, editorExport(flow, mixId));
-		} catch (java.nio.file.FileAlreadyExistsException ex) {
-			if (!Files.isRegularFile(video)) throw ex;
+			if (!Files.isRegularFile(caption)) {
+				var staged = Files.writeString(work.resolve("captions.vtt"), captions);
+				Files.move(staged, caption, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+			}
+			if (!Files.isRegularFile(video)) {
+				var filters = TravelVideoTitles.subtitles(work, prepareTitleFont(work), cues);
+				renderText(work, editorExport(flow, mixId), video, filters, null);
+			}
+		} finally {
+			clear(work);
 		}
 		return id;
+	}
+
+	private static void renderText(Path work, Path input, Path output, String filters, String metadata)
+			throws IOException, InterruptedException {
+		var staged = work.resolve("formatted.mp4");
+		var command = new ArrayList<>(List.of("ffmpeg", "-v", "error", "-nostdin", "-threads", "1", "-i",
+				input.toString(), "-filter_threads", "1", "-vf", "setpts=N/(24*TB)," + filters, "-map", "0:v:0",
+				"-map", "0:a:0?", "-map_metadata", "0", "-c:a", "copy", "-c:v", "libx264", "-threads:v", "2",
+				"-preset", "veryfast", "-bf", "0", "-pix_fmt", "yuv420p", "-video_track_timescale", "12288", "-movflags", "+faststart"));
+		if (metadata != null) command.addAll(List.of("-metadata", "comment=" + metadata));
+		command.add(staged.toString());
+		run(work, command, 100);
+		validatePicture(work, staged);
+		validateEditorClock(work, staged);
+		Files.move(staged, output, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
 	}
 
 	Path editorFrame(Path source, int frame) throws IOException {
@@ -493,7 +509,42 @@ class StudioFiles {
 		return "scale=w='max(2,trunc(iw*" + factor + "/2)*2)':h='max(2,trunc(ih*" + factor + "/2)*2)',setsar=1";
 	}
 
-	Path renderEditorPicture(UUID flow, Path source, StudioTimeline.Arrangement edit, Map<UUID, StudioVisual.Asset> assets)
+	Path renderEditorPicture(UUID flow, Studio.Version version, StudioTimeline.Arrangement edit, Map<UUID, StudioVisual.Asset> assets)
+			throws IOException, InterruptedException {
+		var original = video(flow, version.legacy() ? null : version.id());
+		if (!StudioTimeline.needsRender(edit)) return original;
+		var clean = cleanEditorSource(flow, version, original);
+		var picture = renderEditorPicture(flow, clean == null ? original : clean, edit, assets);
+		if (clean == null) return picture;
+		var spans = StudioTimeline.sourceSpans(edit.clips(), StudioTimeline.sourceCuts(version));
+		var id = Studio.digest(("editor-titles-v1\n" + picture.getFileName() + "\n" + version.script() + "\n" + spans)
+				.getBytes(StandardCharsets.UTF_8));
+		var output = editorPicture(flow, id);
+		if (Files.isRegularFile(output)) return output;
+		var work = Files.createTempDirectory(output.getParent(), "editor-titles-");
+		try {
+			var titles = TravelVideoTitles.prepare(work, prepareTitleFont(work), version.script(), spans, photo -> cachedPhoto(flow, photo));
+			renderText(work, picture, output, titles.filters().substring(1), titles.metadata());
+			return output;
+		} finally {
+			clear(work);
+		}
+	}
+
+	private Path cleanEditorSource(UUID flow, Studio.Version version, Path original) throws IOException, InterruptedException {
+		var id = Studio.digest(("editor-clean-v1\n" + fingerprint(original)).getBytes(StandardCharsets.UTF_8));
+		var output = editorPicture(flow, id);
+		if (Files.isRegularFile(output)) return output;
+		var assets = version.assets();
+		int seconds = assets.stream().map(Studio.Asset::segment).filter(java.util.Objects::nonNull)
+				.mapToInt(Studio.Segment::seconds).sum();
+		if (seconds != Studio.TOTAL_SECONDS || assets.stream().anyMatch(asset -> !Files.isRegularFile(generatedAsset(flow, asset)))
+				|| (version.audioUpload() != null && !Files.isRegularFile(audio(flow, version.audioUpload())))) return null;
+		assemble(flow, assets, version.audioUpload(), output, null);
+		return output;
+	}
+
+	private Path renderEditorPicture(UUID flow, Path source, StudioTimeline.Arrangement edit, Map<UUID, StudioVisual.Asset> assets)
 			throws IOException, InterruptedException {
 		var picture = renderEditorPicture(flow, source, edit.clips());
 		if (edit.visuals().isEmpty()) return picture;
@@ -723,11 +774,15 @@ class StudioFiles {
 	}
 
 	void assemble(Studio.Job job, List<Studio.Asset> assets) throws IOException, InterruptedException {
-		var output = video(job.id(), job.renderId());
+		assemble(job.id(), assets, job.audioUpload(), video(job.id(), job.renderId()), job.script());
+	}
+
+	private void assemble(UUID flow, List<Studio.Asset> assets, String audioUpload, Path output, Studio.Script script)
+			throws IOException, InterruptedException {
 		var work = Files.createTempDirectory(output.getParent(), "render-");
 		try {
 			var clips = assets.stream().filter(asset -> asset.segment() != null).toList();
-			boolean hasAudio = assets.size() > clips.size() || job.audioUpload() != null;
+			boolean hasAudio = assets.size() > clips.size() || audioUpload != null;
 			if (Files.isRegularFile(output)) {
 				try {
 					validateOutput(work, output, hasAudio);
@@ -737,13 +792,14 @@ class StudioFiles {
 				}
 			}
 			var command = new ArrayList<>(List.of("ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y"));
-			var titles = TravelVideoTitles.prepare(work, prepareTitleFont(work), job.script(), photo -> cachedPhoto(job.id(), photo));
+			var titles = script == null ? null
+					: TravelVideoTitles.prepare(work, prepareTitleFont(work), script, photo -> cachedPhoto(flow, photo));
 			for (int index = 0; index < assets.size(); index++) {
 				var asset = assets.get(index);
-				if (!hasStoredAsset(job.id(), asset)) throw new IOException("Generated asset is missing or changed");
-				command.addAll(List.of("-threads", "2", "-i", generatedAsset(job.id(), asset).toString()));
+				if (!hasStoredAsset(flow, asset)) throw new IOException("Generated asset is missing or changed");
+				command.addAll(List.of("-threads", "2", "-i", generatedAsset(flow, asset).toString()));
 			}
-			if (job.audioUpload() != null) command.addAll(List.of("-i", audio(job.id(), job.audioUpload()).toString()));
+			if (audioUpload != null) command.addAll(List.of("-i", audio(flow, audioUpload).toString()));
 			var filter = new StringBuilder();
 			var concatenation = new StringBuilder();
 			for (int index = 0; index < clips.size(); index++) {
@@ -756,15 +812,18 @@ class StudioFiles {
 				filter.append("[v").append(index).append("];");
 				concatenation.append("[v").append(index).append("]");
 			}
-			filter.append(concatenation).append("concat=n=").append(clips.size()).append(":v=1:a=0")
-					.append(titles.filters()).append("[out]");
+			filter.append(concatenation).append("concat=n=").append(clips.size()).append(":v=1:a=0");
+			if (titles != null) filter.append(titles.filters());
+			filter.append("[out]");
 			if (hasAudio) {
 				filter.append(";[").append(clips.size()).append(":a]apad,atrim=duration=").append(Studio.TOTAL_SECONDS).append("[audio]");
 			}
 			command.addAll(List.of("-filter_complex_threads", "2", "-filter_complex", filter.toString(), "-map", "[out]"));
 			if (hasAudio) command.addAll(List.of("-map", "[audio]", "-c:a", "aac"));
 			command.addAll(List.of("-c:v", "libx264", "-threads:v", "2", "-preset", "veryfast", "-pix_fmt", "yuv420p",
-					"-movflags", "+faststart", "-metadata", "comment=" + titles.metadata(), "video.mp4"));
+					"-movflags", "+faststart"));
+			if (titles != null) command.addAll(List.of("-metadata", "comment=" + titles.metadata()));
+			command.add("video.mp4");
 			run(work, command, 180);
 			validateOutput(work, work.resolve("video.mp4"), hasAudio);
 			Files.move(work.resolve("video.mp4"), output, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);

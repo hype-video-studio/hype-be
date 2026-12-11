@@ -85,6 +85,21 @@ class StudioTimelineTest {
 	}
 
 	@Test
+	void turningOffTheCaptionTrackKeepsSavedCuesAndOmitsBothManualAndAutomaticCaptions() {
+		var original = StudioTimeline.original(cuts);
+		var manual = List.of(new StudioTimeline.Caption(12, 35, "직접 편집"));
+		var muted = StudioTimeline.normalize(new StudioTimeline.Arrangement(0, original.clips(), List.of(),
+				manual, List.of(), false), cuts.size());
+		var restored = new StudioTimeline.Arrangement(1, muted.clips(), muted.markers(), muted.captions(), muted.visuals(), true);
+		var mutedAuto = new StudioTimeline.Arrangement(0, original.clips(), List.of(), null, List.of(), false);
+
+		assertEquals(manual, muted.captions());
+		assertTrue(StudioTimeline.captionCues(muted, cuts).isEmpty());
+		assertTrue(StudioTimeline.captionCues(mutedAuto, cuts).isEmpty());
+		assertEquals(manual, StudioTimeline.captionCues(restored, cuts));
+	}
+
+	@Test
 	void normalizesMarkersAndRejectsTwoAtTheSameFrame() {
 		var original = StudioTimeline.original(cuts);
 		var markers = List.of(new StudioTimeline.Marker(5, " 다음 컷 "), new StudioTimeline.Marker(0, "시작"));

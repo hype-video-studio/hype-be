@@ -39,9 +39,24 @@ class TravelVideoTitlesTest {
 		assertThat(Files.readString(work.resolve("title-5.txt"))).isEqualTo("SEOUL");
 		assertThat(Files.readString(work.resolve("title-7.txt"))).isEqualTo("한국관광공사 / 공공누리 제1유형");
 		assertThat(work.resolve("title-8.txt")).doesNotExist();
-		assertThat(layout.filters()).contains("x=w-tw-64:y=115+0:fontcolor=0x171611:borderw=1:bordercolor=0xfaf7ed@0.45:enable='gte(t,15)*lt(t,30)'",
+		assertThat(layout.filters()).contains("x='w-tw-64':y='115+0':fontcolor=0x171611:borderw=1:bordercolor=0xfaf7ed@0.45:enable='gte(n,360)*lt(n,720)'",
 				"enable='lt(n,36)+gte(t,27)'", "boxcolor=black@0.68:boxborderw=3:enable='gte(t,27)'");
 		assertThat(layout.metadata()).contains("https://example.com/temple", "https://example.com/park");
+	}
+
+	@Test
+	void aReorderedPlaceUsesItsNewFramesAndCreditsStillUseTheFinalThreeSeconds() throws Exception {
+		var photo = new Studio.Photo("https://example.com/photo.jpg", "https://example.com", "Credit", "CC BY");
+		var script = new Studio.Script("서울 여행", null, List.of(
+				new Studio.Cut("첫 컷", "문묘", "", "", null, photo, 0, 15, false),
+				new Studio.Cut("둘째 컷", "효창공원", "", "", null, null, 15, 30, false)));
+		var spans = List.of(new StudioTimeline.SourceSpan(1, 0, 360), new StudioTimeline.SourceSpan(0, 360, 720));
+		var layout = TravelVideoTitles.prepare(work, new Font(Font.SERIF, Font.PLAIN, 24), script, spans, reference -> null);
+
+		assertThat(Files.readString(work.resolve("title-0.txt"))).isEqualTo("효창공원");
+		assertThat(Files.readString(work.resolve("title-1.txt"))).isEqualTo("문묘");
+		assertThat(layout.filters()).containsPattern("textfile=title-0\\.txt:[^,]+enable='gte\\(n,0\\)\\*lt\\(n,360\\)'");
+		assertThat(layout.filters()).contains("enable='lt(n,36)+gte(t,27)'", "boxborderw=3:enable='gte(t,27)'");
 	}
 
 	@Test

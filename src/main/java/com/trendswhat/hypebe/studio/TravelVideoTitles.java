@@ -9,11 +9,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.text.AttributedString;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.function.Function;
+import java.util.stream.IntStream;
 
 import javax.imageio.ImageIO;
 
@@ -28,7 +30,8 @@ final class TravelVideoTitles {
 	private enum TextStyle {
 		LIGHT(":fontcolor=0xfaf7ed:borderw=2:bordercolor=black@0.78"),
 		DARK(":fontcolor=0x171611:borderw=1:bordercolor=0xfaf7ed@0.45"),
-		CREDIT(":fontcolor=0xfaf7ed:box=1:boxcolor=black@0.68:boxborderw=3");
+		CREDIT(":fontcolor=0xfaf7ed:box=1:boxcolor=black@0.68:boxborderw=3"),
+		CAPTION(":fontcolor=white:box=1:boxcolor=black@0.72:boxborderw=9:line_spacing=6");
 
 		private final String filter;
 
@@ -48,16 +51,41 @@ final class TravelVideoTitles {
 	record Layout(String filters, String metadata) {}
 
 	static Layout prepare(Path work, Font font, Studio.Script script, Function<Studio.Photo, Path> picture) throws IOException {
-		return new TravelVideoTitles(work, font).layout(script, picture);
+		var spans = IntStream.range(0, script.cuts().size()).mapToObj(index -> {
+			var cut = script.cuts().get(index);
+			return new StudioTimeline.SourceSpan(index, cut.startSecond() * StudioAudio.FRAMES_PER_SECOND,
+					cut.endSecond() * StudioAudio.FRAMES_PER_SECOND);
+		}).toList();
+		return prepare(work, font, script, spans, picture);
 	}
 
-	private Layout layout(Studio.Script script, Function<Studio.Photo, Path> picture) throws IOException {
+	static Layout prepare(Path work, Font font, Studio.Script script, List<StudioTimeline.SourceSpan> spans,
+			Function<Studio.Photo, Path> picture) throws IOException {
+		return new TravelVideoTitles(work, font).layout(script, spans, picture);
+	}
+
+	static String subtitles(Path work, Font font, List<StudioTimeline.Caption> cues) throws IOException {
+		var layout = new TravelVideoTitles(work, font);
+		for (var cue : cues) {
+			var text = cue.text().lines().flatMap(line -> layout.lines(line, 30).stream())
+					.collect(java.util.stream.Collectors.joining("\n"));
+			layout.appendText(text, 30, CENTER, "min(h*0.79-th/2,h-th-174)",
+					frames(cue.startFrame(), cue.endFrame()), TextStyle.CAPTION);
+		}
+		return layout.filters.substring(1);
+	}
+
+	private Layout layout(Studio.Script script, List<StudioTimeline.SourceSpan> spans,
+			Function<Studio.Photo, Path> picture) throws IOException {
 		var credits = new LinkedHashSet<String>();
 		var metadata = new LinkedHashSet<String>();
-		for (var cut : script.cuts()) {
-			var timing = "gte(t," + cut.startSecond() + ")*lt(t," + cut.endSecond() + ")";
+		var styles = new HashMap<Integer, TextStyle>();
+		for (var span : spans) {
+			var cut = script.cuts().get(span.cutIndex());
+			var timing = frames(span.startFrame(), span.endFrame());
 			var photo = cut.photo();
-			var style = photo != null && brightBehindLabel(picture.apply(photo)) ? TextStyle.DARK : TextStyle.LIGHT;
+			var style = styles.computeIfAbsent(span.cutIndex(), ignored ->
+					photo != null && brightBehindLabel(picture.apply(photo)) ? TextStyle.DARK : TextStyle.LIGHT);
 			int y = appendLines(lines(cut.place(), 33), 33, RIGHT, "115", timing, style);
 			appendLines(lines(cut.placeEnglish(), 24), 24, RIGHT, Integer.toString(115 + y), timing, style);
 			if (photo == null) continue;
@@ -88,16 +116,23 @@ final class TravelVideoTitles {
 	private int appendLines(List<String> lines, int size, String x, String y, String timing, TextStyle style) throws IOException {
 		int offset = 0;
 		for (var line : lines) {
-			var file = "title-" + nextFile++ + ".txt";
-			Files.writeString(work.resolve(file), line);
-			filters.append(",drawtext=fontfile=").append(FONT_FILE).append(":textfile=").append(file)
-					.append(":expansion=none:fontsize=").append(size)
-					.append(":x=").append(x).append(":y=").append(y).append('+').append(offset)
-					.append(style.filter);
-			filters.append(":enable='").append(timing).append('\'');
+			appendText(line, size, x, y + "+" + offset, timing, style);
 			offset += size + 8;
 		}
 		return offset;
+	}
+
+	private void appendText(String text, int size, String x, String y, String timing, TextStyle style) throws IOException {
+		var file = "title-" + nextFile++ + ".txt";
+		Files.writeString(work.resolve(file), text);
+		filters.append(",drawtext=fontfile=").append(FONT_FILE).append(":textfile=").append(file)
+				.append(":expansion=none:fontsize=").append(size)
+				.append(":x='").append(x).append("':y='").append(y).append('\'')
+				.append(style.filter).append(":enable='").append(timing).append('\'');
+	}
+
+	private static String frames(int start, int end) {
+		return "gte(n," + start + ")*lt(n," + end + ")";
 	}
 
 	private static boolean brightBehindLabel(Path path) {

@@ -500,17 +500,10 @@ class StudioController {
 		var job = load(id, users.idForSubject(user.getSubject()));
 		var selected = version == null ? published(job) : findVersion(job, version);
 		if (selected == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
-		var captions = new StringBuilder("WEBVTT\n\n");
-		var cuts = selected.script().cuts();
-		for (int index = 0; index < cuts.size(); index++) {
-			var cut = cuts.get(index);
-			var text = cut.lyric() == null || selected.audioUpload() != null ? cut.scene() : cut.lyric();
-			captions.append("00:00:%02d.000 --> 00:00:%02d.000\n".formatted(
-					cut.startSecond(), cut.endSecond()));
-			captions.append(org.springframework.web.util.HtmlUtils.htmlEscape(text.replaceAll("\\s+", " "))).append("\n\n");
-		}
+		var cuts = StudioTimeline.sourceCuts(selected);
+		var captions = StudioTimeline.captions(StudioTimeline.original(cuts).clips(), cuts);
 		return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-				.contentType(MediaType.parseMediaType("text/vtt;charset=UTF-8")).body(captions.toString());
+				.contentType(MediaType.parseMediaType("text/vtt;charset=UTF-8")).body(captions);
 	}
 
 	@GetMapping("/video/clips/{index}/thumbnail")

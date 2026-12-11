@@ -80,7 +80,6 @@ class StudioTimelineController {
 	Preview preview(@PathVariable UUID id, @RequestParam(required = false) UUID version,
 			@AuthenticationPrincipal OidcUser user, @Valid @RequestBody StudioTimeline.Arrangement edit) {
 		var source = sourceForEditor(id, version, users.idForSubject(user.getSubject()));
-		var original = files.video(id, source.legacy() ? null : source.id());
 		var changes = StudioTimeline.sourceCuts(source);
 		StudioTimeline.Arrangement normalized;
 		Map<UUID, StudioVisual.Asset> assets;
@@ -93,7 +92,7 @@ class StudioTimelineController {
 		if (!StudioTimeline.needsRender(normalized)) return new Preview(null);
 		if (!ffmpeg.tryAcquire()) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
 		try {
-			var path = files.renderEditorPicture(id, original, normalized, assets);
+			var path = files.renderEditorPicture(id, source, normalized, assets);
 			var filename = path.getFileName().toString();
 			return new Preview(filename.substring("editor-picture-".length(), filename.length() - ".mp4".length()));
 		} catch (IOException ex) {

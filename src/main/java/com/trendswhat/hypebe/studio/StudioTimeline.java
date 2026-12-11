@@ -13,6 +13,7 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.stream.IntStream;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.trendswhat.hypebe.studio.StudioVisual.Placement;
 
 import jakarta.validation.Valid;
@@ -46,9 +47,10 @@ final class StudioTimeline {
 			@NotNull @Size(min = 1, max = MAX_CLIPS) List<@NotNull @Valid Clip> clips,
 			@NotNull @Size(max = MAX_MARKERS) List<@NotNull @Valid Marker> markers,
 			@Size(max = 80) List<@NotNull @Valid Caption> captions,
-			@Size(max = StudioVisual.MAX_PLACEMENTS) List<@NotNull @Valid Placement> visuals) {
+			@Size(max = StudioVisual.MAX_PLACEMENTS) List<@NotNull @Valid Placement> visuals,
+			@JsonInclude(JsonInclude.Include.NON_NULL) Boolean captionsEnabled) {
 		Arrangement(long revision, List<Clip> clips, List<Marker> markers) {
-			this(revision, clips, markers, null, List.of());
+			this(revision, clips, markers, null, List.of(), null);
 		}
 
 		Arrangement {
@@ -56,6 +58,7 @@ final class StudioTimeline {
 			if (markers != null) markers = Collections.unmodifiableList(new ArrayList<>(markers));
 			if (captions != null) captions = Collections.unmodifiableList(new ArrayList<>(captions));
 			visuals = visuals == null ? List.of() : Collections.unmodifiableList(new ArrayList<>(visuals));
+			captionsEnabled = Boolean.FALSE.equals(captionsEnabled) ? false : null;
 		}
 	}
 
@@ -66,6 +69,7 @@ final class StudioTimeline {
 	}
 
 	record View(List<SourceCut> sourceCuts, Arrangement original, Arrangement arrangement) {}
+	record SourceSpan(int cutIndex, int startFrame, int endFrame) {}
 
 	static String sourceKey(Studio.Version source) {
 		return source.legacy() ? "legacy" : source.id().toString();
@@ -73,7 +77,7 @@ final class StudioTimeline {
 
 	static List<SourceCut> sourceCuts(Studio.Version source) {
 		return source.script().cuts().stream().map(cut -> new SourceCut(cut.title(),
-				cut.lyric() == null || source.audioUpload() != null ? cut.scene() : cut.lyric(),
+				cut.lyric() == null || cut.lyric().isBlank() || source.audioUpload() != null ? cut.title() : cut.lyric(),
 				cut.startSecond() * FRAMES_PER_SECOND, cut.endSecond() * FRAMES_PER_SECOND, cut.photo() != null)).toList();
 	}
 
@@ -96,7 +100,7 @@ final class StudioTimeline {
 			throw new IllegalArgumentException("Invalid sequence markers");
 		}
 		return new Arrangement(edit.revision(), edit.clips(), markers, normalizeCaptions(edit.captions()),
-				StudioVisual.normalize(edit.visuals()));
+				StudioVisual.normalize(edit.visuals()), edit.captionsEnabled());
 	}
 
 	private static List<Caption> normalizeCaptions(List<Caption> captions) {
@@ -131,37 +135,50 @@ final class StudioTimeline {
 		return end == TOTAL_FRAMES;
 	}
 
-	static String captions(List<Clip> clips, List<SourceCut> cuts) {
-		var text = new StringBuilder("WEBVTT\n\n");
+	static List<SourceSpan> sourceSpans(List<Clip> clips, List<SourceCut> cuts) {
+		var spans = new ArrayList<SourceSpan>();
 		int outputStart = 0;
-		int cueStart = 0;
-		int cueEnd = 0;
-		String cue = "";
 		for (var clip : clips) {
-			// Captions and baked credits follow the source frames, even when a roll moves an edit boundary.
-			for (var source : cuts) {
+			for (int index = 0; index < cuts.size(); index++) {
+				var source = cuts.get(index);
 				int first = Math.max(clip.sourceInFrame(), source.startFrame());
 				int end = Math.min(clip.sourceOutFrame(), source.endFrame());
 				if (first >= end) continue;
-				int startFrame = outputStart + first - clip.sourceInFrame();
-				var caption = Objects.toString(source.caption(), "").strip().replaceAll("\\s+", " ");
-				if (cueEnd != startFrame || !cue.equals(caption)) {
-					appendCue(text, cue, cueStart, cueEnd);
-					cue = caption;
-					cueStart = startFrame;
-				}
-				cueEnd = outputStart + end - clip.sourceInFrame();
+				int start = outputStart + first - clip.sourceInFrame();
+				spans.add(new SourceSpan(index, start, start + end - first));
 			}
 			outputStart += clip.length();
 		}
-		appendCue(text, cue, cueStart, cueEnd);
-		return text.toString();
+		return spans;
 	}
 
-	static String captions(Arrangement arrangement, List<SourceCut> cuts) {
-		if (arrangement.captions() == null) return captions(arrangement.clips(), cuts);
+	static List<Caption> captionCues(Arrangement arrangement, List<SourceCut> cuts) {
+		if (Boolean.FALSE.equals(arrangement.captionsEnabled())) return List.of();
+		return arrangement.captions() == null ? automaticCaptions(arrangement.clips(), cuts) : arrangement.captions();
+	}
+
+	private static List<Caption> automaticCaptions(List<Clip> clips, List<SourceCut> cuts) {
+		var cues = new ArrayList<Caption>();
+		for (var span : sourceSpans(clips, cuts)) {
+			var caption = Objects.toString(cuts.get(span.cutIndex()).caption(), "").strip().replaceAll("\\s+", " ");
+			if (caption.isEmpty()) continue;
+			var previous = cues.isEmpty() ? null : cues.getLast();
+			if (previous != null && previous.endFrame() == span.startFrame() && previous.text().equals(caption)) {
+				cues.set(cues.size() - 1, new Caption(previous.startFrame(), span.endFrame(), caption));
+			} else {
+				cues.add(new Caption(span.startFrame(), span.endFrame(), caption));
+			}
+		}
+		return cues;
+	}
+
+	static String captions(List<Clip> clips, List<SourceCut> cuts) {
+		return captions(automaticCaptions(clips, cuts));
+	}
+
+	static String captions(List<Caption> cues) {
 		var text = new StringBuilder("WEBVTT\n\n");
-		arrangement.captions().forEach(cue -> appendCue(text, cue.text(), cue.startFrame(), cue.endFrame()));
+		cues.forEach(cue -> appendCue(text, cue.text(), cue.startFrame(), cue.endFrame()));
 		return text.toString();
 	}
 
