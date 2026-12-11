@@ -91,6 +91,28 @@ class HypeBeApplicationTests {
 	}
 
 	@Test
+	void guestLoginCreatesAnOwnerSessionAndRejectsWrongCredentials() throws Exception {
+		var number = "1234567";
+		var hash = new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(4).encode(number);
+		when(users.guest(number)).thenReturn(Optional.of(new Users.Guest(number, hash)));
+		when(users.profile("guest:" + number)).thenReturn(new Users.Profile(50L, null, false));
+
+		var path = "/api/auth/guest";
+		mvc.perform(post(path).param("username", number).param("password", number))
+				.andExpect(status().isForbidden());
+		mvc.perform(post(path).header(ORIGIN, "http://localhost:3003")
+						.param("username", number).param("password", "wrong"))
+				.andExpect(status().isUnauthorized());
+		var login = mvc.perform(post(path).header(ORIGIN, "http://localhost:3003")
+						.param("username", number).param("password", number))
+				.andExpect(status().isNoContent())
+				.andExpect(header().string(ACCESS_CONTROL_ALLOW_ORIGIN, "http://localhost:3003")).andReturn();
+		mvc.perform(get("/api/auth/me").session((MockHttpSession) login.getRequest().getSession(false)))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.id").value(50))
+				.andExpect(jsonPath("$.isAdmin").value(false));
+	}
+
+	@Test
 	void createsFlowForAuthenticatedOwner() throws Exception {
 		when(users.idForSubject("owner")).thenReturn(42L);
 
@@ -270,7 +292,7 @@ class HypeBeApplicationTests {
 
 	private MockHttpSession signedIn(String subject) {
 		var user = mock(OidcUser.class);
-		when(user.getSubject()).thenReturn(subject);
+		when(user.getName()).thenReturn(subject);
 		var authentication = UsernamePasswordAuthenticationToken.authenticated(user, null, List.of());
 		var session = new MockHttpSession();
 		session.setAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY,

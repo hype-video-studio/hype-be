@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.core.io.Resource;
 import org.springframework.http.HttpStatus;
-import org.springframework.security.oauth2.core.oidc.user.OidcUser;
+import java.security.Principal;
 import org.springframework.web.server.ResponseStatusException;
 
 import static com.trendswhat.hypebe.studio.Studio.AssetStatus.READY;
@@ -27,7 +27,7 @@ class StudioRedoTest {
 	private final StudioFiles files = mock(StudioFiles.class);
 	private final MediaGenerator media = mock(MediaGenerator.class);
 	private final Users users = mock(Users.class);
-	private final OidcUser user = mock(OidcUser.class);
+	private final Principal user = mock(Principal.class);
 	private final UUID flow = UUID.randomUUID();
 	private final Studio.Selection selection = new Studio.Selection(Studio.IdeaKind.story, "서울", "여행", Studio.AudioMode.SILENT);
 	private final Studio.Script script = new Studio.Script("서울", null, IntStream.range(0, 3).mapToObj(index ->
@@ -39,7 +39,7 @@ class StudioRedoTest {
 
 	@BeforeEach
 	void setUp() throws Exception {
-		when(user.getSubject()).thenReturn("owner");
+		when(user.getName()).thenReturn("owner");
 		when(users.idForSubject("owner")).thenReturn(42L);
 		when(media.id()).thenReturn(AgnesVideoGenerator.ID);
 		when(media.available()).thenReturn(true);

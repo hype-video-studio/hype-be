@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.security.oauth2.core.oidc.user.OidcUser;
+import java.security.Principal;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
@@ -82,9 +82,9 @@ class StudioPhotoRecoveryTest {
 		return new StudioController(jobs, users, mock(StudioProviders.class), files, mock(StudioReferences.class));
 	}
 
-	private static OidcUser owner() {
-		var user = mock(OidcUser.class);
-		when(user.getSubject()).thenReturn("owner");
+	private static Principal owner() {
+		var user = mock(Principal.class);
+		when(user.getName()).thenReturn("owner");
 		return user;
 	}
 

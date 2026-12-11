@@ -14,8 +14,7 @@ import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.core.oidc.user.OidcUser;
+import java.security.Principal;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -46,10 +45,10 @@ class FlowController {
 	}
 
 	@GetMapping("/api/flows")
-	ResponseEntity<RecentFlows> recent(@RequestParam(defaultValue = "1") int page, @AuthenticationPrincipal OidcUser user) {
+	ResponseEntity<RecentFlows> recent(@RequestParam(defaultValue = "1") int page, Principal user) {
 		if (page < 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
 		var offset = (page - 1L) * RECENT_PAGE_SIZE;
-		var items = flows.findRecentByOwner(users.idForSubject(user.getSubject()), RECENT_PAGE_SIZE + 1, offset);
+		var items = flows.findRecentByOwner(users.idForSubject(user.getName()), RECENT_PAGE_SIZE + 1, offset);
 		boolean hasMore = items.size() > RECENT_PAGE_SIZE;
 		return ResponseEntity.ok().cacheControl(CacheControl.noStore())
 				.body(new RecentFlows(List.copyOf(items.subList(0, Math.min(items.size(), RECENT_PAGE_SIZE))), hasMore));
@@ -57,25 +56,25 @@ class FlowController {
 
 	@PostMapping(value = "/api/flows", consumes = MediaType.APPLICATION_JSON_VALUE)
 	@ResponseStatus(HttpStatus.CREATED)
-	CreatedFlow create(@RequestBody Prompt input, @AuthenticationPrincipal OidcUser user) {
+	CreatedFlow create(@RequestBody Prompt input, Principal user) {
 		if (input.prompt() == null || input.prompt().isBlank()) {
 			throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
 		}
 		var id = UUID.randomUUID();
-		flows.insert(id, input.prompt().strip(), users.idForSubject(user.getSubject()));
+		flows.insert(id, input.prompt().strip(), users.idForSubject(user.getName()));
 		return new CreatedFlow(id);
 	}
 
 	@GetMapping("/api/flows/{id}")
-	FlowRepository.Flow get(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user) {
-		return flows.findByIdAndOwner(id, users.idForSubject(user.getSubject()))
+	FlowRepository.Flow get(@PathVariable UUID id, Principal user) {
+		return flows.findByIdAndOwner(id, users.idForSubject(user.getName()))
 				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
 	}
 
 	@PostMapping(value = "/api/flows/{id}/ideas", consumes = MediaType.APPLICATION_JSON_VALUE)
-	ResponseEntity<FlowIdeas> ideas(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user) {
+	ResponseEntity<FlowIdeas> ideas(@PathVariable UUID id, Principal user) {
 		try {
-			return ResponseEntity.ok(ideas.getOrGenerate(id, users.idForSubject(user.getSubject())));
+			return ResponseEntity.ok(ideas.getOrGenerate(id, users.idForSubject(user.getName())));
 		} catch (CannotAcquireLockException busy) {
 			return ResponseEntity.accepted().build();
 		}
@@ -83,8 +82,8 @@ class FlowController {
 
 	@DeleteMapping("/api/flows/{id}")
 	@ResponseStatus(HttpStatus.NO_CONTENT)
-	void delete(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user) {
-		if (!flows.deleteByOwner(id, users.idForSubject(user.getSubject()))) {
+	void delete(@PathVariable UUID id, Principal user) {
+		if (!flows.deleteByOwner(id, users.idForSubject(user.getName()))) {
 			throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 		}
 	}

@@ -13,6 +13,10 @@ import org.springframework.security.config.annotation.web.configurers.AbstractHt
 import org.springframework.security.oauth2.client.oidc.userinfo.OidcUserService;
 import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.security.oauth2.core.OAuth2Error;
+import org.springframework.security.core.userdetails.User;
+import org.springframework.security.core.userdetails.UserDetailsService;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.HttpStatusEntryPoint;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
@@ -20,13 +24,30 @@ import org.springframework.security.web.servlet.util.matcher.PathPatternRequestM
 @Configuration(proxyBeanMethods = false)
 class SecurityConfiguration {
 
+	private static final String GUEST_LOGIN = "/api/auth/guest";
+
+	@Bean
+	UserDetailsService guestAccounts(Users users) {
+		return number -> {
+			var guest = users.guest(number).orElseThrow(() -> new UsernameNotFoundException("Unknown guest"));
+			return User.withUsername("guest:" + guest.number()).password(guest.passwordHash()).roles("GUEST").build();
+		};
+	}
+
+	@Bean
+	BCryptPasswordEncoder guestPasswordEncoder() {
+		return new BCryptPasswordEncoder();
+	}
+
 	@Bean
 	SecurityFilterChain security(HttpSecurity http, Users users,
 			@Value("${app.cors.allowed-origin}") String frontend) throws Exception {
+		var guestLogin = PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, GUEST_LOGIN);
 		var google = new OidcUserService();
 		return http
 				.cors(Customizer.withDefaults())
 				.authorizeHttpRequests(auth -> auth
+						.requestMatchers(guestLogin).permitAll()
 						.requestMatchers("/actuator/health", "/actuator/health/**", "/error").permitAll()
 						.requestMatchers(HttpMethod.GET, "/api/studio/references/{flow}/{key}/{expires}/{file}").permitAll()
 						.requestMatchers(HttpMethod.HEAD, "/api/studio/references/{flow}/{key}/{expires}/{file}").permitAll()
@@ -38,6 +59,7 @@ class SecurityConfiguration {
 				// A forged request can at most sign the user out, and SameSite=Lax already blocks
 				// cross-site POSTs from sending the session cookie.
 				.csrf(csrf -> csrf
+						.ignoringRequestMatchers(request -> guestLogin.matches(request) && frontend.equals(request.getHeader("Origin")))
 						.ignoringRequestMatchers("/api/auth/logout", "/api/flows/*/ideas", "/api/flows",
 								"/api/flows/{id}/studio/script", "/api/flows/{id}/studio/video", "/api/flows/{id}/studio/audio",
 								"/api/flows/{id}/studio/video/recover", "/api/flows/{id}/studio/audio/silent")
@@ -56,6 +78,11 @@ class SecurityConfiguration {
 						.logoutUrl("/api/auth/logout")
 						.deleteCookies("HYPE_SESSION")
 						.logoutSuccessUrl(frontend + "/"))
+				.formLogin(login -> login
+						.loginPage(GUEST_LOGIN)
+						.loginProcessingUrl(GUEST_LOGIN)
+						.successHandler((request, response, auth) -> response.setStatus(204))
+						.failureHandler((request, response, error) -> response.setStatus(401)))
 				.oauth2Login(login -> login
 						.userInfoEndpoint(info -> info.oidcUserService(request -> {
 							var user = google.loadUser(request);
