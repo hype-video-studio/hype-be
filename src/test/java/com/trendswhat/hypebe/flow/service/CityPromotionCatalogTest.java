@@ -20,11 +20,13 @@ class CityPromotionCatalogTest {
 	@Test
 	void resolvesTheSameCityWideRequestRulesAcrossDifferentRegions() {
 		assertEquals("경주", CityPromotionCatalog.overviewSubject("경주 홍보영상").orElseThrow());
+		assertEquals("경주", CityPromotionCatalog.overviewSubject("경주 전체를 소개하는 여행 홍보영상을 만들어줘").orElseThrow());
 		assertEquals("부산", CityPromotionCatalog.overviewSubject("부산을 홍보하는 영상").orElseThrow());
 		assertEquals("서울특별시", CityPromotionCatalog.overviewSubject("서울특별시 전체적인 관광 홍보 영상 만들어 줘!").orElseThrow());
 		assertEquals("경주 첨성대", CityPromotionCatalog.overviewSubject("경주 첨성대 홍보영상").orElseThrow());
 		assertTrue(CityPromotionCatalog.resolve("경주 첨성대", ADDRESSES).isEmpty());
 		assertTrue(CityPromotionCatalog.overviewSubject("경주 12월 축제 홍보영상").isEmpty());
+		assertTrue(CityPromotionCatalog.overviewSubject("경주 전체를 소개하는 이번 주말 여행 홍보영상").isEmpty());
 		assertEquals("경주시", CityPromotionCatalog.resolve("경상북도 경주", ADDRESSES).orElseThrow().district());
 		assertEquals("26", CityPromotionCatalog.resolve("부산", ADDRESSES).orElseThrow().code());
 		assertTrue(CityPromotionCatalog.resolve("중구", ADDRESSES).isEmpty());

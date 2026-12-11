@@ -18,6 +18,8 @@ public class CityPromotionCatalog {
 				+ "(?:\\d{1,2}\\s*초\\s*)?"
 				+ "(?:관광\\s*|여행\\s*)?(?:홍보(?:하는)?|소개(?:하는)?|여행|관광)\\s*영상(?:을|이)?"
 				+ "(?:\\s*(?:만들어\\s*줘|만들어\\s*주세요|만들고\\s*싶어|부탁해|추천해\\s*줘))?[.!?\\s]*$");
+	private static final Pattern WHOLE_AREA_INTRO = Pattern.compile(
+			"\\s+전체(?:를|을)?\\s+(?:한눈에\\s+)?(?:소개|홍보)하는\\s+");
 	private static final Pattern REGION_SUFFIX = Pattern.compile("(통합특별시|특별자치시|특별자치도|특별시|광역시|도)$");
 	private static final Pattern DISTRICT_SUFFIX = Pattern.compile("[시군구]$");
 	private static final Pattern PARENS = Pattern.compile("\\s*(?:\\[[^]]*]|\\([^)]*\\))");
@@ -160,7 +162,8 @@ public class CityPromotionCatalog {
 	}
 
 	static Optional<String> overviewSubject(String prompt) {
-		var match = OVERVIEW.matcher(prompt.strip());
+		var normalized = WHOLE_AREA_INTRO.matcher(prompt.strip()).replaceFirst(" 전체 ");
+		var match = OVERVIEW.matcher(normalized);
 		return match.matches() && !needsFreshSources(prompt)
 				? Optional.of(match.group("area").replaceAll("\\s+", " ").replaceFirst("(를|을|의)$", "")) : Optional.empty();
 	}
