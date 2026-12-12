@@ -17,7 +17,6 @@ import jakarta.validation.constraints.Min;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.CacheControl;
-import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -183,23 +182,23 @@ class StudioAudioController {
 
 	@GetMapping("/exports/{export}")
 	ResponseEntity<Resource> download(@PathVariable UUID id, @PathVariable String export, @AuthenticationPrincipal OidcUser user) {
-		load(id, users.idForSubject(user.getSubject()));
+		var job = load(id, users.idForSubject(user.getSubject()));
 		if (!export.matches("[0-9a-f]{64}")) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 		var file = files.editorExport(id, export);
 		if (!Files.isRegularFile(file)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.parseMediaType("video/mp4"))
-				.header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename("hype-" + id + "-edit.mp4").build().toString())
+				.header(HttpHeaders.CONTENT_DISPOSITION, StudioDownloads.edited(id, job.script(), export, false))
 				.body(new FileSystemResource(file));
 	}
 
 	@GetMapping("/exports/{export}/captions")
 	ResponseEntity<Resource> downloadCaptions(@PathVariable UUID id, @PathVariable String export, @AuthenticationPrincipal OidcUser user) {
-		load(id, users.idForSubject(user.getSubject()));
+		var job = load(id, users.idForSubject(user.getSubject()));
 		if (!export.matches("[0-9a-f]{64}")) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 		var file = files.editorCaptionFile(id, export);
 		if (!Files.isRegularFile(file)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.parseMediaType("text/vtt;charset=UTF-8"))
-				.header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename("hype-" + id + "-edit.vtt").build().toString())
+				.header(HttpHeaders.CONTENT_DISPOSITION, StudioDownloads.edited(id, job.script(), export, true))
 				.body(new FileSystemResource(file));
 	}
 

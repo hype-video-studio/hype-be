@@ -21,7 +21,6 @@ import com.trendswhat.hypebe.flow.repository.FlowRepository;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.CacheControl;
-import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -492,8 +491,7 @@ class StudioController {
 		var file = versionFile(id, selected);
 		if (!Files.isRegularFile(file)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 		var response = ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.parseMediaType("video/mp4"));
-		var name = version == null ? "hype-" + id : "hype-" + id + "-" + version;
-		if (download) response.header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(name + ".mp4").build().toString());
+		if (download) response.header(HttpHeaders.CONTENT_DISPOSITION, StudioDownloads.original(id, selected));
 		return response.body(new FileSystemResource(file));
 	}
 
