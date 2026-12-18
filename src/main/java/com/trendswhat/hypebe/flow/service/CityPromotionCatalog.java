@@ -156,10 +156,10 @@ public class CityPromotionCatalog {
 				SELECT title FROM tourism_places WHERE region_code = :region
 				  AND (:district = '' OR SUBSTRING_INDEX(SUBSTRING_INDEX(TRIM(address), ' ', 2), ' ', -1) = :district)
 				  AND image_license = 'Type1' AND CHAR_LENGTH(title) BETWEEN 2 AND 80
-				ORDER BY content_id LIMIT 32
+				ORDER BY content_id
 				""").param("region", area.code()).param("district", area.district()).query(String.class).list().stream()
 				.map(title -> PARENS.matcher(title).replaceAll("").strip()).filter(title -> !title.isBlank())
-				.distinct().limit(12).toList();
+				.distinct().toList();
 	}
 
 	private record Routes(Area area, List<List<Place>> places) {}

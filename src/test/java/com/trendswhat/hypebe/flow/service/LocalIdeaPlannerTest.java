@@ -51,4 +51,29 @@ class LocalIdeaPlannerTest {
 		assertTrue(other.treatment().photos().isEmpty());
 		assertTrue(other.title().contains("반려견"));
 	}
+
+	@Test void followsOrderedNamesAndIgnoresContainedMatches() {
+		for (var idea : planner.plan("부산 광안리에서 해운대로 가는 길").ideas())
+			assertEquals(List.of("광안리해수욕장", "해운대해수욕장"), idea.itinerary().subList(0, 2));
+		for (var idea : planner.plan("서울 DDP에서 북촌과 경복궁으로").ideas())
+			assertEquals(List.of("동대문디자인플라자(DDP)", "북촌한옥마을 감고당길", "경복궁"), idea.itinerary().subList(0, 3));
+		var line = planner.plan("해운대 블루라인파크에서 경주 월정교까지").ideas().getFirst();
+		assertEquals(List.of("해운대 블루라인파크", "월정교"), line.itinerary().subList(0, 2));
+		var beach = planner.plan("강릉 안목해변에서 경포대로").ideas().getFirst();
+		assertEquals(List.of("안목해변", "강릉 경포대"), beach.itinerary().subList(0, 2));
+		assertTrue(planner.plan("모르는 경우도 있어").ideas().getFirst().treatment().placeholders());
+		assertEquals("우도", planner.plan("제주 우도 여행").ideas().getFirst().itinerary().getFirst());
+	}
+
+	@Test void prioritizesNamedPlacesOutsideTheGalleryBeforeReducingTheChoices() {
+		var city = mock(CityPromotionCatalog.class);
+		var hint = new CityPromotionCatalog.SearchHint("포항", List.of(), "37", "포항시");
+		when(city.localHint(anyString())).thenReturn(java.util.Optional.of(hint));
+		when(city.localCandidates(hint)).thenReturn(List.of("가", "나", "다", "라", "마", "바", "사",
+				"아", "자", "차", "카", "타", "영일대해수욕장", "호미곶 해맞이광장", "호미곶 등대"));
+		var idea = new LocalIdeaPlanner(places, city).plan("포항 호미곶과 영일대").ideas().getFirst();
+		assertEquals(List.of("호미곶 해맞이광장", "영일대해수욕장"), idea.itinerary().subList(0, 2));
+		assertEquals(12, idea.treatment().choices().size());
+		assertTrue(idea.treatment().photos().isEmpty());
+	}
 }

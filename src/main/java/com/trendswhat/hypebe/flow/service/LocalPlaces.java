@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Optional;
+import java.util.Map;
 
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
@@ -17,6 +18,8 @@ public class LocalPlaces {
 		public String label() { return title.split(" \\[", 2)[0]; }
 	}
 	private final List<Place> places;
+	private final Map<Long, Place> byId;
+	private final Map<String, Place> byName;
 
 	LocalPlaces() throws IOException {
 		var index = new ClassPathResource("studio/places/index.tsv").getContentAsString(StandardCharsets.UTF_8);
@@ -28,11 +31,18 @@ public class LocalPlaces {
 				throw new IOException("Missing or duplicate local place " + place.id());
 		}
 		places = List.copyOf(read.values());
+		byId = Map.copyOf(read);
+		var names = new LinkedHashMap<String, Place>();
+		for (Place place : places) {
+			names.put(place.title(), place);
+			names.put(place.label(), place);
+		}
+		byName = Map.copyOf(names);
 	}
 
-	public Optional<Place> find(long id) { return places.stream().filter(place -> place.id() == id).findFirst(); }
+	public Optional<Place> find(long id) { return Optional.ofNullable(byId.get(id)); }
 	public Optional<Place> find(String name) {
-		return places.stream().filter(place -> place.title().equals(name) || place.label().equals(name)).findFirst();
+		return Optional.ofNullable(byName.get(name));
 	}
 	List<Place> all() { return places; }
 }

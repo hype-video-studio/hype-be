@@ -53,11 +53,12 @@ class LocalIdeaPlanner {
 
 	FlowIdeas plan(String prompt) {
 		var compact = prompt.replaceAll("\\s+", "");
-		var matches = library.all().stream()
-				.filter(p -> explicit(compact, p)).toList();
+		var matches = LocalPlaceNames.mentioned(prompt, library.all().stream().map(LocalPlaces.Place::label).toList(),
+				name -> library.find(name).orElseThrow().city());
+		var namedCities = matches.stream().flatMap(name -> library.find(name).stream()).map(LocalPlaces.Place::city).toList();
 		var regions = library.all().stream().map(LocalPlaces.Place::city).distinct()
-				.filter(compact::contains).sorted(Comparator.comparingInt(compact::indexOf)).toList();
-		if (regions.isEmpty()) regions = matches.stream().map(LocalPlaces.Place::city).distinct().toList();
+				.filter(city -> compact.contains(city) || namedCities.contains(city))
+				.sorted(Comparator.comparingInt(city -> compact.contains(city) ? compact.indexOf(city) : Integer.MAX_VALUE)).toList();
 		var choices = new LinkedHashSet<String>();
 		var titles = List.<String>of();
 		String region;
@@ -73,7 +74,12 @@ class LocalIdeaPlanner {
 		} else {
 			var hint = catalog.localHint(prompt);
 			region = hint.map(h -> h.area()).orElse("");
-			hint.ifPresent(h -> choices.addAll(catalog.localCandidates(h)));
+			if (hint.isPresent()) {
+				var local = catalog.localCandidates(hint.get());
+				matches = LocalPlaceNames.mentioned(prompt, local, name -> hint.get().area());
+				choices.addAll(matches.stream().limit(4).toList());
+				choices.addAll(local.stream().filter(place -> !choices.contains(place)).limit(12 - choices.size()).toList());
+			}
 		}
 		boolean generic = choices.size() < 4;
 		if (generic) {
@@ -84,15 +90,18 @@ class LocalIdeaPlanner {
 		}
 		if (titles.isEmpty()) titles = List.of(region + ", 한눈에 담기", region + ", 걸음의 속도로", region + ", 마지막 빛까지");
 		var stops = List.copyOf(choices);
-		var anchor = matches.stream().map(LocalPlaces.Place::label).filter(choices::contains).findFirst()
-				.orElseGet(() -> primaryStop(prompt, stops));
+		var anchors = matches.stream().filter(choices::contains).limit(4).toList();
+		if (anchors.isEmpty()) {
+			var focus = primaryStop(prompt, stops);
+			if (focus != null) anchors = List.of(focus);
+		}
 		int preferred = NIGHT.matcher(prompt).find() ? 2 : WALK.matcher(prompt).find() ? 1 : 0;
 		var photos = new LinkedHashMap<String, Long>();
 		for (var place : stops) library.find(place).ifPresent(photo -> photos.put(place, photo.id()));
 		var ideas = new ArrayList<Idea>();
 		for (int kind = 0; kind < 3; kind++) {
 			int style = (preferred + kind) % 3;
-			var route = route(stops, style, anchor, SEASIDE.matcher(prompt).find());
+			var route = route(stops, style, anchors, SEASIDE.matcher(prompt).find());
 			var first = route.getFirst();
 			var last = route.getLast();
 			var audience = switch (style) {
@@ -111,7 +120,7 @@ class LocalIdeaPlanner {
 				default -> List.of("낮은 빛이 번지고", "머물던 마음도 흘러", last + "에 남은 우리");
 			};
 			var title = titles.get(style);
-			if ((anchor != null || SEASIDE.matcher(prompt).find()) && !generic) {
+			if ((!anchors.isEmpty() || SEASIDE.matcher(prompt).find()) && !generic) {
 				title = switch (style) {
 					case 0 -> first + ", 더 가까이";
 					case 1 -> first + "에서 " + last + "까지";
@@ -137,19 +146,13 @@ class LocalIdeaPlanner {
 		return stops.stream().filter(stop -> filter.matcher(stop).find()).findFirst().orElse(null);
 	}
 
-	private static List<String> route(List<String> places, int style, String anchor, boolean sea) {
+	private static List<String> route(List<String> places, int style, List<String> anchors, boolean sea) {
 		int offset = style * 4 % places.size();
 		var ordered = IntStream.range(0, places.size()).mapToObj(i -> places.get((offset + i) % places.size()));
 		if (sea) ordered = ordered.sorted(Comparator.comparing(p -> !WATER.matcher(p).find()));
-		var result = new LinkedHashSet<String>();
-		if (anchor != null) result.add(anchor);
+		var result = new LinkedHashSet<>(anchors);
 		ordered.forEach(result::add);
 		return result.stream().limit(4).toList();
-	}
-
-	private static boolean explicit(String prompt, LocalPlaces.Place place) {
-		var keyword = place.label().replace(place.city(), "").replaceAll("\\s+", "").replace("해수욕장", "");
-		return keyword.length() >= 2 && prompt.contains(keyword);
 	}
 
 	private static String shortSubject(String prompt) {
