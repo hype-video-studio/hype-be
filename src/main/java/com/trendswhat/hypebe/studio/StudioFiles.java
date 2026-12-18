@@ -582,13 +582,13 @@ class StudioFiles {
 		boolean reorderSound = version.script().hasSourceSound() && !StudioTimeline.isSourceOrder(edit.clips());
 		var spans = clean == null ? List.<StudioTimeline.SourceSpan>of()
 				: StudioTimeline.sourceSpans(edit.clips(), StudioTimeline.sourceCuts(version));
-		var id = Studio.digest(("composite-v1\n" + fingerprint(source) + "\n" + ranges + "\n" + reorderSound
+		var id = Studio.digest(("composite-v2\n" + fingerprint(source) + "\n" + ranges + "\n" + reorderSound
 				+ "\n" + edit.visuals() + "\n" + (clean == null ? "" : version.script()) + "\n" + spans
 				+ "\n" + StudioTimeline.captions(burn)).getBytes(StandardCharsets.UTF_8));
 		var output = editorPicture(flow, id);
 		if (Files.isRegularFile(output)) return output;
 		if (ranges.size() > StudioPictureGraph.MAX_INPUT_RANGES) {
-			// Sequential extraction bounds memory on a heavily split timeline.
+			// Batching bounds memory on a heavily split timeline.
 			source = renderManyRanges(flow, source, edit.clips(), ranges, reorderSound);
 			if (clean == null && edit.visuals().isEmpty() && burn.isEmpty()) return source;
 			ranges = List.of();
@@ -629,7 +629,7 @@ class StudioFiles {
 
 	private Path renderManyRanges(UUID flow, Path source, List<StudioTimeline.Clip> clips, List<StudioPictureGraph.Range> ranges,
 			boolean sourceSound) throws IOException, InterruptedException {
-		var kind = sourceSound ? "timeline-location-v1" : "timeline-v3";
+		var kind = sourceSound ? "batch-location-v1" : "batch-v1";
 		var id = Studio.digest((kind + "\n" + fingerprint(source) + "\n" + ranges).getBytes(StandardCharsets.UTF_8));
 		var output = editorPicture(flow, id);
 		if (Files.isRegularFile(output)) return output;
@@ -637,18 +637,12 @@ class StudioFiles {
 		try {
 			var list = new StringBuilder();
 			int index = 0;
-			for (var range : ranges) {
-				int first = range.first();
-				int end = range.end();
+			for (int offset = 0; offset < ranges.size(); offset += StudioPictureGraph.MAX_INPUT_RANGES) {
+				var batch = ranges.subList(offset, Math.min(offset + StudioPictureGraph.MAX_INPUT_RANGES, ranges.size()));
 				var part = "part-" + index++ + ".mp4";
-				run(work, List.of("ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-threads", "1",
-						"-ss", Integer.toString(range.seek()), "-i", source.toString(), "-map", "0:v:0", "-an", "-filter_threads", "1",
-						"-vf", range.filter(),
-						"-frames:v", Integer.toString(end - first), "-c:v", "libx264", "-threads:v", "2",
-						"-preset", "veryfast", "-bf", "0", "-pix_fmt", "yuv420p",
-						"-video_track_timescale", "12288", part), 45);
+				run(work, StudioPictureGraph.partial(source, batch, part), 60);
 				list.append("file '").append(part).append("'\n")
-						.append("duration ").append((end - first) / (double) StudioAudio.FRAMES_PER_SECOND).append('\n');
+						.append("duration ").append(StudioPictureGraph.duration(batch) / (double) StudioAudio.FRAMES_PER_SECOND).append('\n');
 			}
 			Files.writeString(work.resolve("parts.txt"), list);
 			var staged = work.resolve("edited.mp4");

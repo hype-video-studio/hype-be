@@ -10,7 +10,7 @@ import java.util.function.Function;
 /** Decode only needed intervals, then place pictures and text before a single H.264 encode. */
 final class StudioPictureGraph {
 	// Bound the number of independent source decoders even on 48-cut projects.
-	static final int MAX_INPUT_RANGES = 8;
+	static final int MAX_INPUT_RANGES = 12;
 
 	record Range(int first, int end, int fadeIn, int fadeOut) {
 		int seek() { return first / StudioAudio.FRAMES_PER_SECOND; }
@@ -38,11 +38,9 @@ final class StudioPictureGraph {
 		return List.copyOf(result);
 	}
 
-	static List<String> command(Path source, List<Range> ranges, List<StudioTimeline.Clip> sound,
-			List<StudioVisual.Placement> placements, Map<UUID, StudioVisual.Asset> assets,
-			Function<StudioVisual.Asset, Path> media, String text, String metadata) {
+	private static StringBuilder sequence(Path source, List<Range> ranges, List<String> args) {
 		if (ranges.size() > MAX_INPUT_RANGES) throw new IllegalArgumentException("Too many input decoders");
-		var args = new ArrayList<>(List.of("ffmpeg", "-v", "error", "-nostdin", "-threads", "1", "-i", source.toString()));
+		args.addAll(List.of("ffmpeg", "-v", "error", "-nostdin", "-threads", "1", "-i", source.toString()));
 		var graph = new StringBuilder();
 		if (ranges.isEmpty()) {
 			graph.append("[0:v]");
@@ -58,6 +56,27 @@ final class StudioPictureGraph {
 		}
 		// concat timestamps are in microseconds. Restore an integral 512 ticks/frame before overlaying.
 		graph.append("settb=1/12288,setpts=N*512[base0]");
+		return graph;
+	}
+
+	static List<String> partial(Path source, List<Range> ranges, String name) {
+		var args = new ArrayList<String>();
+		var graph = sequence(source, ranges, args);
+		args.addAll(List.of("-filter_complex_threads", "1", "-filter_complex", graph.toString(), "-map", "[base0]",
+				"-an", "-frames:v", Integer.toString(duration(ranges))));
+		addEncoder(args, name);
+		return args;
+	}
+
+	static int duration(List<Range> ranges) {
+		return ranges.stream().mapToInt(range -> range.end() - range.first()).sum();
+	}
+
+	static List<String> command(Path source, List<Range> ranges, List<StudioTimeline.Clip> sound,
+			List<StudioVisual.Placement> placements, Map<UUID, StudioVisual.Asset> assets,
+			Function<StudioVisual.Asset, Path> media, String text, String metadata) {
+		var args = new ArrayList<String>();
+		var graph = sequence(source, ranges, args);
 		int index = 0;
 		for (var clip : placements) {
 			var asset = assets.get(clip.assetId());
@@ -84,8 +103,12 @@ final class StudioPictureGraph {
 		else args.addAll(List.of("-map", "0:a:0?", "-c:a", "copy"));
 		args.addAll(List.of("-map_metadata", "0"));
 		if (metadata != null) args.addAll(List.of("-metadata", "comment=" + metadata));
-		args.addAll(List.of("-c:v", "libx264", "-threads:v", "3", "-preset", "veryfast", "-bf", "0",
-				"-pix_fmt", "yuv420p", "-r", "24", "-video_track_timescale", "12288", "-movflags", "+faststart", "composite.mp4"));
+		addEncoder(args, "composite.mp4");
 		return args;
+	}
+
+	private static void addEncoder(List<String> args, String name) {
+		args.addAll(List.of("-c:v", "libx264", "-threads:v", "3", "-preset", "veryfast", "-bf", "0",
+				"-pix_fmt", "yuv420p", "-r", "24", "-video_track_timescale", "12288", "-movflags", "+faststart", name));
 	}
 }

@@ -21,6 +21,16 @@ class StudioPictureGraphTest {
 		assertEquals(new StudioPictureGraph.Range(0, 527, 0, 0), ranges.getLast());
 	}
 
+	@Test void boundsTheDecoderCountAndPreservesTheExactBatchDuration() {
+		var batch = List.of(new StudioPictureGraph.Range(519, 720, 12, 0),
+				new StudioPictureGraph.Range(1, 2, 0, 0));
+		var command = StudioPictureGraph.partial(Path.of("movie.mp4"), batch, "part-0.mp4");
+		assertEquals("202", command.get(command.indexOf("-frames:v") + 1));
+		assertTrue(command.contains("-an"));
+		assertThrows(IllegalArgumentException.class, () -> StudioPictureGraph.partial(Path.of("movie.mp4"),
+				java.util.Collections.nCopies(StudioPictureGraph.MAX_INPUT_RANGES + 1, batch.getFirst()), "invalid.mp4"));
+	}
+
 	@Test void combinesVideoAndSubtitlesButKeepsTheRecordedSoundInputSeparate() {
 		var clips = List.of(cut(144, 720, 0, 0), cut(0, 144, 0, 0));
 		var asset = new StudioVisual.Asset(UUID.randomUUID(), "sample", StudioVisual.Kind.PHOTO, 720);
