@@ -115,7 +115,7 @@ class ExternalVideoJobs {
 		}
 		var approval = approve(original, consent, quote(original, files, previous == null ? null : previous.id()));
 		var id = UUID.randomUUID();
-		try { files.stageRendition(original, id); }
+		try { renditions.stageFiles(original, id); }
 		catch (IOException ex) { throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT); }
 		db.sql("""
 				INSERT INTO studio_external_video (id, source_id, request_id, snapshot, phase)

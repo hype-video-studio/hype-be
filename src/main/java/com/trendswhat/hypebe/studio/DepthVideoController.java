@@ -42,7 +42,7 @@ class DepthVideoController {
 	record Grid(int index, byte[] map) {}
 	record Request(String revision, DepthCamera.Path path, int strength, List<Grid> grids) {
 		void verify(Studio.Job job, boolean preview) {
-			if (!job.scriptRevision().equals(revision)) throw new ResponseStatusException(HttpStatus.CONFLICT);
+			if (!job.generationRevision().equals(revision)) throw new ResponseStatusException(HttpStatus.CONFLICT);
 			var cuts = job.script().cuts();
 			if (path == null || strength < 1 || strength > 3 || grids == null || grids.isEmpty()
 					|| grids.size() > (preview ? 1 : cuts.size())) throw invalid();
@@ -64,7 +64,7 @@ class DepthVideoController {
 			scenes.add(new Scene(scenes.size(), cut.title(), cut.endSecond() - cut.startSecond(),
 					cut.photo().origin() == Studio.PhotoOrigin.UPLOAD));
 		}
-		return new Plan(job.scriptRevision(), scenes, csrf.getToken());
+		return new Plan(job.generationRevision(), scenes, csrf.getToken());
 	}
 
 	private DepthCamera camera(UUID id, Studio.Job job, Request request, Grid grid) throws IOException {

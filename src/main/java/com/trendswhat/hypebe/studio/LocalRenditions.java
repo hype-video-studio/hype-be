@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.Objects;
 import java.util.UUID;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -51,9 +52,24 @@ class LocalRenditions {
 				""").params(source.toString(), owner).query(String.class).optional();
 		if (locked.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 		var job = eligible(source, owner);
-		if (!job.scriptRevision().equals(revision)) throw new ResponseStatusException(HttpStatus.CONFLICT);
-		files.stageRendition(job, id);
+		if (!job.generationRevision().equals(revision)) throw new ResponseStatusException(HttpStatus.CONFLICT);
+		stageFiles(job, id);
 		return job;
+	}
+
+	// Both approval transactions lock the project first. A legacy version has its own
+	// database id but still points to video.mp4 rather than video-{id}.mp4.
+	void stageFiles(Studio.Job job, UUID id) throws IOException {
+		UUID render = null;
+		if (job.publishedRenderId() != null) {
+			var version = projects.findVersion(job.id(), job.publishedRenderId())
+					.orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT));
+			if (!Objects.equals(version.script(), job.script()) || !Objects.equals(version.selection(), job.selection())
+					|| !Objects.equals(version.audioUpload(), job.audioUpload()))
+				throw new ResponseStatusException(HttpStatus.CONFLICT);
+			if (!version.legacy()) render = version.id();
+		}
+		files.stageRendition(job, id, render);
 	}
 
 	@Transactional(rollbackFor = IOException.class)

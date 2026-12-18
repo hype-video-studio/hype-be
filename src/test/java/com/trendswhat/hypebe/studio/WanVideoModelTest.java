@@ -31,7 +31,7 @@ class WanVideoModelTest {
 		var a = new Studio.Cut("A", "a", "s", "m", null, photo, 0, 15, false);
 		var b = new Studio.Cut("B", "b", "s", "m", null, card, 15, 30, false);
 		var original = mock(Studio.Job.class);
-		when(original.scriptRevision()).thenReturn("rev");
+		when(original.generationRevision()).thenReturn("rev");
 		when(original.script()).thenReturn(new Studio.Script("trip", null, List.of(a, b)));
 		var id = UUID.randomUUID();
 		for (var bad : List.of(List.of(-1), List.of(0, 0), List.of(1), List.of(3))) {

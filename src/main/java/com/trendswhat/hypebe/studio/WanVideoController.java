@@ -42,7 +42,7 @@ class WanVideoController {
 			return new Scene(i, cut.title(), cut.endSecond() - cut.startSecond(),
 					!cut.photo().url().startsWith("urn:hype:card:"));
 		}).toList();
-		return new Menu(project.scriptRevision(), scenes, model.inspect(), jobs.latest(id, owner), csrf.getToken());
+		return new Menu(project.generationRevision(), scenes, model.inspect(), jobs.latest(id, owner), csrf.getToken());
 	}
 
 	@GetMapping("/status")

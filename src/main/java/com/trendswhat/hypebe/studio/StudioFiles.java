@@ -45,10 +45,10 @@ class StudioFiles {
 		return video(id).resolveSibling(".motion-source.mp4");
 	}
 
-	void stageRendition(Studio.Job job, UUID id) throws IOException {
+	void stageRendition(Studio.Job job, UUID id, UUID render) throws IOException {
 		copyStoryboard(job, id);
 		if (job.status() == Studio.Status.COMPLETE) {
-			var original = video(job.id());
+			var original = video(job.id(), render);
 			if (!Files.isRegularFile(original, java.nio.file.LinkOption.NOFOLLOW_LINKS)) throw new IOException("Missing original");
 			Files.copy(original, originalFootage(id), java.nio.file.LinkOption.NOFOLLOW_LINKS);
 		}

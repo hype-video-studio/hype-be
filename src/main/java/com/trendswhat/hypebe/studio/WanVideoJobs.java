@@ -26,7 +26,7 @@ class WanVideoJobs {
 			if (requestId == null || profile == null || cuts == null || cuts.isEmpty()
 					|| cuts.size() > Studio.MAX_CUTS || motion == null || motion.isBlank() || motion.length() > 400)
 				throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
-			if (!original.scriptRevision().equals(revision)) throw conflict();
+			if (!original.generationRevision().equals(revision)) throw conflict();
 			int last = -1;
 			for (Integer i : cuts) {
 				if (i == null || i <= last || i >= original.script().cuts().size() ||

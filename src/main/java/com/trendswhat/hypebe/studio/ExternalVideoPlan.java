@@ -50,7 +50,7 @@ final class ExternalVideoPlan {
 				shots.getFirst().startSecond() != 0 || shots.getLast().endSecond() != Studio.TOTAL_SECONDS)
 			return unavailable("CHECK_LENGTH");
 		var version = new StringBuilder("kling-3.0/image-to-video/audio-off/v1")
-				.append('|').append(job.id()).append('|').append(job.scriptRevision())
+				.append('|').append(job.id()).append('|').append(job.generationRevision())
 				.append('|').append(job.audioUpload()).append('|').append(job.selection().audioMode())
 				.append('|').append(previous);
 		var models = Arrays.stream(Tier.values()).map(Tier::option).toList();
@@ -73,7 +73,7 @@ final class ExternalVideoPlan {
 			version.append('|').append(fingerprint).append('|').append(Studio.digest(prompt.getBytes(StandardCharsets.UTF_8)));
 			cuts.add(new Cut(i, cut.title(), seconds, Math.clamp(seconds, 3, 15), prompt, cut.photo().origin() == Studio.PhotoOrigin.UPLOAD));
 		}
-		return new Quote(Studio.digest(version.toString().getBytes(StandardCharsets.UTF_8)), job.scriptRevision(), models, List.copyOf(cuts), null);
+		return new Quote(Studio.digest(version.toString().getBytes(StandardCharsets.UTF_8)), job.generationRevision(), models, List.copyOf(cuts), null);
 	}
 
 	static String prompt(Studio.Cut cut) {
