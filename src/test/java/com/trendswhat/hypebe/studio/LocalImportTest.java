@@ -7,6 +7,18 @@ import org.springframework.web.server.ResponseStatusException;
 import static org.junit.jupiter.api.Assertions.*;
 
 class LocalImportTest {
+	@Test void fileLabelsStayInTheEditorUnlessTheOwnerWantsThemAsCaptions() {
+		var cut = new Studio.Cut("IMG_0038", "내 미디어", "IMG_0038.jpg", "줌", null, null, 0, 30, false);
+		for (var enabled : new boolean[]{true, false}) {
+			var script = new Studio.Script("여행", null, java.util.List.of(cut), null, enabled);
+			var version = new Studio.Version(null, true, null, script, java.util.List.of(), null, java.util.List.of());
+			var source = StudioTimeline.sourceCuts(version);
+			assertEquals("IMG_0038", source.getFirst().title());
+			var cues = StudioTimeline.captionCues(StudioTimeline.original(source), source);
+			assertEquals(enabled ? 1 : 0, cues.size());
+		}
+	}
+
 	private LocalProjectController.Input validate(String name, int size) {
 		return LocalProjectController.Input.validate(new MockMultipartFile("files", name, null, new byte[size]));
 	}

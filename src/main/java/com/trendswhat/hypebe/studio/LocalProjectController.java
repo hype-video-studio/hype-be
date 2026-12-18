@@ -46,6 +46,7 @@ class LocalProjectController {
 	@PostMapping(value = "/api/flows/local-project", consumes = MediaType.MULTIPART_FORM_DATA_VALUE, headers = "X-Hype-Import=1")
 	ResponseEntity<?> create(@RequestParam @NotBlank @Size(max = 100) String title, @RequestParam boolean sample,
 			@RequestParam(defaultValue = "false") boolean keepSound,
+			@RequestParam(defaultValue = "false") boolean fileCaptions,
 			@RequestParam(required = false, name = "files") List<MultipartFile> uploads, @AuthenticationPrincipal OidcUser user)
 			throws IOException {
 		long owner = users.idForSubject(user.getSubject());
@@ -63,7 +64,7 @@ class LocalProjectController {
 			Files.createDirectories(folder.getParent());
 			Files.createDirectory(folder);
 			created = true;
-			var script = sample ? movie.sample(id, title.strip()) : importMedia(id, title.strip(), inputs, media, keepSound);
+			var script = sample ? movie.sample(id, title.strip()) : importMedia(id, title.strip(), inputs, media, keepSound, fileCaptions);
 			projects.create(id, owner, script, media);
 			saved = true;
 			return ResponseEntity.status(HttpStatus.CREATED).body(new Created(id));
@@ -99,17 +100,17 @@ class LocalProjectController {
 	}
 
 	private Studio.Script importMedia(UUID id, String title, List<Input> sources, List<StudioVisual.Asset> media,
-			boolean keepSound) throws IOException, InterruptedException {
+			boolean keepSound, boolean fileCaptions) throws IOException, InterruptedException {
 		Path work = keepSound ? Files.createTempDirectory(files.video(id).getParent(), "location-") : null;
 		try {
-			return compose(id, title, sources, media, work);
+			return compose(id, title, sources, media, work, fileCaptions);
 		} finally {
 			if (work != null) StudioFiles.clear(work);
 		}
 	}
 
-	private Studio.Script compose(UUID id, String title, List<Input> sources, List<StudioVisual.Asset> media, Path work)
-			throws IOException, InterruptedException {
+	private Studio.Script compose(UUID id, String title, List<Input> sources, List<StudioVisual.Asset> media, Path work,
+			boolean fileCaptions) throws IOException, InterruptedException {
 		var marks = LocalMovie.boundaries(sources.size());
 		var shots = new ArrayList<LocalMovie.Shot>();
 		var cuts = new ArrayList<Studio.Cut>();
@@ -133,6 +134,6 @@ class LocalProjectController {
 			media.add(asset);
 		}
 		movie.compose(id, shots, false, null);
-		return new Studio.Script(title, null, cuts);
+		return new Studio.Script(title, null, cuts, null, fileCaptions);
 	}
 }

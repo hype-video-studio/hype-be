@@ -77,7 +77,8 @@ final class StudioTimeline {
 
 	static List<SourceCut> sourceCuts(Studio.Version source) {
 		return source.script().cuts().stream().map(cut -> new SourceCut(cut.title(),
-				cut.lyric() == null || cut.lyric().isBlank() || source.audioUpload() != null ? cut.title() : cut.lyric(),
+				Boolean.FALSE.equals(source.script().titleCaptions()) ? ""
+						: cut.lyric() == null || cut.lyric().isBlank() || source.audioUpload() != null ? cut.title() : cut.lyric(),
 				cut.startSecond() * FRAMES_PER_SECOND, cut.endSecond() * FRAMES_PER_SECOND, cut.photo() != null)).toList();
 	}
 

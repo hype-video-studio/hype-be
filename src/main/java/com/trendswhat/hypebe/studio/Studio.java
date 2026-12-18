@@ -129,7 +129,12 @@ final class Studio {
 	}
 
 	record Script(String title, String musicStyle, List<Cut> cuts,
-			@JsonInclude(JsonInclude.Include.NON_NULL) Destination destination) {
+			@JsonInclude(JsonInclude.Include.NON_NULL) Destination destination,
+			@JsonInclude(JsonInclude.Include.NON_NULL) Boolean titleCaptions) {
+		Script(String title, String musicStyle, List<Cut> cuts, Destination destination) {
+			this(title, musicStyle, cuts, destination, null);
+		}
+
 		Script(String title, String musicStyle, List<Cut> cuts) {
 			this(title, musicStyle, cuts, null);
 		}
@@ -153,7 +158,7 @@ final class Studio {
 		}
 
 		Script withCuts(List<Cut> updated) {
-			return new Script(title, musicStyle, updated, destination);
+			return new Script(title, musicStyle, updated, destination, titleCaptions);
 		}
 
 		Script reorder(List<Integer> order) {
