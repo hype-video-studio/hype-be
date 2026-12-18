@@ -96,4 +96,22 @@ class ExternalVideoPlanTest {
 		assertThrows(ResponseStatusException.class, () -> approve(source, new Consent(UUID.randomUUID(), menu.revision(),
 				Tier.PRO, List.of(0), 30 * 112, true), menu));
 	}
+
+	@Test void freezesOnlyTheApprovedInstructionsAndKeepsTimingFromTheServer(@TempDir Path root) throws Exception {
+		var source = project(root);
+		var menu = quote(source, files, null);
+		var chosen = List.of(0, 2);
+		var prompts = List.of("조용한 아침\nKeep the bridge still.", "Gentle waves.");
+		var consent = new Consent(UUID.randomUUID(), menu.revision(), Tier.STANDARD, chosen, 1512, true, prompts);
+		var snapshot = approve(source, consent, menu);
+		assertEquals(prompts, snapshot.chosen().stream().map(Cut::prompt).toList());
+		assertEquals(chosen, snapshot.chosen().stream().map(Cut::index).toList());
+		assertEquals(List.of(3, 15), snapshot.chosen().stream().map(Cut::billableSeconds).toList());
+		assertNotEquals(menu.cuts().getFirst().prompt(), snapshot.chosen().getFirst().prompt());
+		for (var invalid : List.of(List.of("one"), List.of("a", " "), List.of("a", "x".repeat(1501)),
+				List.of("a", "bad\rheader"), List.of("a", "b", "c"))) {
+			var wrong = new Consent(UUID.randomUUID(), menu.revision(), Tier.STANDARD, chosen, 1512, true, invalid);
+			assertThrows(ResponseStatusException.class, () -> approve(source, wrong, menu));
+		}
+	}
 }

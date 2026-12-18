@@ -32,7 +32,12 @@ final class ExternalVideoPlan {
 	record Option(String id, String name, int usdMillisPerSecond, String pricingPage) {}
 	record Cut(int index, String title, int seconds, int billableSeconds, String prompt, boolean upload) {}
 	record Quote(String revision, String scriptRevision, List<Option> models, List<Cut> cuts, String unavailable) {}
-	record Consent(UUID requestId, String revision, Tier model, List<Integer> cuts, int usdMillis, boolean confirmed) {}
+	record Consent(UUID requestId, String revision, Tier model, List<Integer> cuts, int usdMillis, boolean confirmed,
+			List<String> prompts) {
+		Consent(UUID id, String revision, Tier model, List<Integer> cuts, int price, boolean confirmed) {
+			this(id, revision, model, cuts, price, confirmed, null);
+		}
+	}
 	record Snapshot(Consent consent, String prompt, Studio.Selection selection, Studio.Script script, String audioUpload,
 			List<Cut> chosen) {}
 
@@ -87,6 +92,20 @@ final class ExternalVideoPlan {
 		if (!selected.stream().map(Cut::index).toList().equals(approval.cuts())) throw conflict();
 		int billable = selected.stream().mapToInt(Cut::billableSeconds).sum();
 		if (approval.usdMillis() != billable * approval.model().rate) throw conflict();
+		// Instructions are the only editable part of the provider payload. Keep timing and
+		// inputs server-owned, and freeze the text shown in the last confirmation screen.
+		if (approval.prompts() != null) {
+			if (approval.prompts().size() != selected.size()) throw conflict();
+			var customized = new ArrayList<Cut>();
+			for (int i = 0; i < selected.size(); i++) {
+				var prompt = approval.prompts().get(i);
+				if (prompt == null || prompt.isBlank() || prompt.length() > 1500
+						|| prompt.chars().anyMatch(c -> c != '\n' && c != '\t' && Character.isISOControl(c))) throw conflict();
+				var c = selected.get(i);
+				customized.add(new Cut(c.index(), c.title(), c.seconds(), c.billableSeconds(), prompt, c.upload()));
+			}
+			selected = List.copyOf(customized);
+		}
 		return new Snapshot(approval, job.prompt(), job.selection(), job.script(), job.audioUpload(), selected);
 	}
 
