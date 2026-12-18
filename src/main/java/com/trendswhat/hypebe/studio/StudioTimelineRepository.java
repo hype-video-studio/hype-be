@@ -71,6 +71,7 @@ class StudioTimelineRepository {
 				.param("clips", json.writeValueAsString(saved.clips())).param("markers", json.writeValueAsString(saved.markers()))
 				.param("captions", json.writeValueAsString(captions))
 				.param("visuals", json.writeValueAsString(saved.visuals())).update();
+		db.sql("UPDATE flow SET edited_at = CURRENT_TIMESTAMP(6) WHERE id = ?").param(flow.toString()).update();
 		return Optional.of(saved);
 	}
 }

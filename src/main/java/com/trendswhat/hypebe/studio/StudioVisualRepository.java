@@ -33,6 +33,7 @@ class StudioVisualRepository {
 		int count = db.sql("SELECT COUNT(*) FROM studio_visual_media WHERE flow_id = :flow")
 				.param("flow", flow.toString()).query(Integer.class).single();
 		if (count >= StudioVisual.MAX_ASSETS) return false;
+		db.sql("UPDATE flow SET edited_at = CURRENT_TIMESTAMP(6) WHERE id = ?").param(flow.toString()).update();
 		return db.sql("""
 				INSERT INTO studio_visual_media (flow_id, id, name, kind, duration_frames)
 				VALUES (:flow, :id, :name, :kind, :duration)

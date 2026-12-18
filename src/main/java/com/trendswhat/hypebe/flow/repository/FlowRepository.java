@@ -14,7 +14,11 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class FlowRepository {
 
-	public record RecentFlow(UUID id, String title, String status, Integer coverCutIndex) {}
+	public record RecentFlow(UUID id, String title, String status, Integer coverCutIndex, java.time.Instant modifiedAt) {
+		public RecentFlow(UUID id, String title, String status, Integer coverCutIndex) {
+			this(id, title, status, coverCutIndex, null);
+		}
+	}
 
 	private final JdbcClient db;
 
@@ -32,11 +36,18 @@ public class FlowRepository {
 	}
 
 	public List<RecentFlow> findRecentByOwner(long ownerId, int limit, long offset) {
+		return projects(ownerId, limit, offset, false, "");
+	}
+
+	public List<RecentFlow> projects(long ownerId, int limit, long offset, boolean trash, String keyword) {
 		return db.sql("""
+				SELECT * FROM (
 				SELECT f.id,
-				       LEFT(COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(s.script, '$.title')), ''),
+				       LEFT(COALESCE(f.display_name, NULLIF(JSON_UNQUOTE(JSON_EXTRACT(s.script, '$.title')), ''),
 				                     NULLIF(JSON_UNQUOTE(JSON_EXTRACT(s.selection, '$.title')), ''), f.prompt), 160) AS title,
-				       s.status,
+				       s.status, f.prompt,
+				       IFNULL(f.deleted_at, GREATEST(COALESCE(f.created_at, s.next_run, '1970-01-01'),
+				         COALESCE(f.edited_at,'1970-01-01'), COALESCE(s.changed_at,'1970-01-01'))) AS modified_at,
 				       (SELECT photo.cut_number - 1
 				        FROM JSON_TABLE(COALESCE(s.script, JSON_OBJECT()), '$.cuts[*]' COLUMNS (
 				             cut_number FOR ORDINALITY, url VARCHAR(2048) PATH '$.photo.url')) AS photo
@@ -44,13 +55,33 @@ public class FlowRepository {
 				        ORDER BY photo.cut_number LIMIT 1) AS cover_cut_index
 				FROM flow f
 				LEFT JOIN flow_studio s ON s.flow_id = f.id
-				WHERE f.user_id = ? AND f.deleted_at IS NULL
-				ORDER BY COALESCE(f.created_at, s.next_run) DESC, f.id DESC
+				WHERE f.user_id = ? AND (f.deleted_at IS NOT NULL) = ?
+				) library
+				WHERE LOCATE(?, title) > 0 OR LOCATE(?, prompt) > 0
+				ORDER BY modified_at DESC, id DESC
 				LIMIT ? OFFSET ?
-				""").params(ownerId, limit, offset)
+				""").params(ownerId, trash, keyword, keyword, limit, offset)
 				.query((row, index) -> new RecentFlow(UUID.fromString(row.getString("id")),
-						row.getString("title"), row.getString("status"), row.getObject("cover_cut_index", Integer.class)))
+						row.getString("title"), row.getString("status"), row.getObject("cover_cut_index", Integer.class), row.getTimestamp("modified_at").toInstant()))
 				.list();
+	}
+
+	public boolean rename(UUID id, long owner, String name) {
+		return db.sql("UPDATE flow SET display_name = ?, edited_at = CURRENT_TIMESTAMP(6) WHERE id = ? AND user_id = ? AND deleted_at IS NULL")
+				.params(name, id.toString(), owner).update() == 1;
+	}
+
+	public boolean restore(UUID id, long owner) {
+		return db.sql("UPDATE flow SET deleted_at = NULL, edited_at = CURRENT_TIMESTAMP(6) WHERE id = ? AND user_id = ? AND deleted_at IS NOT NULL")
+				.params(id.toString(), owner).update() == 1;
+	}
+
+	public boolean revise(UUID id, long owner, String prompt, String previous) {
+		return db.sql("""
+				UPDATE flow SET prompt = ?, ideas = NULL, edited_at = CURRENT_TIMESTAMP(6)
+				WHERE id = ? AND user_id = ? AND deleted_at IS NULL AND prompt = ?
+				  AND NOT EXISTS (SELECT 1 FROM flow_studio s WHERE s.flow_id = flow.id)
+				""").params(prompt, id.toString(), owner, previous).update() == 1;
 	}
 
 	public record Flow(String prompt, List<FlowIdeas.Idea> ideas) {}

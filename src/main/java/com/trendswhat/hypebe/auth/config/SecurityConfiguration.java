@@ -55,6 +55,10 @@ class SecurityConfiguration {
 										"/api/flows/{id}/studio/timeline/previews"))
 						.ignoringRequestMatchers(PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.PUT,
 								"/api/flows/{id}/studio/photos/{index}/choices/{choiceId}"),
+								PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.PUT, "/api/flows/{id}/name"),
+								PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.PUT, "/api/flows/{id}/restore"),
+								PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.PUT, "/api/flows/{id}/prompt"),
+								PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/flows/{id}/copies"),
 								PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.PUT,
 										"/api/flows/{id}/studio/photos/{index}/upload"),
 								PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.PUT,

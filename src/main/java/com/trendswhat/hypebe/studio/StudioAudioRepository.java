@@ -40,6 +40,7 @@ class StudioAudioRepository {
 		int count = db.sql("SELECT COUNT(*) FROM studio_audio_media WHERE flow_id = :flow")
 				.param("flow", flow.toString()).query(Integer.class).single();
 		if (count >= StudioAudio.MAX_ASSETS) return false;
+		db.sql("UPDATE flow SET edited_at = CURRENT_TIMESTAMP(6) WHERE id = ?").param(flow.toString()).update();
 		return db.sql("INSERT INTO studio_audio_media (flow_id, id, name, duration_frames) VALUES (:flow, :id, :name, :duration)")
 				.param("flow", flow.toString()).param("id", media.id().toString())
 				.param("name", media.name()).param("duration", media.durationFrames()).update() == 1;
@@ -57,6 +58,7 @@ class StudioAudioRepository {
 				ON DUPLICATE KEY UPDATE revision = :revision, keep_original = :keep, clips = :clips
 				""").param("flow", flow.toString()).param("revision", saved.revision()).param("keep", saved.keepOriginal())
 				.param("clips", json.writeValueAsString(saved.clips())).update();
+		db.sql("UPDATE flow SET edited_at = CURRENT_TIMESTAMP(6) WHERE id = ?").param(flow.toString()).update();
 		return Optional.of(saved);
 	}
 

@@ -37,6 +37,29 @@ class StudioFiles {
 			.defaultHeader("User-Agent", "HypeStudio/1.0 (contact@trendswhat.com)").build();
 	private final Path root = Path.of("build", "studio-media").toAbsolutePath();
 
+	void copyProject(UUID sourceId, UUID id) throws IOException {
+		var source = root.resolve(sourceId.toString());
+		if (!Files.isDirectory(source, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return;
+		var target = Files.createDirectory(root.resolve(id.toString()));
+		org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+				new org.springframework.transaction.support.TransactionSynchronization() {
+					@Override public void afterCompletion(int status) {
+						if (status == STATUS_ROLLED_BACK) {
+							try { clear(target); } catch (IOException ignored) { /* No database row exposes this directory. */ }
+						}
+					}
+				});
+		try (var paths = Files.list(source)) {
+			for (var path : paths.toList()) {
+				String name = path.getFileName().toString();
+				if (Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS) && !name.startsWith("editor-picture-")
+						&& !name.startsWith("editor-export-") && !name.startsWith(".")) {
+					Files.copy(path, target.resolve(name), java.nio.file.LinkOption.NOFOLLOW_LINKS);
+				}
+			}
+		}
+	}
+
 	private Path cachedPhoto(UUID flow, Studio.Photo photo) {
 		return referenceFile(flow, photoKey(photo));
 	}

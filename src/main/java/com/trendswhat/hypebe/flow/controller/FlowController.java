@@ -1,5 +1,9 @@
 package com.trendswhat.hypebe.flow.controller;
 
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+import org.springframework.web.bind.annotation.PutMapping;
 import java.util.List;
 import java.util.UUID;
 import com.trendswhat.hypebe.flow.service.FlowIdeaService;
@@ -31,7 +35,9 @@ class FlowController {
 
 	private static final int RECENT_PAGE_SIZE = 12;
 
-	record Prompt(String prompt) {}
+	record Prompt(@NotBlank @Size(max=2000) String prompt) {}
+	record Name(@NotBlank @Size(max=100) String name) {}
+	record Revision(@NotBlank @Size(max=2000) String prompt, @NotBlank @Size(max=2000) String previous) {}
 	record CreatedFlow(UUID id) {}
 	record RecentFlows(List<RecentFlow> items, boolean hasMore) {}
 
@@ -46,10 +52,14 @@ class FlowController {
 	}
 
 	@GetMapping("/api/flows")
-	ResponseEntity<RecentFlows> recent(@RequestParam(defaultValue = "1") int page, @AuthenticationPrincipal OidcUser user) {
+	ResponseEntity<RecentFlows> recent(@RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "false") boolean trash,
+			@RequestParam(defaultValue = "") String q, @AuthenticationPrincipal OidcUser user) {
 		if (page < 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
 		var offset = (page - 1L) * RECENT_PAGE_SIZE;
-		var items = flows.findRecentByOwner(users.idForSubject(user.getSubject()), RECENT_PAGE_SIZE + 1, offset);
+		if (q.length() > 100) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+		long owner = users.idForSubject(user.getSubject());
+		var items = !trash && q.isBlank() ? flows.findRecentByOwner(owner, RECENT_PAGE_SIZE + 1, offset)
+				: flows.projects(owner, RECENT_PAGE_SIZE + 1, offset, trash, q.strip());
 		boolean hasMore = items.size() > RECENT_PAGE_SIZE;
 		return ResponseEntity.ok().cacheControl(CacheControl.noStore())
 				.body(new RecentFlows(List.copyOf(items.subList(0, Math.min(items.size(), RECENT_PAGE_SIZE))), hasMore));
@@ -57,7 +67,7 @@ class FlowController {
 
 	@PostMapping(value = "/api/flows", consumes = MediaType.APPLICATION_JSON_VALUE)
 	@ResponseStatus(HttpStatus.CREATED)
-	CreatedFlow create(@RequestBody Prompt input, @AuthenticationPrincipal OidcUser user) {
+	CreatedFlow create(@Valid @RequestBody Prompt input, @AuthenticationPrincipal OidcUser user) {
 		if (input.prompt() == null || input.prompt().isBlank()) {
 			throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
 		}
@@ -80,6 +90,28 @@ class FlowController {
 		} catch (CannotAcquireLockException busy) {
 			return ResponseEntity.accepted().build();
 		}
+	}
+
+	@PutMapping(value = "/api/flows/{id}/name", consumes = MediaType.APPLICATION_JSON_VALUE)
+	@ResponseStatus(HttpStatus.NO_CONTENT)
+	void rename(@PathVariable UUID id, @Valid @RequestBody Name request, @AuthenticationPrincipal OidcUser user) {
+		if (!flows.rename(id, users.idForSubject(user.getSubject()), request.name().strip())) {
+			throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+		}
+	}
+
+	@PutMapping(value = "/api/flows/{id}/prompt", consumes = MediaType.APPLICATION_JSON_VALUE)
+	@ResponseStatus(HttpStatus.NO_CONTENT)
+	void revise(@PathVariable UUID id, @Valid @RequestBody Revision request, @AuthenticationPrincipal OidcUser user) {
+		if (!flows.revise(id, users.idForSubject(user.getSubject()), request.prompt().strip(), request.previous())) {
+			throw new ResponseStatusException(HttpStatus.CONFLICT);
+		}
+	}
+
+	@PutMapping(value = "/api/flows/{id}/restore", consumes = MediaType.APPLICATION_JSON_VALUE)
+	@ResponseStatus(HttpStatus.NO_CONTENT)
+	void restore(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user) {
+		if (!flows.restore(id, users.idForSubject(user.getSubject()))) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 	}
 
 	@DeleteMapping("/api/flows/{id}")
