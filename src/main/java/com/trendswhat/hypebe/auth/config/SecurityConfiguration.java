@@ -59,6 +59,7 @@ class SecurityConfiguration {
 								PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.PUT, "/api/flows/{id}/restore"),
 								PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.PUT, "/api/flows/{id}/prompt"),
 								PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/flows/{id}/copies"),
+								PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/flows/local-project"),
 								PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.PUT,
 										"/api/flows/{id}/studio/photos/{index}/upload"),
 								PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.PUT,

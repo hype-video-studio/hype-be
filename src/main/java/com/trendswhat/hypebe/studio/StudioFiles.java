@@ -674,7 +674,7 @@ class StudioFiles {
 		}
 	}
 
-	private static void validateEditorClock(Path work, Path video) throws IOException, InterruptedException {
+	static void validateEditorClock(Path work, Path video) throws IOException, InterruptedException {
 		run(work, List.of("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
 				"packet=pts,dts,duration", "-of", "csv=p=0", video.toString()), 12);
 		var packets = Files.readAllLines(work.resolve("process.out"));
@@ -869,7 +869,7 @@ class StudioFiles {
 		}
 	}
 
-	private static void validatePicture(Path work, Path video) throws IOException, InterruptedException {
+	static void validatePicture(Path work, Path video) throws IOException, InterruptedException {
 		run(work, List.of("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
 				"stream=codec_name,width,height,r_frame_rate,nb_frames,duration", "-of", "default=noprint_wrappers=1",
 				video.toString()), 12);
@@ -909,14 +909,14 @@ class StudioFiles {
 		}
 	}
 
-	private static void clear(Path work) throws IOException {
+	static void clear(Path work) throws IOException {
 		try (var paths = Files.list(work)) {
 			for (var path : paths.toList()) Files.deleteIfExists(path);
 		}
 		Files.deleteIfExists(work);
 	}
 
-	private static void run(Path work, List<String> command, int timeout) throws IOException, InterruptedException {
+	static void run(Path work, List<String> command, int timeout) throws IOException, InterruptedException {
 		var process = new ProcessBuilder(command).directory(work.toFile())
 				.redirectOutput(work.resolve("process.out").toFile())
 				.redirectError(work.resolve("process.err").toFile()).start();

@@ -1,0 +1,126 @@
+package com.trendswhat.hypebe.studio;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.stereotype.Component;
+
+/** Only normalized assets, never user file names or user text, enter the filter graph. */
+@Component
+class LocalMovie {
+	record Shot(Path source, boolean video, int seconds) {
+		Shot {
+			if (seconds < 1 || seconds > Studio.TOTAL_SECONDS) throw new IllegalArgumentException();
+		}
+	}
+
+	private final StudioFiles files;
+	LocalMovie(StudioFiles files) { this.files = files; }
+
+	static List<Integer> boundaries(int count) {
+		if (count < 1 || count > Studio.MAX_CUTS) throw new IllegalArgumentException();
+		return java.util.stream.IntStream.rangeClosed(0, count).map(i -> Math.round(i * 30f / count)).boxed().toList();
+	}
+
+	static void resource(String name, Path target) throws IOException {
+		try (var in = new ClassPathResource("studio/" + name).getInputStream()) {
+			Files.copy(in, target);
+		}
+	}
+
+	static List<String> arguments(List<Shot> shots, Path music) {
+		if (shots.isEmpty() || shots.size() > Studio.MAX_CUTS || shots.stream().mapToInt(Shot::seconds).sum() != Studio.TOTAL_SECONDS)
+			throw new IllegalArgumentException("Invalid project length");
+		var args = new ArrayList<>(List.of("ffmpeg", "-v", "error", "-nostdin", "-filter_complex_threads", "2"));
+		var graph = new StringBuilder();
+		for (int i = 0; i < shots.size(); i++) {
+			var shot = shots.get(i);
+			args.addAll(List.of("-threads", "1", "-protocol_whitelist", "file,pipe"));
+			if (shot.video()) args.addAll(List.of("-stream_loop", "-1"));
+			args.addAll(List.of("-i", shot.source().toString()));
+			int frames = shot.seconds() * StudioAudio.FRAMES_PER_SECOND;
+			// Keep wide pictures intact. A low-resolution blurred copy fills the unused space.
+			graph.append("[").append(i).append(":v]");
+			if (shot.video()) graph.append("trim=end_frame=").append(frames).append(",");
+			graph.append("setsar=1,split[back").append(i).append("][front").append(i).append("];")
+				.append("[back").append(i).append("]scale=90:160:force_original_aspect_ratio=increase,crop=90:160,")
+				.append("gblur=sigma=7,eq=brightness=-0.18,scale=720:1280,setsar=1[bg").append(i).append("];")
+				.append("[front").append(i).append("]scale=720:1280:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1[fg").append(i).append("];")
+				.append("[bg").append(i).append("][fg").append(i).append("]overlay=(W-w)/2:(H-h)/2:shortest=1,format=yuv420p,");
+			if (!shot.video()) {
+				graph.append("zoompan=z='1+0.035*on/").append(frames)
+						.append("':x='iw/2-iw/(2*zoom)':y='ih/2-ih/(2*zoom)':d=").append(frames)
+						.append(":s=720x1280:fps=24,");
+			}
+			graph.append("setsar=1,settb=1/24,setpts=N[v").append(i).append("];");
+		}
+		for (int i = 0; i < shots.size(); i++) graph.append("[v").append(i).append(']');
+		graph.append("concat=n=").append(shots.size()).append(":v=1:a=0,settb=1/24,setpts=N[v]");
+		if (music != null) args.addAll(List.of("-stream_loop", "-1", "-i", music.toString()));
+		args.addAll(List.of("-filter_complex", graph.toString(), "-map", "[v]"));
+		if (music != null) args.addAll(List.of("-map", shots.size() + ":a:0", "-af", "atrim=duration=30,afade=t=out:st=29:d=1",
+				"-c:a","aac","-ar","48000","-ac","2","-b:a","160k"));
+		else args.add("-an");
+		args.addAll(List.of("-t","30","-r","24","-c:v","libx264","-threads:v","3","-preset","veryfast",
+				"-crf","19","-bf","0","-pix_fmt","yuv420p","-video_track_timescale","12288","-movflags","+faststart","ready.mp4"));
+		return args;
+	}
+
+	void compose(UUID id, List<Shot> shots, boolean score, Path ownMusic) throws IOException, InterruptedException {
+		var target = files.video(id);
+		var work = Files.createTempDirectory(target.getParent(), "compose-");
+		try {
+			Path music = ownMusic;
+			if (score && music == null) {
+				music = work.resolve("score.m4a");
+				resource("score.m4a", music);
+			}
+			StudioFiles.run(work, arguments(shots, music), 100);
+			Path staged = work.resolve("ready.mp4");
+			StudioFiles.validatePicture(work, staged);
+			StudioFiles.validateEditorClock(work, staged);
+			Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+		} finally {
+			StudioFiles.clear(work);
+		}
+	}
+
+	Studio.Photo cover(UUID id, Path source) throws IOException {
+		var image = javax.imageio.ImageIO.read(source.toFile());
+		if (image == null) throw new IOException("No cover");
+		var rgb = new java.awt.image.BufferedImage(image.getWidth(),image.getHeight(),java.awt.image.BufferedImage.TYPE_INT_RGB);
+		var g = rgb.createGraphics();
+		try { g.drawImage(image,0,0,null); } finally { g.dispose(); }
+		try (var out = new java.io.ByteArrayOutputStream()) {
+			if (!javax.imageio.ImageIO.write(rgb,"jpg",out)) throw new IOException("No JPEG encoder");
+			byte[] bytes = out.toByteArray();
+			String hash = Studio.digest(bytes);
+			var photo = Studio.Photo.local(Studio.PhotoOrigin.UPLOAD, hash, hash);
+			Files.write(files.photo(id,0,photo),bytes);
+			return photo;
+		}
+	}
+
+	Studio.Script sample(UUID id, String title) throws IOException {
+		resource("gyeongju.mp4", files.video(id));
+		var names = List.of("문무대왕릉","대릉원","첨성대","교촌마을","불국사","동궁과 월지","월정교");
+		var lines = List.of("파도가 여는 아침","초록이 그린 곡선","하늘을 읽던 자리","지붕 사이로 난 길","나무 그늘에 쉬어 가요","물 위에 비친 궁궐","다리를 건너, 다시 경주");
+		int[] times = {0,4,9,13,16,20,24,30};
+		var cuts = new ArrayList<Studio.Cut>();
+		for (int i = 0; i < names.size(); i++) {
+			String credit = i == 4 ? "국립공원공단" : "한국관광공사";
+			var photo = new Studio.Photo("urn:hype:sample:gyeongju:" + i, "/edit/gyeongju-credits.txt",credit,
+					"촬영 원본과 음악 출처",null,null,null);
+			resource("frame-"+i+".jpg",files.photo(id,i,photo));
+			cuts.add(new Studio.Cut(lines.get(i), "경주 "+names.get(i), names.get(i)+"의 풍경을 담은 샘플 영상.",
+					"기존 촬영본에서 구간을 골라 연결합니다.", null, photo, times[i],times[i+1],false));
+		}
+		return new Studio.Script(title, "경주 여행 필름 연주곡", cuts);
+	}
+}
