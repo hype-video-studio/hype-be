@@ -94,6 +94,10 @@ class ExternalVideoService {
 		return files.video(job.id()).resolveSibling("external-" + index + ".mp4");
 	}
 
+	private Path incoming(Job job, int index) {
+		return files.video(job.id()).resolveSibling(".download-" + index + ".tmp");
+	}
+
 	private Status receive(Job job, long owner, KlingVideoModel.Key key) {
 		var checking = jobs.move(job, owner, Phase.POLLING, job.position(), job.ticket(), null);
 		var selected = job.snapshot().chosen().get(job.position());
@@ -101,16 +105,26 @@ class ExternalVideoService {
 		Path work = null;
 		try {
 			work = Files.createTempDirectory(output.getParent(), "receive-");
-			model.retrieve(job.ticket(), key, work.resolve("clip.mp4"));
+			// Keep one private, complete download when another local render holds the encoder.
+			// Never hold the encoder during network I/O, and never persist a signed URL.
+			Path cached = incoming(job, selected.index());
+			if (!Files.isRegularFile(cached)) {
+				model.retrieve(job.ticket(), key, work.resolve("download"));
+				Files.move(work.resolve("download"), cached, StandardCopyOption.ATOMIC_MOVE);
+			}
 			if (!slots.tryAcquire()) return retry(checking, owner, null);
 			try {
+				Files.move(cached, work.resolve("clip.mp4"), StandardCopyOption.ATOMIC_MOVE);
 				// Normalize timebase and discard the remote audio before using local music.
 				StudioFiles.run(work, List.of("ffmpeg", "-v", "error", "-nostdin", "-protocol_whitelist", "file,pipe",
 						"-threads", "2", "-f", "mov", "-i", "clip.mp4", "-an", "-sn", "-dn", "-map", "0:v:0",
 						"-vf", timing(selected) + "scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,setsar=1",
 						"-frames:v", Integer.toString(24 * selected.seconds()), "-threads:v", "2",
 						"-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p", "ready.mp4"), 60);
-				if (Files.size(work.resolve("ready.mp4")) < 1024) throw new IOException("Empty video");
+				StudioFiles.run(work, List.of("ffprobe", "-v", "error", "-select_streams", "v:0",
+						"-show_entries", "stream=nb_frames", "-of", "csv=p=0", "ready.mp4"), 12);
+				if (!Files.readString(work.resolve("process.out")).strip().equals(Integer.toString(24 * selected.seconds())))
+					throw new IOException("Incomplete video");
 				Files.move(work.resolve("ready.mp4"), output, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
 			} finally { slots.release(); }
 		} catch (KlingVideoModel.NotReady pending) {
@@ -174,6 +188,7 @@ class ExternalVideoService {
 			}
 			for (var cut : snapshot.chosen()) {
 				try { Files.deleteIfExists(clip(job, cut.index())); } catch (IOException ignored) {}
+				try { Files.deleteIfExists(incoming(job, cut.index())); } catch (IOException ignored) {}
 			}
 			return jobs.load(job.source(), job.id(), owner).view();
 		} finally { slots.release(); }
