@@ -407,6 +407,15 @@ class StudioController {
 			@AuthenticationPrincipal OidcUser user, @Valid @RequestBody PhotoChoiceRequest request) {
 		var job = editablePhoto(id, user, index);
 		if (!job.scriptRevision().equals(request.revision())) throw new ResponseStatusException(HttpStatus.CONFLICT);
+		if ("previous".equals(choiceId)) {
+			var previous = jobs.previousPhoto(job, index)
+					.orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT));
+			var hash = files.photoFingerprint(id, index, previous);
+			if (hash == null || (previous.contentHash() != null && !hash.equals(previous.contentHash()))) {
+				throw new ResponseStatusException(HttpStatus.CONFLICT);
+			}
+			return replacePhoto(job, users.idForSubject(user.getSubject()), index, previous.withHash(hash));
+		}
 		var choice = findChoice(job, index, choiceId);
 		if (!choice.photo().contentHash().equals(files.photoFingerprint(id, index, choice.photo()))) {
 			throw new ResponseStatusException(HttpStatus.CONFLICT);
@@ -448,19 +457,29 @@ class StudioController {
 		return ResponseEntity.accepted().body(studioView(load(id, owner)));
 	}
 
+	private static final class DuplicateReference extends RuntimeException {
+		final int number;
+		DuplicateReference(int number) { this.number = number; }
+	}
+
+	@org.springframework.web.bind.annotation.ExceptionHandler(DuplicateReference.class)
+	ResponseEntity<java.util.Map<String,Integer>> duplicateReference(DuplicateReference error) {
+		return ResponseEntity.unprocessableContent().body(java.util.Map.of("duplicateCut", error.number));
+	}
+
 	private Studio.View replacePhoto(Studio.Job job, long owner, int index, Studio.Photo photo) {
 		var cuts = new ArrayList<>(job.script().cuts());
 		for (int other = 0; other < cuts.size(); other++) {
 			var existing = cuts.get(other).photo();
 			if (other != index && existing != null && (photo.url().equals(existing.url())
 					|| photo.contentHash().equals(files.photoFingerprint(job.id(), other, existing)))) {
-				throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
+				throw new DuplicateReference(other + 1);
 			}
 		}
 		cuts.set(index, cuts.get(index).withPhoto(photo));
 		var script = job.script().withCuts(List.copyOf(cuts)).clearDisconnectedPhotoReuse();
 		boolean pendingPhotos = script.cuts().stream().anyMatch(cut -> cut.photo() == null);
-		boolean saved = pendingPhotos ? jobs.updateScriptAndPrepare(job, owner, script) : jobs.updateScript(job, owner, script);
+		boolean saved = jobs.replacePhoto(job, owner, script, index, pendingPhotos);
 		if (!saved) throw new ResponseStatusException(HttpStatus.CONFLICT);
 		return studioView(load(job.id(), owner));
 	}

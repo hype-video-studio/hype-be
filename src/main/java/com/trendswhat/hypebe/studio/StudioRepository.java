@@ -159,10 +159,34 @@ class StudioRepository {
 		return saveScript(job, owner, script, Studio.Status.SCRIPT_PENDING);
 	}
 
-	private boolean saveScript(Studio.Job job, long owner, Studio.Script script, Studio.Status next) {
+	record PreviousPhoto(int index, String current, Studio.Photo photo) {}
+
+    @Transactional
+    boolean replacePhoto(Studio.Job job, long owner, Studio.Script script, int index, boolean prepare) {
+        var before = job.script().cuts().get(index).photo();
+        if (!saveScript(job, owner, script, prepare ? Studio.Status.SCRIPT_PENDING : Studio.Status.REVIEW)) return false;
+        if (before != null) {
+            var previous = new PreviousPhoto(index, script.cuts().get(index).photo().url(), before);
+            db.sql("UPDATE flow_studio SET previous_photo = ? WHERE flow_id = ?")
+                    .params(json.writeValueAsString(previous), job.id().toString()).update();
+        }
+        return true;
+    }
+
+    Optional<Studio.Photo> previousPhoto(Studio.Job job, int index) {
+        var current = job.script().cuts().get(index).photo();
+        if (current == null) return Optional.empty();
+        return db.sql("SELECT previous_photo FROM flow_studio WHERE flow_id = ? AND previous_photo IS NOT NULL")
+                .param(job.id().toString()).query(String.class).optional()
+                .map(value -> json.readValue(value, PreviousPhoto.class))
+                .filter(value -> value.index() == index && current.url().equals(value.current()))
+                .map(PreviousPhoto::photo);
+    }
+
+    private boolean saveScript(Studio.Job job, long owner, Studio.Script script, Studio.Status next) {
 		return db.sql("""
 				UPDATE flow_studio s JOIN flow f ON s.flow_id = f.id
-				SET s.script = :script, s.status = :next, s.assets = NULL, s.error_code = NULL,
+				SET s.script = :script, s.previous_photo = NULL, s.status = :next, s.assets = NULL, s.error_code = NULL,
 				    s.next_run = CURRENT_TIMESTAMP(6), s.lease_until = NULL, s.lease_token = NULL
 				WHERE s.flow_id = :id AND f.user_id = :owner AND f.deleted_at IS NULL AND s.status = :status
 				  AND s.script = CAST(:previous AS JSON) AND s.assets <=> CAST(:assets AS JSON)
