@@ -1,9 +1,7 @@
 package com.trendswhat.hypebe.studio;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.List;
 import java.util.UUID;
 
@@ -59,8 +57,10 @@ class ExternalVideoJobs {
 	private final ObjectMapper json;
 	private final StudioRepository projects;
 	private final StudioFiles files;
+	private final LocalRenditions renditions;
 
-	ExternalVideoJobs(JdbcClient db, ObjectMapper json, StudioRepository projects, StudioFiles files) {
+	ExternalVideoJobs(JdbcClient db, ObjectMapper json, StudioRepository projects, StudioFiles files, LocalRenditions renditions) {
+		this.renditions = renditions;
 		this.db = db;
 		this.json = json;
 		this.projects = projects;
@@ -143,23 +143,9 @@ class ExternalVideoJobs {
 	void publish(Job job, long owner, Path ready, Path target) throws IOException {
 		var snapshot = job.snapshot();
 		var tier = snapshot.consent().model();
-		String displayName = snapshot.script().title();
-		String suffix = " · " + tier.label + (job.position() < snapshot.chosen().size() ? " 일부" : "");
-		int limit = 100 - suffix.length();
-		if (displayName.length() > limit)
-			displayName = displayName.substring(0, Character.isHighSurrogate(displayName.charAt(limit - 1)) ? limit - 1 : limit);
-		int inserted = db.sql("""
-				INSERT INTO flow (id, user_id, created_at, display_name, prompt, ideas)
-				SELECT ?, user_id, CURRENT_TIMESTAMP(6), ?, ?, ideas FROM flow
-				WHERE id = ? AND user_id = ? AND deleted_at IS NULL
-				""").params(job.id().toString(), displayName + suffix, snapshot.prompt(), job.source().toString(), owner).update();
-		if (inserted != 1) throw missing();
-		db.sql("""
-				INSERT INTO flow_studio(flow_id, status, selection, script, assets, audio_upload, script_provider, changed_at)
-				VALUES (:id, 'COMPLETE', :selection, :script, JSON_ARRAY(), :audio, 'local', CURRENT_TIMESTAMP(6))
-				""").param("id", job.id().toString()).param("selection", json.writeValueAsString(snapshot.selection()))
-				.param("script", json.writeValueAsString(snapshot.script())).param("audio", snapshot.audioUpload()).update();
+		var original = new LocalRenditions.Original(job.source(), snapshot.prompt(), snapshot.selection(), snapshot.script(), snapshot.audioUpload());
+		String label = tier.label + (job.position() < snapshot.chosen().size() ? " 일부" : "");
 		move(job, owner, Phase.COMPLETE, job.position(), null, null);
-		Files.move(ready, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+		renditions.publish(job.id(), owner, original, label, ready, target);
 	}
 }

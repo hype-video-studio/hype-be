@@ -221,7 +221,7 @@ class StudioFiles {
 		return "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(portraitJpeg(cached));
 	}
 
-	static byte[] portraitJpeg(Path cached) throws IOException {
+	static BufferedImage portrait(Path cached) throws IOException {
 		var source = readLocalPhoto(cached, 1);
 		int width = 720;
 		int height = 1280;
@@ -237,8 +237,12 @@ class StudioFiles {
 		} finally {
 			graphics.dispose();
 		}
+		return portrait;
+	}
+
+	static byte[] portraitJpeg(Path cached) throws IOException {
 		try (var image = new ByteArrayOutputStream()) {
-			if (!ImageIO.write(portrait, "jpeg", image)) throw new IOException("JPEG encoder unavailable");
+			if (!ImageIO.write(portrait(cached), "jpeg", image)) throw new IOException("JPEG encoder unavailable");
 			return image.toByteArray();
 		}
 	}
