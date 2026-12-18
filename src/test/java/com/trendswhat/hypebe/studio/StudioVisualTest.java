@@ -31,6 +31,21 @@ class StudioVisualTest {
 		assertThrows(IllegalArgumentException.class, () -> StudioVisual.validateAssets(List.of(valid), List.of()));
 	}
 
+	@Test
+	void overlaysRespectTheCaptionAreaAndDoNotMoveExistingProjects() {
+		var old = place(StudioVisual.Layer.OVERLAY, 0, 24);
+		assertEquals("x=main_w-overlay_w-24:y=24", old.position());
+		assertEquals(260, old.bounds().width);
+		for (var corner : StudioVisual.Corner.values()) {
+			for (var size : StudioVisual.Size.values()) {
+				var item = new StudioVisual.Placement(old.id(), old.assetId(), old.layer(), 0, 0, 24, corner, size);
+				assertEquals(corner.right, item.position().contains("main_w"));
+				assertEquals(corner.bottom, item.position().contains("main_h"));
+				assertTrue(item.bounds().height + 154 < 1280 - 346);
+			}
+		}
+	}
+
 	private StudioVisual.Placement place(StudioVisual.Layer layer, int start, int duration) {
 		return new StudioVisual.Placement(UUID.randomUUID(), clip.id(), layer, start, 0, duration);
 	}

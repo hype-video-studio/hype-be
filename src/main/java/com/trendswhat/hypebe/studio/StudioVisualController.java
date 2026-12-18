@@ -87,6 +87,17 @@ class StudioVisualController {
 		}
 	}
 
+	@GetMapping("/{media}/content")
+	ResponseEntity<Resource> content(@PathVariable UUID id, @PathVariable UUID media, @AuthenticationPrincipal OidcUser user) {
+		owner(id, user);
+		var asset = visuals.assets(id).stream().filter(item -> item.id().equals(media)).findFirst()
+				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+		var file = files.editorVisual(id, asset);
+		if (!Files.isRegularFile(file)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+		var type = asset.kind() == StudioVisual.Kind.PHOTO ? MediaType.IMAGE_PNG : MediaType.parseMediaType("video/mp4");
+		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(type).body(new FileSystemResource(file));
+	}
+
 	@GetMapping("/{media}/thumbnail")
 	ResponseEntity<Resource> thumbnail(@PathVariable UUID id, @PathVariable UUID media, @AuthenticationPrincipal OidcUser user) {
 		owner(id, user);

@@ -574,7 +574,7 @@ class StudioFiles {
 			throws IOException, InterruptedException {
 		var picture = renderEditorPicture(flow, source, edit.clips());
 		if (edit.visuals().isEmpty()) return picture;
-		var id = Studio.digest(("visual-layers-v2\n" + fingerprint(picture) + "\n" + edit.visuals())
+		var id = Studio.digest(("visual-layers-v3\n" + fingerprint(picture) + "\n" + edit.visuals())
 				.getBytes(StandardCharsets.UTF_8));
 		var output = editorPicture(flow, id);
 		if (Files.isRegularFile(output)) return output;
@@ -588,8 +588,8 @@ class StudioFiles {
 				if (asset.kind() == StudioVisual.Kind.PHOTO) args.addAll(List.of("-loop", "1", "-framerate", "24"));
 				args.addAll(List.of("-threads", "1", "-i", editorVisual(flow, asset).toString()));
 				boolean full = clip.layer() == StudioVisual.Layer.REPLACEMENT;
-				int width = full ? 720 : 260;
-				int height = full ? 1280 : 360;
+				int width = full ? 720 : clip.bounds().width;
+				int height = full ? 1280 : clip.bounds().height;
 				filters.append(';').append('[').append(index + 1).append(":v]")
 						.append("trim=start_frame=").append(clip.sourceInFrame())
 						.append(":end_frame=").append(clip.sourceInFrame() + clip.durationFrames())
@@ -601,7 +601,7 @@ class StudioFiles {
 				}
 				filters.append(",setpts=(N+").append(clip.startFrame()).append(")/(24*TB)[media").append(index).append(']')
 						.append(";[base").append(index).append("][media").append(index).append("]overlay=")
-						.append(full ? "x=0:y=0" : "x=main_w-overlay_w-24:y=24")
+						.append(clip.position())
 						.append(":eof_action=pass:repeatlast=0:enable='gte(t,").append(clip.startFrame() / 24.0)
 						.append(")*lt(t,").append(clip.endFrame() / 24.0).append(")'[base").append(++index).append(']');
 			}
@@ -645,13 +645,16 @@ class StudioFiles {
 					current = remaining.hasNext() ? remaining.next() : null;
 				}
 				var part = "part-" + index++ + ".mp4";
-				var videoFilter = new StringBuilder("trim=start_frame=").append(first).append(":end_frame=").append(end)
+				// All input pictures have the validated 24 fps clock. Seek by whole seconds, then trim exact frames.
+				int seekSeconds = first / StudioAudio.FRAMES_PER_SECOND;
+				int skipped = seekSeconds * StudioAudio.FRAMES_PER_SECOND;
+				var videoFilter = new StringBuilder("trim=start_frame=").append(first - skipped).append(":end_frame=").append(end - skipped)
 						.append(",setpts=N/(24*TB)");
 				if (slice.fadeIn() > 0) videoFilter.append(",fade=t=in:s=0:n=").append(slice.fadeIn());
 				if (slice.fadeOut() > 0) videoFilter.append(",fade=t=out:s=")
 						.append(slice.length() - slice.fadeOut() - 1).append(":n=").append(slice.fadeOut());
 				run(work, List.of("ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-threads", "1",
-						"-i", source.toString(), "-map", "0:v:0", "-an", "-filter_threads", "1",
+						"-ss", Integer.toString(seekSeconds), "-i", source.toString(), "-map", "0:v:0", "-an", "-filter_threads", "1",
 						"-vf", videoFilter.toString(),
 						"-frames:v", Integer.toString(end - first), "-c:v", "libx264", "-threads:v", "2",
 						"-preset", "veryfast", "-bf", "0", "-pix_fmt", "yuv420p",

@@ -19,11 +19,34 @@ final class StudioVisual {
 	static final long MAX_VIDEO_BYTES = 60_000_000;
 	enum Kind { PHOTO, VIDEO }
 	enum Layer { REPLACEMENT, OVERLAY }
+	enum Corner {
+		TOP_LEFT(false, false), TOP_RIGHT(true, false), BOTTOM_LEFT(false, true), BOTTOM_RIGHT(true, true);
+		final boolean right, bottom;
+		Corner(boolean right, boolean bottom) { this.right = right; this.bottom = bottom; }
+	}
+	enum Size {
+		SMALL(180, 250), MEDIUM(260, 360), LARGE(360, 496);
+		final int width, height;
+		Size(int width, int height) { this.width = width; this.height = height; }
+	}
 	record Asset(UUID id, String name, Kind kind, int durationFrames) {}
 	record Placement(@NotNull UUID id, @NotNull UUID assetId, @NotNull Layer layer,
 			@Min(0) @Max(TOTAL_FRAMES - 1) int startFrame,
 			@Min(0) @Max(TOTAL_FRAMES - 1) int sourceInFrame,
-			@Min(1) @Max(TOTAL_FRAMES) int durationFrames) {
+			@Min(1) @Max(TOTAL_FRAMES) int durationFrames,
+			@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) Corner corner,
+			@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) Size size) {
+		Placement(UUID id, UUID assetId, Layer layer, int startFrame, int sourceInFrame, int durationFrames) {
+			this(id, assetId, layer, startFrame, sourceInFrame, durationFrames, null, null);
+		}
+		Size bounds() { return size == null ? Size.MEDIUM : size; }
+		String position() {
+			if (layer == Layer.REPLACEMENT) return "x=0:y=0";
+			// Unpositioned projects retain their historical upper right alignment.
+			if (corner == null) return "x=main_w-overlay_w-24:y=24";
+			return (corner.right ? "x=main_w-overlay_w-24" : "x=24")
+					+ (corner.bottom ? ":y=main_h-overlay_h-346" : ":y=154");
+		}
 		int endFrame() { return startFrame + durationFrames; }
 	}
 
