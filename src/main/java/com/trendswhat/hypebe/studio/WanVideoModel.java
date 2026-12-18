@@ -41,8 +41,8 @@ class WanVideoModel implements Model<WanVideoModel.Request, WanVideoModel.Respon
 	}
 
 	record Installation(String binary, String work, String script, String comfy, List<String> roots) {}
-	record Machine(String gpu, int memory, int free, int ram, int available, List<Profile> profiles, String problem) {
-		static Machine absent(String code) { return new Machine("", 0, 0, 0, 0, List.of(), code); }
+	record Machine(String gpu, int memory, int free, int ram, int available, int load, List<Profile> profiles, String problem) {
+		static Machine absent(String code) { return new Machine("", 0, 0, 0, 0, -1, List.of(), code); }
 	}
 	record Options(Profile profile, long seed) implements ModelOptions {}
 	record Instructions(String prompt, byte[] jpeg) {}
@@ -86,7 +86,7 @@ class WanVideoModel implements Model<WanVideoModel.Request, WanVideoModel.Respon
 			var state = json.readTree(data);
 			return new Machine(state.path("gpu").asString(""), state.path("memory").asInt(0),
 					state.path("free").asInt(0), state.path("ram").asInt(0), state.path("available").asInt(0),
-					List.of(json.treeToValue(state.get("profiles"), Profile[].class)), state.path("problem").asString(null));
+					state.path("load").asInt(-1), List.of(json.treeToValue(state.get("profiles"), Profile[].class)), state.path("problem").asString(null));
 		} catch (Exception failure) {
 			if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
 			return Machine.absent("UNAVAILABLE");
