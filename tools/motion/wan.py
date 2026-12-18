@@ -55,6 +55,23 @@ def private_only(event, args):
         raise PermissionError("Local model network access is disabled")
 
 
+def select_gpu(rows):
+    """Prefer an idle, usable device over a busy device with more free memory."""
+    best, score = None, None
+    for row in csv.reader(rows.splitlines(), skipinitialspace=True):
+        try:
+            index, name, total, free, load = row
+            total, free, index = int(total), int(free), int(index)
+            load = int(load) if load.isdigit() else -1
+        except ValueError:
+            continue
+        candidate = (total >= 7400, load < 50 and free >= 5500, free, -load)
+        if score is None or candidate > score:
+            best = dict(gpu=name[:100], memory=total, free=free, load=load, index=index)
+            score = candidate
+    return best
+
+
 def hardware():
     import psutil
     v = psutil.virtual_memory()
@@ -82,17 +99,18 @@ def hardware():
     try:
         rows = subprocess.check_output([binary, "--query-gpu=index,name,memory.total,memory.free,utilization.gpu",
                                         "--format=csv,noheader,nounits"], encoding="utf-8", timeout=6)
-        for index, name, total, free, load in csv.reader(rows.splitlines(), skipinitialspace=True):
-            load = int(load) if load.isdigit() else 0
-            if int(free) > stats["free"] and (load < 50 or not stats["gpu"]):
-                stats.update(gpu=name[:100], memory=int(total), free=int(free), load=load, index=int(index))
+        stats.update(select_gpu(rows) or {})
     except (OSError, ValueError, subprocess.SubprocessError):
         pass
     return stats
 
 
-def has(roots, sub, name, minimum):
-    return any((p / sub / name).is_file() and (p / sub / name).stat().st_size >= minimum for p in roots)
+def has(roots, sub, name, expected):
+    for root in roots:
+        file = root / sub / name
+        if file.exists():
+            return not file.is_symlink() and file.is_file() and file.stat().st_size == expected
+    return False
 
 
 def profile(comfy, roots):

@@ -6,3 +6,8 @@
 
 .gradle/
 build/
+
+# Per-computer video runner configuration and model files
+/hype-wan.json
+/.hype-wan/
+/tools/motion/__pycache__/

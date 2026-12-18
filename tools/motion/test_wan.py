@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import patch
 import tempfile
 from pathlib import Path
+import prepare_wan
 import wan
 
 
@@ -35,6 +36,39 @@ class Profiles(unittest.TestCase):
         for event in ("socket.connect", "socket.bind", "socket.getaddrinfo"):
             with self.assertRaises(PermissionError):
                 wan.private_only(event, None)
+
+
+    def test_idle_gpu_with_room_wins_and_an_unreadable_row_does_not_hide_it(self):
+        rows = "0, Busy, 24000, 18400, 91\n1, unknown, N/A, N/A, 0\n2, Idle, 8192, 6580, 7\n"
+        self.assertEqual(wan.select_gpu(rows)["gpu"], "Idle")
+        self.assertEqual(wan.select_gpu(rows + "3, Spare, 16384, 14100, 6\n")["index"], 3)
+        self.assertEqual(wan.select_gpu("0, Idle, 8192, 7000, [N/A]")["load"], -1)
+        self.assertIsNone(wan.select_gpu("missing"))
+
+    def test_unexpected_local_files_are_not_silently_replaced_or_loaded(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(prepare_wan, "fetch") as fetch:
+            path = Path(d)
+            bad = path / "clip_vision" / wan.CLIP
+            bad.parent.mkdir()
+            bad.write_bytes(b"test")
+            self.assertFalse(wan.has([path], "clip_vision", wan.CLIP, 12))
+            with self.assertRaises(SystemExit):
+                prepare_wan.prepare([path], "compact", True, False)
+            fetch.assert_not_called()
+            self.assertEqual(bad.read_bytes(), b"test")
+
+    def test_setup_plan_has_no_side_effects_and_the_installer_reuses_verified_weights(self):
+        import hashlib
+        spec = {"x.safetensors": {"bundle": "common", "bytes": 4, "sha256": hashlib.sha256(b"test").hexdigest()}}
+        with tempfile.TemporaryDirectory() as d, patch.object(prepare_wan, "FILES", spec), patch.object(prepare_wan, "fetch") as fetch:
+            original = Path(d)
+            fresh = original / "new"
+            prepare_wan.prepare([fresh], "all", False, False)
+            self.assertFalse(fresh.exists())
+            (original / "x.safetensors").write_bytes(b"test")
+            prepare_wan.prepare([fresh, original], "all", True, False)
+            self.assertFalse(fresh.exists())
+            fetch.assert_not_called()
 
 
 if __name__ == "__main__":
