@@ -9,6 +9,24 @@ import org.springframework.web.server.ResponseStatusException;
 import static org.junit.jupiter.api.Assertions.*;
 
 class LocalStoryboardTest {
+	@Test void changingTheOpeningStopUpdatesTheStoryAndKeepsTheAuthorityOfTheOriginalCard() {
+		var original = List.of("바다", "숲", "언덕", "등대");
+		var idea = new FlowIdeas.Idea(FlowIdeas.Kind.kind1, "대상", "바다로", "바다에서",
+				new FlowIdeas.Lyrics("바다로", "피아노", List.of("바다에", "숲 너머", "등대 앞")), original,
+				new FlowIdeas.Treatment("빛과 여운", "전환", "이유", original, Map.of(), false));
+		var route = List.of("숲", "바다", "등대", "언덕");
+		var revised = LocalStoryboards.forRoute(idea, route);
+		assertEquals("숲 · 빛과 여운", revised.title());
+		assertEquals("숲에서", revised.hook());
+		assertEquals(List.of("숲에", "바다 너머", "언덕 앞"), revised.lyrics().lines());
+		var selection = new Studio.Selection(Studio.IdeaKind.kind1, revised.title(), revised.hook(), Studio.AudioMode.INSTRUMENTAL, route);
+		var script = LocalStoryboards.draft(revised, selection);
+		assertEquals(revised.title(), script.title());
+		assertEquals("숲에서", script.cuts().getFirst().motion());
+		assertEquals("바다로", idea.title());
+		assertSame(idea, LocalStoryboards.forRoute(idea, original));
+	}
+
 	@Test void onlyAcceptsUniqueStopsFromTheDisplayedChoices() {
 		var route = List.of("바다","숲","언덕","등대");
 		var choices = List.of("바다","숲","언덕","등대","산책로","카페");

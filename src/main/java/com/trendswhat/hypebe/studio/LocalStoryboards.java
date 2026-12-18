@@ -40,8 +40,9 @@ class LocalStoryboards {
 						&& i.title().equals(input.title()) && i.hook().equals(input.hook())).findFirst()
 				.orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT));
 		var route = verifiedRoute(selected, input.itinerary());
-		var selection = new Studio.Selection(input.kind(), selected.title(), selected.hook(), input.audioMode(), route);
-		var script = resolve(job.id(), draft(selected, selection));
+		var revised = forRoute(selected, route);
+		var selection = new Studio.Selection(input.kind(), revised.title(), revised.hook(), input.audioMode(), route);
+		var script = resolve(job.id(), draft(revised, selection));
 		projects.draft(job, owner, flow, selection, script);
 	}
 
@@ -52,6 +53,28 @@ class LocalStoryboards {
 			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
 		if (route.size() < Studio.MIN_CUTS) return List.of("첫 장면", "여행의 시작", "가장 기억나는 순간", "마지막 풍경");
 		return route;
+	}
+
+	// The original title and hook identify the saved choice. Only use the verified route for the editor.
+	static FlowIdeas.Idea forRoute(FlowIdeas.Idea idea, List<String> route) {
+		var original = idea.itinerary();
+		if (idea.treatment() == null || original.size() != route.size() || route.isEmpty() || original.equals(route)) return idea;
+		var hook = idea.hook().replace(original.getFirst(), route.getFirst());
+		var title = idea.title();
+		var focus = !route.getFirst().equals(original.getFirst()) ? route.getFirst()
+				: !route.getLast().equals(original.getLast()) ? route.getLast() : null;
+		if (focus != null) title = limit(focus + " · " + idea.treatment().style(), 100);
+		var lyrics = idea.lyrics();
+		if (lyrics != null) {
+			var lines = lyrics.lines().stream().map(line -> {
+				for (int i = 0; i < original.size(); i++) {
+					if (line.startsWith(original.get(i))) return route.get(i) + line.substring(original.get(i).length());
+				}
+				return line;
+			}).toList();
+			lyrics = new FlowIdeas.Lyrics(title, lyrics.genre(), lines);
+		}
+		return new FlowIdeas.Idea(idea.kind(), idea.topic(), title, hook, lyrics, route, idea.treatment());
 	}
 
 	static Studio.Script draft(FlowIdeas.Idea idea, Studio.Selection selection) {
