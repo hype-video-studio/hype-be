@@ -125,7 +125,7 @@ final class TravelVideoTitles {
 	}
 
 	private void appendText(String text, int size, String x, String y, String timing, TextStyle style) throws IOException {
-		var file = "title-" + nextFile++ + ".txt";
+		var file = (style == TextStyle.CAPTION ? "subtitle-" : "title-") + nextFile++ + ".txt";
 		Files.writeString(work.resolve(file), text);
 		filters.append(",drawtext=fontfile=").append(FONT_FILE).append(":textfile=").append(file)
 				.append(":expansion=none:fontsize=").append(size)

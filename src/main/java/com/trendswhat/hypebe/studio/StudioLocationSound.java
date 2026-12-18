@@ -7,7 +7,11 @@ final class StudioLocationSound {
 	private StudioLocationSound() {}
 
 	static String filter(List<StudioTimeline.Clip> clips) {
-		var graph = new StringBuilder("[1:a:0]aresample=48000,apad=whole_len=")
+		return filter(clips, 1);
+	}
+
+	static String filter(List<StudioTimeline.Clip> clips, int source) {
+		var graph = new StringBuilder("[").append(source).append(":a:0]aresample=48000,apad=whole_len=")
 				.append(StudioAudio.TOTAL_FRAMES * StudioAudio.SAMPLES_PER_FRAME)
 				.append(",asplit=").append(clips.size());
 		for (int i = 0; i < clips.size(); i++) graph.append("[in").append(i).append(']');

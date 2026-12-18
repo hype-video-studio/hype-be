@@ -562,28 +562,52 @@ class StudioFiles {
 		if (Files.size(sound) < samples * 4L) throw new IOException("Incomplete original sound");
 	}
 
-	private static String containedScale(int width, int height) {
+	static String containedScale(int width, int height) {
 		String factor = "min(" + width + "/iw," + height + "/ih)";
 		return "scale=w='max(2,trunc(iw*" + factor + "/2)*2)':h='max(2,trunc(ih*" + factor + "/2)*2)',setsar=1";
 	}
 
 	Path renderEditorPicture(UUID flow, Studio.Version version, StudioTimeline.Arrangement edit, Map<UUID, StudioVisual.Asset> assets)
 			throws IOException, InterruptedException {
+		return renderEditorPicture(flow, version, edit, assets, List.of());
+	}
+
+	Path renderEditorPicture(UUID flow, Studio.Version version, StudioTimeline.Arrangement edit, Map<UUID, StudioVisual.Asset> assets,
+			List<StudioTimeline.Caption> burn) throws IOException, InterruptedException {
 		var original = video(flow, version.legacy() ? null : version.id());
-		if (!StudioTimeline.needsRender(edit)) return original;
+		if (!StudioTimeline.needsRender(edit) && burn.isEmpty()) return original;
 		var clean = cleanEditorSource(flow, version, original);
-		var picture = renderEditorPicture(flow, clean == null ? original : clean, edit, assets,
-				version.script().hasSourceSound());
-		if (clean == null) return picture;
-		var spans = StudioTimeline.sourceSpans(edit.clips(), StudioTimeline.sourceCuts(version));
-		var id = Studio.digest(("editor-titles-v2\n" + picture.getFileName() + "\n" + version.script() + "\n" + spans)
-				.getBytes(StandardCharsets.UTF_8));
+		var source = clean == null ? original : clean;
+		var ranges = StudioTimeline.needsRender(edit.clips()) ? StudioPictureGraph.ranges(edit.clips()) : List.<StudioPictureGraph.Range>of();
+		boolean reorderSound = version.script().hasSourceSound() && !StudioTimeline.isSourceOrder(edit.clips());
+		var spans = clean == null ? List.<StudioTimeline.SourceSpan>of()
+				: StudioTimeline.sourceSpans(edit.clips(), StudioTimeline.sourceCuts(version));
+		var id = Studio.digest(("composite-v1\n" + fingerprint(source) + "\n" + ranges + "\n" + reorderSound
+				+ "\n" + edit.visuals() + "\n" + (clean == null ? "" : version.script()) + "\n" + spans
+				+ "\n" + StudioTimeline.captions(burn)).getBytes(StandardCharsets.UTF_8));
 		var output = editorPicture(flow, id);
 		if (Files.isRegularFile(output)) return output;
-		var work = Files.createTempDirectory(output.getParent(), "editor-titles-");
+		if (ranges.size() > StudioPictureGraph.MAX_INPUT_RANGES) {
+			// Sequential extraction bounds memory on a heavily split timeline.
+			source = renderManyRanges(flow, source, edit.clips(), ranges, reorderSound);
+			if (clean == null && edit.visuals().isEmpty() && burn.isEmpty()) return source;
+			ranges = List.of();
+			reorderSound = false;
+		}
+		var work = Files.createTempDirectory(output.getParent(), "visual-composite-");
 		try {
-			var titles = TravelVideoTitles.prepare(work, prepareTitleFont(work), version.script(), spans, photo -> cachedPhoto(flow, photo));
-			renderText(work, picture, output, titles.filters().substring(1), titles.metadata());
+			var font = clean != null || !burn.isEmpty() ? prepareTitleFont(work) : null;
+			var titles = clean == null ? null
+					: TravelVideoTitles.prepare(work, font, version.script(), spans, photo -> cachedPhoto(flow, photo));
+			var text = titles == null ? "" : titles.filters().substring(1);
+			if (!burn.isEmpty()) text += (text.isEmpty() ? "" : ",") + TravelVideoTitles.subtitles(work, font, burn);
+			var args = StudioPictureGraph.command(source, ranges, reorderSound ? edit.clips() : List.of(),
+					edit.visuals(), assets, asset -> editorVisual(flow, asset), text, titles == null ? null : titles.metadata());
+			run(work, args, 115);
+			var staged = work.resolve("composite.mp4");
+			validatePicture(work, staged);
+			validateEditorClock(work, staged);
+			Files.move(staged, output, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
 			return output;
 		} finally {
 			clear(work);
@@ -603,66 +627,8 @@ class StudioFiles {
 		return output;
 	}
 
-	private Path renderEditorPicture(UUID flow, Path source, StudioTimeline.Arrangement edit, Map<UUID, StudioVisual.Asset> assets,
+	private Path renderManyRanges(UUID flow, Path source, List<StudioTimeline.Clip> clips, List<StudioPictureGraph.Range> ranges,
 			boolean sourceSound) throws IOException, InterruptedException {
-		var picture = renderEditorPicture(flow, source, edit.clips(), sourceSound);
-		if (edit.visuals().isEmpty()) return picture;
-		var id = Studio.digest(("visual-layers-v3\n" + fingerprint(picture) + "\n" + edit.visuals())
-				.getBytes(StandardCharsets.UTF_8));
-		var output = editorPicture(flow, id);
-		if (Files.isRegularFile(output)) return output;
-		var work = Files.createTempDirectory(output.getParent(), "visual-composite-");
-		try {
-			var args = new ArrayList<>(List.of("ffmpeg", "-v", "error", "-nostdin", "-threads", "1", "-i", picture.toString()));
-			var filters = new StringBuilder("[0:v]setpts=PTS-STARTPTS[base0]");
-			int index = 0;
-			for (var clip : edit.visuals()) {
-				var asset = assets.get(clip.assetId());
-				if (asset.kind() == StudioVisual.Kind.PHOTO) args.addAll(List.of("-loop", "1", "-framerate", "24"));
-				args.addAll(List.of("-threads", "1", "-i", editorVisual(flow, asset).toString()));
-				boolean full = clip.layer() == StudioVisual.Layer.REPLACEMENT;
-				int width = full ? 720 : clip.bounds().width;
-				int height = full ? 1280 : clip.bounds().height;
-				filters.append(';').append('[').append(index + 1).append(":v]")
-						.append("trim=start_frame=").append(clip.sourceInFrame())
-						.append(":end_frame=").append(clip.sourceInFrame() + clip.durationFrames())
-						.append(',').append(containedScale(width, height));
-				if (full) {
-					filters.append(",format=rgb24,pad=720:1280:(ow-iw)/2:(oh-ih)/2:black");
-				} else {
-					filters.append(",format=rgba");
-				}
-				filters.append(",setpts=(N+").append(clip.startFrame()).append(")/(24*TB)[media").append(index).append(']')
-						.append(";[base").append(index).append("][media").append(index).append("]overlay=")
-						.append(clip.position())
-						.append(":eof_action=pass:repeatlast=0:enable='gte(t,").append(clip.startFrame() / 24.0)
-						.append(")*lt(t,").append(clip.endFrame() / 24.0).append(")'[base").append(++index).append(']');
-			}
-			var staged = work.resolve("composite.mp4");
-			args.addAll(List.of("-filter_complex_threads", "1", "-filter_complex", filters.toString(), "-map", "[base" + index + "]",
-					"-map", "0:a:0?", "-map_metadata", "0", "-c:a", "copy", "-c:v", "libx264", "-threads:v", "2",
-					"-preset", "veryfast", "-bf", "0", "-pix_fmt", "yuv420p", "-frames:v", Integer.toString(StudioAudio.TOTAL_FRAMES),
-					"-video_track_timescale", "12288", "-movflags", "+faststart", staged.toString()));
-			run(work, args, 95);
-			validatePicture(work, staged);
-			validateEditorClock(work, staged);
-			Files.move(staged, output, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-			return output;
-		} finally {
-			clear(work);
-		}
-	}
-
-	Path renderEditorPicture(UUID flow, Path source, List<StudioTimeline.Clip> clips)
-			throws IOException, InterruptedException {
-		return renderEditorPicture(flow, source, clips, false);
-	}
-
-	private Path renderEditorPicture(UUID flow, Path source, List<StudioTimeline.Clip> clips, boolean sourceSound)
-			throws IOException, InterruptedException {
-		if (!StudioTimeline.needsRender(clips)) return source;
-		var ranges = clips.stream().map(clip -> clip.sourceInFrame() + "-" + clip.sourceOutFrame()
-				+ ":" + clip.fadeIn() + ":" + clip.fadeOut()).toList();
 		var kind = sourceSound ? "timeline-location-v1" : "timeline-v3";
 		var id = Studio.digest((kind + "\n" + fingerprint(source) + "\n" + ranges).getBytes(StandardCharsets.UTF_8));
 		var output = editorPicture(flow, id);
@@ -671,30 +637,13 @@ class StudioFiles {
 		try {
 			var list = new StringBuilder();
 			int index = 0;
-			var remaining = clips.iterator();
-			var current = remaining.next();
-			while (current != null) {
-				var slice = current;
-				int first = slice.sourceInFrame();
-				int end = slice.sourceOutFrame();
-				current = remaining.hasNext() ? remaining.next() : null;
-				// Adjacent original frames are one extraction even if they have different editing metadata.
-				while (!slice.hasFade() && current != null && !current.hasFade() && current.sourceInFrame() == end) {
-					end = current.sourceOutFrame();
-					current = remaining.hasNext() ? remaining.next() : null;
-				}
+			for (var range : ranges) {
+				int first = range.first();
+				int end = range.end();
 				var part = "part-" + index++ + ".mp4";
-				// All input pictures have the validated 24 fps clock. Seek by whole seconds, then trim exact frames.
-				int seekSeconds = first / StudioAudio.FRAMES_PER_SECOND;
-				int skipped = seekSeconds * StudioAudio.FRAMES_PER_SECOND;
-				var videoFilter = new StringBuilder("trim=start_frame=").append(first - skipped).append(":end_frame=").append(end - skipped)
-						.append(",setpts=N/(24*TB)");
-				if (slice.fadeIn() > 0) videoFilter.append(",fade=t=in:s=0:n=").append(slice.fadeIn());
-				if (slice.fadeOut() > 0) videoFilter.append(",fade=t=out:s=")
-						.append(slice.length() - slice.fadeOut() - 1).append(":n=").append(slice.fadeOut());
 				run(work, List.of("ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-threads", "1",
-						"-ss", Integer.toString(seekSeconds), "-i", source.toString(), "-map", "0:v:0", "-an", "-filter_threads", "1",
-						"-vf", videoFilter.toString(),
+						"-ss", Integer.toString(range.seek()), "-i", source.toString(), "-map", "0:v:0", "-an", "-filter_threads", "1",
+						"-vf", range.filter(),
 						"-frames:v", Integer.toString(end - first), "-c:v", "libx264", "-threads:v", "2",
 						"-preset", "veryfast", "-bf", "0", "-pix_fmt", "yuv420p",
 						"-video_track_timescale", "12288", part), 45);
@@ -705,7 +654,7 @@ class StudioFiles {
 			var staged = work.resolve("edited.mp4");
 			var join = new ArrayList<>(List.of("ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-f", "concat",
 					"-safe", "1", "-i", "parts.txt", "-i", source.toString(), "-map", "0:v:0", "-c:v", "copy"));
-			if (sourceSound && !StudioTimeline.isSourceOrder(clips)) {
+			if (sourceSound) {
 				join.addAll(List.of("-filter_complex_threads", "1", "-filter_complex", StudioLocationSound.filter(clips),
 						"-map", "[sound]", "-c:a", "aac", "-threads:a", "1", "-b:a", "160k"));
 			} else {

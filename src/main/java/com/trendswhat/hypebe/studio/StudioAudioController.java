@@ -159,12 +159,13 @@ class StudioAudioController {
 		var timeline = request.timelineRevision() == null ? null : exportTimeline(id, source, request.timelineRevision());
 		if (!ffmpeg.tryAcquire()) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
 		try {
-			var sequence = timeline == null ? picture : files.renderEditorPicture(id, source, timeline, visuals.check(id, timeline));
-			var mixed = files.mixEditorAudio(id, sequence, edit);
-			if (timeline == null) return new Export(mixed, false, null);
+			if (timeline == null) return new Export(files.mixEditorAudio(id, picture, edit), false, null);
 			var cues = StudioTimeline.captionCues(timeline, StudioTimeline.sourceCuts(source));
 			boolean burn = !Boolean.FALSE.equals(request.burnCaptions());
-			var output = cues.isEmpty() ? mixed : files.bindEditorCaptions(id, mixed, cues, burn);
+			boolean combine = burn && !cues.isEmpty() && StudioTimeline.needsRender(timeline);
+			var sequence = files.renderEditorPicture(id, source, timeline, visuals.check(id, timeline), combine ? cues : List.of());
+			var mixed = files.mixEditorAudio(id, sequence, edit);
+			var output = cues.isEmpty() ? mixed : files.bindEditorCaptions(id, mixed, cues, burn && !combine);
 			var version = history.isEmpty() ? null : history.get().remember(id, owner, source, timeline, edit, output, !cues.isEmpty(), burn);
 			return new Export(output, !cues.isEmpty(), version);
 		} catch (IOException | IllegalArgumentException ex) {
