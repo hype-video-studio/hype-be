@@ -1,0 +1,52 @@
+package com.trendswhat.hypebe.studio;
+
+import java.nio.file.Path;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.ObjectMapper;
+
+import static com.trendswhat.hypebe.studio.WanVideoModel.*;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class WanVideoModelTest {
+	@Test void anAbsentRunnerCannotInitiateAnyRemoteCall(@TempDir Path root) {
+		var wan = new WanVideoModel(new ObjectMapper(), root.resolve("missing-config"));
+		assertTrue(wan.inspect().profiles().isEmpty());
+		assertEquals("NOT_INSTALLED", wan.inspect().problem());
+		var request = new Request(new Instructions("private", new byte[8]),
+				new Options(Profile.COMPACT, 1), ignored -> {}, new AtomicBoolean());
+		assertThrows(Failed.class, () -> wan.call(request));
+		assertFalse(request.toString().contains("private"));
+	}
+
+	@Test void staleDuplicateAndUnsupportedShotsAreRejected() {
+		var photo = new Studio.Photo("urn:hype:reference:UPLOAD:1", null, "photo", "private");
+		var card = new Studio.Photo("urn:hype:card:2", null, "card", "generated");
+		var a = new Studio.Cut("A", "a", "s", "m", null, photo, 0, 15, false);
+		var b = new Studio.Cut("B", "b", "s", "m", null, card, 15, 30, false);
+		var original = mock(Studio.Job.class);
+		when(original.scriptRevision()).thenReturn("rev");
+		when(original.script()).thenReturn(new Studio.Script("trip", null, List.of(a, b)));
+		var id = UUID.randomUUID();
+		for (var bad : List.of(List.of(-1), List.of(0, 0), List.of(1), List.of(3))) {
+			assertThrows(ResponseStatusException.class,
+					() -> new WanVideoJobs.Selection(id, "rev", Profile.COMPACT, bad, "waves").verify(original));
+		}
+		assertThrows(ResponseStatusException.class,
+				() -> new WanVideoJobs.Selection(id, "old", Profile.COMPACT, List.of(0), "waves").verify(original));
+		new WanVideoJobs.Selection(id, "rev", Profile.COMPACT, List.of(0), "waves").verify(original);
+	}
+
+	@Test void outputFollowsTheCutDurationInsteadOfLoopingTheIntro() {
+		var args = WanVideoJobs.timing(49, 8, 2);
+		assertEquals("192", args.get(args.indexOf("-frames:v") + 1));
+		assertTrue(args.get(args.indexOf("-vf") + 1).contains("minterpolate=fps=24"));
+		assertEquals("shot-2.mp4", args.getLast());
+	}
+}

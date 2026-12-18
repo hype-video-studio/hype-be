@@ -1,0 +1,175 @@
+package com.trendswhat.hypebe.studio;
+
+import java.io.BufferedInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
+
+import org.springframework.ai.model.AbstractResponseMetadata;
+import org.springframework.ai.model.Model;
+import org.springframework.ai.model.ModelOptions;
+import org.springframework.ai.model.ModelRequest;
+import org.springframework.ai.model.ModelResponse;
+import org.springframework.ai.model.ModelResult;
+import org.springframework.ai.model.ResponseMetadata;
+import org.springframework.ai.model.ResultMetadata;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+/** Optional on-machine Spring AI model. Configuration is read from disk only, never from the browser. */
+@Component
+@ConditionalOnProperty(name = "studio.script.provider", havingValue = "local")
+class WanVideoModel implements Model<WanVideoModel.Request, WanVideoModel.Response> {
+	private static final Set<String> EVENTS = Set.of("START", "TEXT", "IMAGE", "DENOISE", "DECODE");
+	private final Installation installation;
+	private final ObjectMapper json;
+
+	enum Profile {
+		COMPACT(49), DETAIL(65), CINEMA(81);
+		final int frames;
+		Profile(int frames) { this.frames = frames; }
+	}
+
+	record Installation(String binary, String work, String script, String comfy, List<String> roots) {}
+	record Machine(String gpu, int memory, int free, int ram, int available, List<Profile> profiles, String problem) {
+		static Machine absent(String code) { return new Machine("", 0, 0, 0, 0, List.of(), code); }
+	}
+	record Options(Profile profile, long seed) implements ModelOptions {}
+	record Instructions(String prompt, byte[] jpeg) {}
+	record Request(Instructions getInstructions, Options getOptions, Consumer<String> event, AtomicBoolean cancelled)
+			implements ModelRequest<Instructions> {
+		@Override public String toString() { return "Local Wan " + getOptions; }
+	}
+	static final class Metadata extends AbstractResponseMetadata implements ResponseMetadata, ResultMetadata {
+		Metadata(Options options) {
+			map.put("profile", options.profile().name());
+			map.put("frames", options.profile().frames);
+		}
+	}
+	record Clip(byte[] getOutput, Metadata getMetadata) implements ModelResult<byte[]> {}
+	record Response(Clip getResult) implements ModelResponse<Clip> {
+		@Override public List<Clip> getResults() { return List.of(getResult); }
+		@Override public Metadata getMetadata() { return getResult.getMetadata(); }
+	}
+	static final class Busy extends RuntimeException {}
+	static final class Failed extends RuntimeException {}
+
+	@Autowired
+	WanVideoModel(ObjectMapper json) {
+		this(json, Path.of("hype-wan.json"));
+	}
+
+	WanVideoModel(ObjectMapper json, Path config) {
+		this.json = json;
+		Installation local = null;
+		if (Files.isRegularFile(config)) {
+			try { local = json.readValue(Files.readAllBytes(config), Installation.class); }
+			catch (IOException | RuntimeException ignored) { /* Keep the browser and external choices available. */ }
+		}
+		installation = local;
+	}
+
+	Machine inspect() {
+		if (installation == null) return Machine.absent("NOT_INSTALLED");
+		try {
+			var data = execute(null);
+			var state = json.readTree(data);
+			return new Machine(state.path("gpu").asString(""), state.path("memory").asInt(0),
+					state.path("free").asInt(0), state.path("ram").asInt(0), state.path("available").asInt(0),
+					List.of(json.treeToValue(state.get("profiles"), Profile[].class)), state.path("problem").asString(null));
+		} catch (Exception failure) {
+			if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
+			return Machine.absent("UNAVAILABLE");
+		}
+	}
+
+	@Override public Response call(Request request) {
+		if (request.cancelled().get() || installation == null) throw new Failed();
+		try {
+			return new Response(new Clip(execute(request), new Metadata(request.getOptions())));
+		} catch (InterruptedException interrupted) {
+			Thread.currentThread().interrupt();
+			throw new Failed();
+		} catch (IOException error) {
+			throw new Failed();
+		}
+	}
+
+	private record Input(String op, String comfy, List<String> roots, Profile profile, long seed, String prompt, byte[] image) {}
+
+	private byte[] execute(Request request) throws IOException, InterruptedException {
+		boolean probe = request == null;
+		var cfg = installation;
+		var data = probe ? new Input("probe", cfg.comfy(), cfg.roots(), null, 0, null, null)
+				: new Input("generate", cfg.comfy(), cfg.roots(), request.getOptions().profile(), request.getOptions().seed(),
+						request.getInstructions().prompt(), request.getInstructions().jpeg());
+		var engine = new ProcessBuilder(cfg.binary(), "-I", "-B", "-u", cfg.script()).directory(Path.of(cfg.work()).toFile())
+				.redirectError(ProcessBuilder.Redirect.DISCARD).start();
+		var timeout = Thread.ofVirtual().start(() -> {
+			long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(probe ? 12 : 1800);
+			try {
+				while (!engine.waitFor(250, TimeUnit.MILLISECONDS)) {
+					if (System.nanoTime() > deadline || !probe && request.cancelled().get()) {
+						stop(engine);
+						return;
+					}
+				}
+			} catch (InterruptedException done) { Thread.currentThread().interrupt(); }
+		});
+		try (var input = new BufferedInputStream(engine.getInputStream())) {
+			var writer = engine.getOutputStream();
+			writer.write(json.writeValueAsBytes(data));
+			writer.write('\n');
+			writer.flush();
+			if (probe) return line(input);
+			for (int i = 0; i < 10; i++) {
+				JsonNode status = json.readTree(line(input));
+				String phase = status.path("phase").asString("");
+				if ("BUSY".equals(phase)) throw new Busy();
+				if ("CLIP".equals(phase)) {
+					int size = status.path("length").asInt(0);
+					if (size < 1024 || size > 50_000_000 || status.path("frames").asInt(0) != request.getOptions().profile().frames)
+						throw new Failed();
+					byte[] encoded = input.readNBytes(size);
+					if (encoded.length != size || request.cancelled().get()) throw new Failed();
+					return encoded;
+				}
+				if (!EVENTS.contains(phase)) throw new Failed();
+				request.event().accept(phase);
+			}
+			throw new Failed();
+		} finally {
+			timeout.interrupt();
+			stop(engine);
+		}
+	}
+
+	private static byte[] line(InputStream source) throws IOException {
+		var row = new ByteArrayOutputStream();
+		for (int c; (c = source.read()) >= 0 && row.size() < 2048;) {
+			if (c == '\n') return row.toByteArray();
+			row.write(c);
+		}
+		throw new Failed();
+	}
+
+	private static void stop(Process engine) {
+		try {
+			engine.getOutputStream().close();
+			if (!engine.waitFor(3, TimeUnit.SECONDS)) engine.destroyForcibly();
+		} catch (InterruptedException | IOException failure) {
+			if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
+			engine.destroyForcibly();
+		}
+	}
+}

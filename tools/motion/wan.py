@@ -1,0 +1,340 @@
+"""Hype's local image-to-video process. Reads one job on stdin. Never starts an HTTP server."""
+import base64
+import csv
+import gc
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import tempfile
+import subprocess
+import sys
+import threading
+import time
+
+MIB = 1024 * 1024
+CLIP = "clip_vision_h.safetensors"
+SMALL = "wan2.1_fun_inp_1.3B_bf16.safetensors"
+TEXT = "umt5-xxl-encoder-Q5_K_M.gguf"
+VAE = "wan_2.1_vae.safetensors"
+HIGH = "Wan2.2-I2V-A14B-HighNoise-Q5_K_M.gguf"
+LOW = "Wan2.2-I2V-A14B-LowNoise-Q5_K_M.gguf"
+LORA = "wan2.2_i2v_lightx2v_4steps_lora_v1_{}_noise.safetensors"
+OUTPUT = sys.stdout.buffer
+
+
+def send(**fields):
+    OUTPUT.write(json.dumps(fields, separators=(",", ":")).encode() + b"\n")
+    OUTPUT.flush()
+
+
+def disconnect():
+    # The owner explicitly closes stdin on user cancellation and shutdown.
+    try:
+        if os.name == "nt":
+            # A blocking CRT read on fd 0 can prevent torch from importing on Windows.
+            # Poll the OS handle instead, leaving the Python descriptor free.
+            import msvcrt
+            import ctypes
+            pipe = ctypes.c_void_p(msvcrt.get_osfhandle(0))
+            waiting = ctypes.c_uint32()
+            while ctypes.windll.kernel32.PeekNamedPipe(pipe, None, 0, None, ctypes.byref(waiting), None):
+                if waiting.value:
+                    break
+                time.sleep(0.2)
+        else:
+            os.read(0, 1)
+    finally:
+        os._exit(130)
+
+
+def private_only(event, args):
+    if event in ("socket.connect", "socket.bind", "socket.getaddrinfo"):
+        raise PermissionError("Local model network access is disabled")
+
+
+def hardware():
+    import psutil
+    v = psutil.virtual_memory()
+    stats = {"ram": v.total // MIB, "available": v.available // MIB,
+             "gpu": "", "memory": 0, "free": 0, "load": 0, "index": 0}
+    if os.name == "nt":
+        psutil.Process().nice(psutil.BELOW_NORMAL_PRIORITY_CLASS)
+        import ctypes
+
+        class Memory(ctypes.Structure):
+            _fields_ = [("size", ctypes.c_uint32), ("load", ctypes.c_uint32)] + [
+                (field, ctypes.c_uint64) for field in
+                ("physical", "available", "limit", "remaining", "user", "address", "extended")]
+        info = Memory()
+        info.size = ctypes.sizeof(info)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(info)):
+            stats["commit"] = info.remaining // MIB
+    else:
+        os.nice(8)
+    binary = shutil.which("nvidia-smi")
+    if not binary and os.name == "nt":
+        binary = shutil.which("nvidia-smi.exe", path=r"C:\Windows\System32")
+    if not binary:
+        return stats
+    try:
+        rows = subprocess.check_output([binary, "--query-gpu=index,name,memory.total,memory.free,utilization.gpu",
+                                        "--format=csv,noheader,nounits"], encoding="utf-8", timeout=6)
+        for index, name, total, free, load in csv.reader(rows.splitlines(), skipinitialspace=True):
+            load = int(load) if load.isdigit() else 0
+            if int(free) > stats["free"] and (load < 50 or not stats["gpu"]):
+                stats.update(gpu=name[:100], memory=int(total), free=int(free), load=load, index=int(index))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return stats
+
+
+def has(roots, sub, name, minimum):
+    return any((p / sub / name).is_file() and (p / sub / name).stat().st_size >= minimum for p in roots)
+
+
+def profile(comfy, roots):
+    info = hardware()
+    small = has(roots, "diffusion_models", SMALL, 3128957992) and has(roots, "clip_vision", CLIP, 1264219396)
+    large = all(has(roots, "diffusion_models", name, 10792055296) for name in (HIGH, LOW))
+    large = large and all(has(roots, "loras", LORA.format(band), 1226977424) for band in ("high", "low"))
+    ready = ((comfy / "nodes.py").is_file() and (comfy / "custom_nodes/ComfyUI-GGUF/nodes.py").is_file()
+             and has(roots, "text_encoders", TEXT, 4145878880) and has(roots, "vae", VAE, 253815318))
+    options = []
+    problem = None
+    if not ready or not (small or large):
+        problem = "NOT_INSTALLED"
+    elif info["memory"] < 7400 or info["ram"] < 14200:
+        problem = "HARDWARE"
+    elif info["load"] >= 50 or info["free"] < 5500 or info["available"] < 4650 or info.get("commit", 11000) < 8500:
+        problem = "BUSY"
+    else:
+        if small:
+            options.append("COMPACT")
+            if info["free"] > 8700 and info["available"] > 6200:
+                options.append("DETAIL")
+        # A two-stage 14B denoiser can page heavily even when its VRAM fits.
+        if large and info["free"] >= 11200 and info["available"] >= 15800:
+            options.append("CINEMA")
+        if not options:
+            problem = "HARDWARE"
+    return dict(info, profiles=options, problem=problem)
+
+
+def load_gguf(comfy):
+    package = comfy / "custom_nodes/ComfyUI-GGUF/__init__.py"
+    spec = importlib.util.spec_from_file_location("hype_gguf", package)
+    plugin = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = plugin
+    spec.loader.exec_module(plugin)
+    return plugin.NODE_CLASS_MAPPINGS
+
+
+def engine(comfy, roots, device):
+    sys.path.insert(0, str(comfy))
+    sys.argv = ["hype", "--normalvram", "--reserve-vram", "1.5", "--fp16-unet", "--fp16-vae",
+                "--fp16-text-enc", "--use-pytorch-cross-attention", "--disable-auto-launch",
+                "--disable-api-nodes", "--disable-all-custom-nodes"]
+    import comfy.options as options
+    options.enable_args_parsing()
+    import torch
+    torch.set_num_threads(2)
+    torch.cuda.set_device(device)
+    import folder_paths
+    for sub in ("diffusion_models", "clip_vision", "vae", "text_encoders", "loras"):
+        folder_paths.folder_names_and_paths[sub] = (
+            [str(p / sub) for p in roots], {".safetensors", ".gguf"})
+    import nodes
+    import comfy.model_management as memory
+    from comfy_extras.nodes_model_advanced import ModelSamplingSD3
+    from comfy_extras.nodes_wan import WanFunInpaintToVideo, WanImageToVideo
+    return torch, nodes, load_gguf(comfy), memory, ModelSamplingSD3, WanFunInpaintToVideo, WanImageToVideo
+
+
+def encode_video(frames, torch):
+    import av
+    if not torch.isfinite(frames).all().item() or frames.std().item() < 0.009:
+        raise ValueError("Bad samples")
+    memory = io.BytesIO()
+    with av.open(memory, "w", format="mp4") as target:
+        stream = target.add_stream("libx264", rate=16, options={"preset": "veryfast", "crf": "15"})
+        stream.width, stream.height = frames.shape[2], frames.shape[1]
+        stream.pix_fmt = "yuv420p"
+        stream.thread_count = 2
+        for tensor in frames:
+            rgb = tensor.mul(255).clamp_(0, 255).to(torch.uint8).cpu().contiguous().numpy()
+            for packet in stream.encode(av.VideoFrame.from_ndarray(rgb, format="rgb24")):
+                target.mux(packet)
+        for packet in stream.encode():
+            target.mux(packet)
+    return memory.getvalue()
+
+
+def vocabulary(loader, path, shape, torch):
+    # Tokenizer metadata belongs to the public model. No prompts or embeddings are cached.
+    f = Path(path).stat()
+    cache = Path("umt5-%d-%d.model" % (f.st_size, f.st_mtime_ns))
+    if cache.is_file() and not cache.is_symlink() and 100_000 < cache.stat().st_size < 32_000_000:
+        return torch.frombuffer(bytearray(cache.read_bytes()), dtype=torch.uint8)
+    data = loader.gguf_tokenizer_loader(path, shape)
+    with tempfile.TemporaryDirectory(dir=".") as temp:
+        part = Path(temp) / "tokenizer"
+        part.write_bytes(data.numpy().tobytes())
+        part.replace(cache)
+    return data
+
+
+def prompt_vectors(torch, gguf, positive, negative):
+    """Only unpack embedding rows actually used by this pair of prompts.
+
+    The full multilingual vocabulary has over one billion values. Rows 0/1
+    remain padding/EOS, and all other ids are relabelled before inference.
+    """
+    import comfy.sd
+    import folder_paths
+    from hype_gguf import loader, dequant
+    path = folder_paths.get_full_path_or_raise("clip", TEXT)
+    weights, _ = loader.gguf_sd_loader(path, is_text_model=True)
+    words = weights.pop("token_embd.weight")
+    rows, width = words.tensor_shape
+    if (rows, width) != (256384, 4096):
+        raise ValueError("Expected UMT5 XXL")
+    weights["spiece_model"] = vocabulary(loader, path, (rows, width), torch)
+    mapped = loader.sd_map_replace(weights, loader.T5_SD_MAP)
+    clip = gguf["CLIPLoaderGGUF"]().load_patcher([path], comfy.sd.CLIPType.WAN, [mapped])
+    prompts = [clip.tokenize(positive), clip.tokenize(negative)]
+    ordered = {0: 0, 1: 1}
+    for prompt in prompts:
+        for batch in prompt["umt5xxl"]:
+            for i, (token, weight) in enumerate(batch):
+                if not isinstance(token, int) or not 0 <= token < rows:
+                    raise ValueError("Unexpected token")
+                batch[i] = (ordered.setdefault(token, len(ordered)), weight)
+    raw = words.as_subclass(torch.Tensor).view(rows, -1)
+    subset = raw.index_select(0, torch.tensor(list(ordered), dtype=torch.int64))
+    lookup = dequant.dequantize(subset, words.tensor_type, (len(ordered), width)).half()
+    table = clip.cond_stage_model.umt5xxl.transformer.get_input_embeddings()
+    table.weight = torch.nn.Parameter(lookup, requires_grad=False)
+    table.num_embeddings = len(ordered)
+    clip.patcher.size = 0
+    return [clip.encode_from_tokens_scheduled(prompt) for prompt in prompts]
+
+
+def sample(components, profile_id, request):
+    import numpy as np
+    from PIL import Image
+    torch, nodes, gguf, memory, sampler, inpaint, i2v = components
+    cinema = profile_id == "CINEMA"
+    width, height, count, steps = {
+        "COMPACT": (288, 512, 49, 16),
+        "DETAIL": (384, 672, 65, 22),
+        "CINEMA": (480, 848, 81, 4),
+    }[profile_id]
+    picture = Image.open(io.BytesIO(base64.b64decode(request["image"], validate=True)))
+    if picture.size != (720, 1280):
+        raise ValueError("Invalid input size")
+    rgb = torch.from_numpy(np.asarray(picture.convert("RGB")).copy()).float().div_(255).unsqueeze(0)
+    seed = request["seed"]
+
+    def unload():
+        memory.unload_all_models()
+        gc.collect()
+        memory.soft_empty_cache()
+
+    def describe():
+        negative = ("washed out, text, subtitles, watermark, still photograph, distortion, blurred, jitter, "
+                    "duplicate structures, camera shake, morphing objects, low quality, oversaturated")
+        return prompt_vectors(torch, gguf, request["prompt"], negative)
+
+    def reference():
+        vision = nodes.CLIPVisionLoader().load_clip(CLIP)[0]
+        return nodes.CLIPVisionEncode().encode(vision, rgb, "none")[0]
+
+    def condition():
+        vae = nodes.VAELoader().load_vae(VAE)[0]
+        method = i2v if cinema else inpaint
+        result = method.execute(positive, negative, vae, width, height, count, 1,
+                                start_image=rgb, clip_vision_output=features)
+        return result[0], result[1], result[2]
+
+    def compact():
+        base = nodes.UNETLoader().load_unet(SMALL, "default")[0]
+        network = sampler().patch(base, 8.0)[0]
+        return nodes.KSampler().sample(network, seed, steps, 5.0, "uni_pc", "simple", pos, neg, latent)[0]
+
+    def expert(band, noise):
+        import comfy.sd
+        import comfy.utils
+        import folder_paths
+        high = band == "high"
+        base = gguf["UnetLoaderGGUFAdvanced"]().load_unet(
+            HIGH if high else LOW, "float16", "float16", False)[0]
+        path = folder_paths.get_full_path_or_raise("loras", LORA.format(band))
+        weights = comfy.utils.load_torch_file(path, safe_load=True)
+        weights = {key.removesuffix(".diff_m") + ".modulation.diff" if key.endswith(".diff_m") else key: value
+                   for key, value in weights.items()}
+        tuned, _ = comfy.sd.load_lora_for_models(base, None, weights, 1.0, 0.0)
+        if len(tuned.patches) == 0:
+            raise ValueError("Missing adapter")
+        network = sampler().patch(tuned, 5.0)[0]
+        return nodes.KSamplerAdvanced().sample(
+            network, "enable" if high else "disable", seed if high else 0,
+            4, 1.0, "euler", "simple", pos, neg, noise,
+            0 if high else 2, 2 if high else 4, "enable" if high else "disable")[0]
+
+    with torch.inference_mode():
+        send(phase="TEXT")
+        positive, negative = describe()
+        unload()
+        send(phase="IMAGE")
+        features = None if cinema else reference()
+        unload()
+        pos, neg, latent = condition()
+        unload()
+        send(phase="DENOISE")
+        if cinema:
+            noisy = expert("high", latent)
+            unload()
+            generated = expert("low", noisy)
+        else:
+            generated = compact()
+        unload()
+        send(phase="DECODE")
+        video_vae = nodes.VAELoader().load_vae(VAE)[0]
+        decoded = nodes.VAEDecodeTiled().decode(video_vae, generated, 256 if not cinema else 448, 48, 64, 8)[0]
+        if len(decoded) != count:
+            raise ValueError("Frame count")
+        return count, encode_video(decoded, torch)
+
+
+def run():
+    global OUTPUT
+    # Keep framework logs away from the private binary stream.
+    OUTPUT = os.fdopen(os.dup(sys.stdout.fileno()), "wb", buffering=65536)
+    os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
+    data = json.loads(sys.stdin.buffer.readline(4_000_000))
+    roots = [Path(root) for root in data["roots"]]
+    comfy = Path(data["comfy"])
+    sys.addaudithook(private_only)
+    stats = profile(comfy, roots)
+    if data["op"] == "probe":
+        send(**stats)
+        return
+    if data["op"] != "generate" or data["profile"] not in stats["profiles"]:
+        send(phase="BUSY")
+        return
+    threading.Thread(target=disconnect, daemon=True).start()
+    send(phase="START")
+    core = engine(comfy, roots, stats["index"])
+    count, body = sample(core, data["profile"], data)
+    if not 1024 < len(body) < 50_000_000:
+        raise ValueError("Output size")
+    send(phase="CLIP", frames=count, length=len(body))
+    OUTPUT.write(body)
+    OUTPUT.flush()
+
+
+if __name__ == "__main__":
+    run()
