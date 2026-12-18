@@ -2,6 +2,7 @@ package com.trendswhat.hypebe.studio;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -44,6 +45,7 @@ class LocalProjectController {
 
 	@PostMapping(value = "/api/flows/local-project", consumes = MediaType.MULTIPART_FORM_DATA_VALUE, headers = "X-Hype-Import=1")
 	ResponseEntity<?> create(@RequestParam @NotBlank @Size(max = 100) String title, @RequestParam boolean sample,
+			@RequestParam(defaultValue = "false") boolean keepSound,
 			@RequestParam(required = false, name = "files") List<MultipartFile> uploads, @AuthenticationPrincipal OidcUser user)
 			throws IOException {
 		long owner = users.idForSubject(user.getSubject());
@@ -61,7 +63,7 @@ class LocalProjectController {
 			Files.createDirectories(folder.getParent());
 			Files.createDirectory(folder);
 			created = true;
-			var script = sample ? movie.sample(id, title.strip()) : importMedia(id, title.strip(), inputs, media);
+			var script = sample ? movie.sample(id, title.strip()) : importMedia(id, title.strip(), inputs, media, keepSound);
 			projects.create(id, owner, script, media);
 			saved = true;
 			return ResponseEntity.status(HttpStatus.CREATED).body(new Created(id));
@@ -96,7 +98,17 @@ class LocalProjectController {
 		}
 	}
 
-	private Studio.Script importMedia(UUID id, String title, List<Input> sources, List<StudioVisual.Asset> media)
+	private Studio.Script importMedia(UUID id, String title, List<Input> sources, List<StudioVisual.Asset> media,
+			boolean keepSound) throws IOException, InterruptedException {
+		Path work = keepSound ? Files.createTempDirectory(files.video(id).getParent(), "location-") : null;
+		try {
+			return compose(id, title, sources, media, work);
+		} finally {
+			if (work != null) StudioFiles.clear(work);
+		}
+	}
+
+	private Studio.Script compose(UUID id, String title, List<Input> sources, List<StudioVisual.Asset> media, Path work)
 			throws IOException, InterruptedException {
 		var marks = LocalMovie.boundaries(sources.size());
 		var shots = new ArrayList<LocalMovie.Shot>();
@@ -104,17 +116,20 @@ class LocalProjectController {
 		for (int i = 0; i < sources.size(); i++) {
 			var input = sources.get(i);
 			StudioVisual.Asset asset;
-			try (var in = input.file().getInputStream()) {
-				asset = files.saveEditorVisual(id, input.name(), input.kind(), in);
-			}
 			boolean video = input.kind() == StudioVisual.Kind.VIDEO;
-			shots.add(new LocalMovie.Shot(files.editorVisual(id, asset), video, marks.get(i + 1) - marks.get(i)));
+			var sound = work != null && video ? work.resolve("clip-" + i + ".wav") : null;
+			try (var in = input.file().getInputStream()) {
+				asset = files.saveEditorVisual(id, input.name(), input.kind(), in, sound);
+			}
+			boolean hasSound = sound != null && Files.isRegularFile(sound);
+			shots.add(new LocalMovie.Shot(files.editorVisual(id, asset), video, marks.get(i + 1) - marks.get(i),
+					null, hasSound ? sound : null));
 			var photo = movie.cover(id, files.editorVisualThumbnail(id, asset));
 			var label = asset.name().substring(0, asset.name().lastIndexOf('.')).strip();
 			if (label.isEmpty()) label = "장면 " + (i + 1);
 			label = label.substring(0, label.offsetByCodePoints(0, Math.min(label.codePointCount(0, label.length()), 48)));
 			cuts.add(new Studio.Cut(label, "내 미디어", asset.name(), video ? "원본 영상 재생" : "천천히 확대", null, photo,
-					marks.get(i), marks.get(i + 1), false));
+					marks.get(i), marks.get(i + 1), false, null, hasSound ? true : null));
 			media.add(asset);
 		}
 		movie.compose(id, shots, false, null);

@@ -96,14 +96,20 @@ final class Studio {
 
 	record Cut(String title, String place, String scene, String motion, String lyric, Photo photo,
 			int startSecond, int endSecond, boolean continuePrevious,
-			@JsonInclude(JsonInclude.Include.NON_NULL) String placeEnglish) {
+			@JsonInclude(JsonInclude.Include.NON_NULL) String placeEnglish,
+			@JsonInclude(JsonInclude.Include.NON_NULL) Boolean sourceSound) {
+		Cut(String title, String place, String scene, String motion, String lyric, Photo photo,
+				int startSecond, int endSecond, boolean continuePrevious, String placeEnglish) {
+			this(title, place, scene, motion, lyric, photo, startSecond, endSecond, continuePrevious, placeEnglish, null);
+		}
+
 		Cut(String title, String place, String scene, String motion, String lyric, Photo photo,
 				int startSecond, int endSecond, boolean continuePrevious) {
 			this(title, place, scene, motion, lyric, photo, startSecond, endSecond, continuePrevious, null);
 		}
 
 		Cut withPhoto(Photo source) {
-			return new Cut(title, place, scene, motion, lyric, source, startSecond, endSecond, continuePrevious, placeEnglish);
+			return new Cut(title, place, scene, motion, lyric, source, startSecond, endSecond, continuePrevious, placeEnglish, sourceSound);
 		}
 
 		boolean continuesMotionFrom(Cut previous) {
@@ -126,6 +132,10 @@ final class Studio {
 			@JsonInclude(JsonInclude.Include.NON_NULL) Destination destination) {
 		Script(String title, String musicStyle, List<Cut> cuts) {
 			this(title, musicStyle, cuts, null);
+		}
+
+		boolean hasSourceSound() {
+			return cuts.stream().anyMatch(cut -> Boolean.TRUE.equals(cut.sourceSound()));
 		}
 
 		Script clearDisconnectedPhotoReuse() {
@@ -160,7 +170,7 @@ final class Studio {
 				int end = start + source.endSecond() - source.startSecond();
 				boolean connected = previous >= 0 && previous == index - 1 && source.continuePrevious();
 				cuts.add(new Cut(source.title(), source.place(), source.scene(), source.motion(), source.lyric(),
-						source.photo(), start, end, connected, source.placeEnglish()));
+						source.photo(), start, end, connected, source.placeEnglish(), source.sourceSound()));
 				start = end;
 				previous = index;
 			}

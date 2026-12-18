@@ -18,7 +18,8 @@ class LocalMovie {
 		void accept(Path ready, Path target) throws IOException;
 	}
 
-	record Shot(Path source, boolean video, int seconds, String credit) {
+	record Shot(Path source, boolean video, int seconds, String credit, Path sound) {
+		Shot(Path source, boolean video, int seconds, String credit) { this(source, video, seconds, credit, null); }
 		Shot(Path source, boolean video, int seconds) { this(source, video, seconds, null); }
 
 		Shot {
@@ -73,10 +74,14 @@ class LocalMovie {
 		}
 		for (int i = 0; i < shots.size(); i++) graph.append("[v").append(i).append(']');
 		graph.append("concat=n=").append(shots.size()).append(":v=1:a=0,settb=1/24,setpts=N[v]");
+		boolean location = music == null && shots.stream().anyMatch(shot -> shot.sound() != null);
+		if (location) StudioLocationSound.addTrack(shots, args, graph);
 		if (music != null) args.addAll(List.of("-stream_loop", "-1", "-i", music.toString()));
 		args.addAll(List.of("-filter_complex", graph.toString(), "-map", "[v]"));
 		if (music != null) args.addAll(List.of("-map", shots.size() + ":a:0", "-af", "atrim=duration=30,afade=t=out:st=29:d=1",
 				"-c:a","aac","-ar","48000","-ac","2","-b:a","160k"));
+		else if (location) args.addAll(List.of("-map", "[sound]", "-c:a", "aac", "-threads:a", "1",
+				"-ar", "48000", "-ac", "2", "-b:a", "160k"));
 		else args.add("-an");
 		args.addAll(List.of("-t","30","-r","24","-c:v","libx264","-threads:v","3","-preset","veryfast",
 				"-crf","19","-bf","0","-pix_fmt","yuv420p","-video_track_timescale","12288","-movflags","+faststart","ready.mp4"));

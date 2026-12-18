@@ -484,6 +484,11 @@ class StudioFiles {
 
 	StudioVisual.Asset saveEditorVisual(UUID flow, String name, StudioVisual.Kind kind, InputStream content)
 			throws IOException, InterruptedException {
+		return saveEditorVisual(flow, name, kind, content, null);
+	}
+
+	StudioVisual.Asset saveEditorVisual(UUID flow, String name, StudioVisual.Kind kind, InputStream content, Path sound)
+			throws IOException, InterruptedException {
 		var folder = root.resolve(flow.toString());
 		Files.createDirectories(folder);
 		var id = UUID.randomUUID();
@@ -525,6 +530,7 @@ class StudioFiles {
 					"-of", "default=nw=1:nk=1", staged.toString()), 10);
 			int frames = Integer.parseInt(Files.readString(work.resolve("process.out")).strip());
 			if (frames < 1 || frames > StudioAudio.TOTAL_FRAMES) throw new IOException("Unsupported MP4 duration");
+			if (sound != null) sourceSound(work, sound, frames);
 			var asset = new StudioVisual.Asset(id, name, kind, frames);
 			run(work, List.of("ffmpeg", "-v", "error", "-nostdin", "-threads", "1", "-i", staged.toString(),
 					"-frames:v", "1", "-vf", containedScale(240, 426), "-threads", "1", "poster.jpg"), 15);
@@ -543,6 +549,19 @@ class StudioFiles {
 		}
 	}
 
+	private static void sourceSound(Path work, Path sound, int frames) throws IOException, InterruptedException {
+		run(work, List.of("ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe", "-f", "mov",
+				"-select_streams", "a:0", "-show_entries", "stream=index", "-of", "csv=p=0", "source"), 10);
+		if (Files.readString(work.resolve("process.out")).isBlank()) return;
+		// Pad before looping. A shorter audio stream should not drift with every repetition of a short shot.
+		int samples = frames * StudioAudio.SAMPLES_PER_FRAME;
+		run(work, List.of("ffmpeg", "-v", "error", "-nostdin", "-protocol_whitelist", "file,pipe", "-threads", "1",
+				"-f", "mov", "-t", "30", "-i", "source", "-map", "0:a:0", "-vn", "-filter_threads", "1",
+				"-af", "aresample=48000:async=1:first_pts=0,apad=whole_len=" + samples + ",atrim=end_sample=" + samples,
+				"-map_metadata", "-1", "-ac", "2", "-ar", "48000", "-c:a", "pcm_s16le", sound.toString()), 30);
+		if (Files.size(sound) < samples * 4L) throw new IOException("Incomplete original sound");
+	}
+
 	private static String containedScale(int width, int height) {
 		String factor = "min(" + width + "/iw," + height + "/ih)";
 		return "scale=w='max(2,trunc(iw*" + factor + "/2)*2)':h='max(2,trunc(ih*" + factor + "/2)*2)',setsar=1";
@@ -553,7 +572,8 @@ class StudioFiles {
 		var original = video(flow, version.legacy() ? null : version.id());
 		if (!StudioTimeline.needsRender(edit)) return original;
 		var clean = cleanEditorSource(flow, version, original);
-		var picture = renderEditorPicture(flow, clean == null ? original : clean, edit, assets);
+		var picture = renderEditorPicture(flow, clean == null ? original : clean, edit, assets,
+				version.script().hasSourceSound());
 		if (clean == null) return picture;
 		var spans = StudioTimeline.sourceSpans(edit.clips(), StudioTimeline.sourceCuts(version));
 		var id = Studio.digest(("editor-titles-v2\n" + picture.getFileName() + "\n" + version.script() + "\n" + spans)
@@ -583,9 +603,9 @@ class StudioFiles {
 		return output;
 	}
 
-	private Path renderEditorPicture(UUID flow, Path source, StudioTimeline.Arrangement edit, Map<UUID, StudioVisual.Asset> assets)
-			throws IOException, InterruptedException {
-		var picture = renderEditorPicture(flow, source, edit.clips());
+	private Path renderEditorPicture(UUID flow, Path source, StudioTimeline.Arrangement edit, Map<UUID, StudioVisual.Asset> assets,
+			boolean sourceSound) throws IOException, InterruptedException {
+		var picture = renderEditorPicture(flow, source, edit.clips(), sourceSound);
 		if (edit.visuals().isEmpty()) return picture;
 		var id = Studio.digest(("visual-layers-v3\n" + fingerprint(picture) + "\n" + edit.visuals())
 				.getBytes(StandardCharsets.UTF_8));
@@ -635,10 +655,16 @@ class StudioFiles {
 
 	Path renderEditorPicture(UUID flow, Path source, List<StudioTimeline.Clip> clips)
 			throws IOException, InterruptedException {
+		return renderEditorPicture(flow, source, clips, false);
+	}
+
+	private Path renderEditorPicture(UUID flow, Path source, List<StudioTimeline.Clip> clips, boolean sourceSound)
+			throws IOException, InterruptedException {
 		if (!StudioTimeline.needsRender(clips)) return source;
 		var ranges = clips.stream().map(clip -> clip.sourceInFrame() + "-" + clip.sourceOutFrame()
 				+ ":" + clip.fadeIn() + ":" + clip.fadeOut()).toList();
-		var id = Studio.digest(("timeline-v3\n" + fingerprint(source) + "\n" + ranges).getBytes(StandardCharsets.UTF_8));
+		var kind = sourceSound ? "timeline-location-v1" : "timeline-v3";
+		var id = Studio.digest((kind + "\n" + fingerprint(source) + "\n" + ranges).getBytes(StandardCharsets.UTF_8));
 		var output = editorPicture(flow, id);
 		if (Files.isRegularFile(output)) return output;
 		var work = Files.createTempDirectory(output.getParent(), "picture-edit-");
@@ -677,10 +703,16 @@ class StudioFiles {
 			}
 			Files.writeString(work.resolve("parts.txt"), list);
 			var staged = work.resolve("edited.mp4");
-			run(work, List.of("ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-f", "concat",
-					"-safe", "1", "-i", "parts.txt", "-i", source.toString(), "-map", "0:v:0",
-					"-map", "1:a:0?", "-map_metadata", "1", "-c", "copy", "-video_track_timescale", "12288",
-					"-movflags", "+faststart", staged.toString()), 30);
+			var join = new ArrayList<>(List.of("ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-f", "concat",
+					"-safe", "1", "-i", "parts.txt", "-i", source.toString(), "-map", "0:v:0", "-c:v", "copy"));
+			if (sourceSound && !StudioTimeline.isSourceOrder(clips)) {
+				join.addAll(List.of("-filter_complex_threads", "1", "-filter_complex", StudioLocationSound.filter(clips),
+						"-map", "[sound]", "-c:a", "aac", "-threads:a", "1", "-b:a", "160k"));
+			} else {
+				join.addAll(List.of("-map", "1:a:0?", "-c:a", "copy"));
+			}
+			join.addAll(List.of("-map_metadata", "1", "-video_track_timescale", "12288", "-movflags", "+faststart", staged.toString()));
+			run(work, join, 30);
 			validatePicture(work, staged);
 			validateEditorClock(work, staged);
 			Files.move(staged, output, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
