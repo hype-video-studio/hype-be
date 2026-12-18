@@ -52,12 +52,18 @@ class StudioFiles {
 		try (var paths = Files.list(source)) {
 			for (var path : paths.toList()) {
 				String name = path.getFileName().toString();
-				if (Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS) && !name.startsWith("editor-picture-")
-						&& !name.startsWith("editor-export-") && !name.startsWith(".")) {
+				if (Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS) && projectAsset(name)) {
 					Files.copy(path, target.resolve(name), java.nio.file.LinkOption.NOFOLLOW_LINKS);
 				}
 			}
 		}
+	}
+
+	static boolean projectAsset(String name) {
+		// Derived renders may be large and may reflect earlier, unsaved variations of this project.
+		return !name.startsWith(".") && !name.endsWith(".tmp") && !name.endsWith(".waveform-v1")
+				&& !name.startsWith("editor-picture-") && !name.startsWith("editor-export-")
+				&& !name.startsWith("editor-mix-") && !name.startsWith("editor-caption-") && !name.startsWith("editor-scenes-");
 	}
 
 	private Path cachedPhoto(UUID flow, Studio.Photo photo) {
@@ -375,9 +381,11 @@ class StudioFiles {
 		return root.resolve(flow.toString()).resolve("editor-caption-" + id + ".vtt");
 	}
 
-	String bindEditorCaptions(UUID flow, String mixId, List<StudioTimeline.Caption> cues) throws IOException, InterruptedException {
+	String bindEditorCaptions(UUID flow, String mixId, List<StudioTimeline.Caption> cues, boolean burn)
+			throws IOException, InterruptedException {
 		var captions = StudioTimeline.captions(cues);
-		var id = Studio.digest(("export-subtitles-v1\n" + mixId + "\n" + captions).getBytes(StandardCharsets.UTF_8));
+		var format = burn ? "export-subtitles-v1" : "export-sidecar-v1";
+		var id = Studio.digest((format + "\n" + mixId + "\n" + captions).getBytes(StandardCharsets.UTF_8));
 		var caption = editorCaptionFile(flow, id);
 		var video = editorExport(flow, id);
 		if (Files.isRegularFile(caption) && Files.isRegularFile(video)) return id;
@@ -388,8 +396,13 @@ class StudioFiles {
 				Files.move(staged, caption, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
 			}
 			if (!Files.isRegularFile(video)) {
-				var filters = TravelVideoTitles.subtitles(work, prepareTitleFont(work), cues);
-				renderText(work, editorExport(flow, mixId), video, filters, null);
+				var source = editorExport(flow, mixId);
+				if (burn) {
+					var filters = TravelVideoTitles.subtitles(work, prepareTitleFont(work), cues);
+					renderText(work, source, video, filters, null);
+				} else {
+					linkExport(video, source);
+				}
 			}
 		} finally {
 			clear(work);
@@ -691,16 +704,20 @@ class StudioFiles {
 		}
 	}
 
+	private static void linkExport(Path target, Path source) throws IOException {
+		try {
+			Files.createLink(target, source);
+		} catch (java.nio.file.FileAlreadyExistsException ex) {
+			if (!Files.isRegularFile(target)) throw ex;
+		}
+	}
+
 	String mixEditorAudio(UUID flow, Path picture, StudioAudio.Arrangement edit) throws IOException, InterruptedException {
 		var id = Studio.digest((fingerprint(picture) + "\n" + edit).getBytes(StandardCharsets.UTF_8));
 		var output = editorExport(flow, id);
 		if (Files.isRegularFile(output)) return id;
 		if (edit.keepOriginal() && edit.clips().isEmpty()) {
-			try {
-				Files.createLink(output, picture);
-			} catch (java.nio.file.FileAlreadyExistsException ex) {
-				if (!Files.isRegularFile(output)) throw ex;
-			}
+			linkExport(output, picture);
 			return id;
 		}
 		var work = Files.createTempDirectory(output.getParent(), "audio-mix-");

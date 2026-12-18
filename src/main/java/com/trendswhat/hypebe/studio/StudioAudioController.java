@@ -36,7 +36,7 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 @RequestMapping("/api/flows/{id}/studio/audio-edit")
 class StudioAudioController {
-	record ExportRequest(@Min(0) long revision, UUID pictureVersion, @Min(0) Long timelineRevision) {}
+	record ExportRequest(@Min(0) long revision, UUID pictureVersion, @Min(0) Long timelineRevision, Boolean burnCaptions) {}
 	record Export(String id, boolean captions) {}
 
 	private final StudioRepository jobs;
@@ -159,7 +159,9 @@ class StudioAudioController {
 			var mixed = files.mixEditorAudio(id, sequence, edit);
 			if (timeline == null) return new Export(mixed, false);
 			var cues = StudioTimeline.captionCues(timeline, StudioTimeline.sourceCuts(source));
-			return cues.isEmpty() ? new Export(mixed, false) : new Export(files.bindEditorCaptions(id, mixed, cues), true);
+			if (cues.isEmpty()) return new Export(mixed, false);
+			// Older clients expect subtitles on the picture.
+			return new Export(files.bindEditorCaptions(id, mixed, cues, !Boolean.FALSE.equals(request.burnCaptions())), true);
 		} catch (IOException | IllegalArgumentException ex) {
 			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
 		} catch (InterruptedException ex) {
