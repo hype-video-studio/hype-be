@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 
 import com.trendswhat.hypebe.auth.repository.Users;
 import jakarta.validation.Valid;
@@ -38,7 +39,7 @@ class StudioTimelineController {
 	private final Users users;
 	private final StudioFiles files;
 	private final StudioTranscodeSlots ffmpeg;
-	private final Semaphore stills = new Semaphore(1);
+	private final Semaphore stills = new Semaphore(1, true);
 
 	StudioTimelineController(StudioRepository jobs, StudioTimelineRepository timelines, StudioVisualRepository visuals,
 			Users users, StudioFiles files, StudioTranscodeSlots ffmpeg) {
@@ -158,7 +159,8 @@ class StudioTimelineController {
 		try {
 			var still = files.editorFrame(picture, frame);
 			if (!Files.isRegularFile(still)) {
-				if (!stills.tryAcquire()) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
+				// A previous editor tab can still be finishing a thumbnail when the next one opens.
+				if (!stills.tryAcquire(1200, TimeUnit.MILLISECONDS)) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
 				try {
 					files.extractEditorFrame(picture, frame, still);
 				} finally {

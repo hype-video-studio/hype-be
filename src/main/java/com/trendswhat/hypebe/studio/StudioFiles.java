@@ -456,9 +456,11 @@ class StudioFiles {
 		if (Files.isRegularFile(output)) return;
 		var work = Files.createTempDirectory(output.getParent(), "editor-frame-");
 		try {
+			int second = frame / StudioAudio.FRAMES_PER_SECOND;
+			int offset = frame % StudioAudio.FRAMES_PER_SECOND;
 			run(work, List.of("ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-threads", "1",
-					"-i", source.toString(), "-an", "-filter_threads", "1",
-					"-vf", "trim=start_frame=" + frame + ":end_frame=" + (frame + 1) + ",scale=360:640",
+					"-ss", Integer.toString(second), "-i", source.toString(), "-an", "-filter_threads", "1",
+					"-vf", "trim=start_frame=" + offset + ":end_frame=" + (offset + 1) + ",scale=360:640",
 					"-frames:v", "1", "-threads:v", "1", "-q:v", "3", "-update", "1", "frame.jpg"), 15);
 			var jpeg = work.resolve("frame.jpg");
 			if (!Files.isRegularFile(jpeg) || Files.size(jpeg) == 0) throw new IOException("Source frame is unavailable");
