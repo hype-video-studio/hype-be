@@ -14,8 +14,11 @@ public class FlowIdeaService {
 	private final FlowRepository flows;
 	private final TourismIdeaGenerator generator;
 	private final CityPromotionCatalog cityPromotions;
+	private final Optional<LocalIdeaPlanner> local;
 
-	FlowIdeaService(FlowRepository flows, TourismIdeaGenerator generator, CityPromotionCatalog cityPromotions) {
+	FlowIdeaService(FlowRepository flows, TourismIdeaGenerator generator, CityPromotionCatalog cityPromotions,
+			Optional<LocalIdeaPlanner> local) {
+		this.local = local;
 		this.flows = flows;
 		this.generator = generator;
 		this.cityPromotions = cityPromotions;
@@ -38,6 +41,11 @@ public class FlowIdeaService {
 	}
 
 	private Optional<FlowIdeas> upgrade(FlowRepository.Flow flow) {
+		if (local.isPresent()) {
+			boolean oldTemplate = flow.ideas() != null && flow.ideas().stream().allMatch(i -> i.treatment() == null)
+					&& flow.ideas().stream().anyMatch(i -> i.title().endsWith("여행의 첫인상"));
+			return oldTemplate ? local.map(planner -> planner.plan(flow.prompt())) : Optional.empty();
+		}
 		return flow.ideas() != null && flow.ideas().stream().allMatch(idea -> idea.itinerary().isEmpty())
 				? cityPromotions.ideasFor(flow.prompt()) : Optional.empty();
 	}

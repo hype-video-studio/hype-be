@@ -40,15 +40,18 @@ public class TourismIdeaGenerator {
 			""";
 
 	private final OpenAiResponsesChatModel model;
+	private final Optional<LocalIdeaPlanner> local;
 	private final JdbcClient db;
 	private final JsonMapper json;
 	private final CityPromotionCatalog cityPromotions;
 
-	TourismIdeaGenerator(JdbcClient db, JsonMapper json, CityPromotionCatalog cityPromotions, @Value("${OPENAI_API_KEY}") String key) {
+	TourismIdeaGenerator(JdbcClient db, JsonMapper json, CityPromotionCatalog cityPromotions, @Value("${OPENAI_API_KEY:disabled}") String key,
+			Optional<LocalIdeaPlanner> local) {
 		this.db = db;
 		this.json = json;
 		this.cityPromotions = cityPromotions;
-		this.model = OpenAiResponsesChatModel.builder().options(OpenAiResponsesChatOptions.builder()
+		this.local = local;
+		this.model = local.isPresent() ? null : OpenAiResponsesChatModel.builder().options(OpenAiResponsesChatOptions.builder()
 				.apiKey(key).model(IDEA_MODEL)
 				.timeout(Duration.ofSeconds(90)).maxRetries(0).build()).build();
 	}
@@ -56,6 +59,7 @@ public class TourismIdeaGenerator {
 	record Search(String region, List<String> keywords) {}
 
 	public FlowIdeas generate(String prompt) {
+		if (local.isPresent()) return local.get().plan(prompt);
 		long started = System.nanoTime();
 		var cityIdeas = cityPromotions.ideasFor(prompt);
 		if (cityIdeas.isPresent()) {

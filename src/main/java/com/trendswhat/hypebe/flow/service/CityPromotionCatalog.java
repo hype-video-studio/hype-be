@@ -138,6 +138,30 @@ public class CityPromotionCatalog {
 		return Optional.empty();
 	}
 
+	Optional<SearchHint> localHint(String prompt) {
+		var places = areas();
+		var words = prompt.replaceAll("[^가-힣]+", " ").strip().split("\\s+");
+		for (var word : words) {
+			var area = resolve(word.replaceFirst("(에서|으로|의|를|을|로|에)$", ""), places);
+			if (area.isPresent()) {
+				var local = area.get();
+				return Optional.of(new SearchHint(local.label(), List.of(), local.code(), local.district()));
+			}
+		}
+		return Optional.empty();
+	}
+
+	List<String> localCandidates(SearchHint area) {
+		return db.sql("""
+				SELECT title FROM tourism_places WHERE region_code = :region
+				  AND (:district = '' OR SUBSTRING_INDEX(SUBSTRING_INDEX(TRIM(address), ' ', 2), ' ', -1) = :district)
+				  AND image_license = 'Type1' AND CHAR_LENGTH(title) BETWEEN 2 AND 80
+				ORDER BY content_id LIMIT 32
+				""").param("region", area.code()).param("district", area.district()).query(String.class).list().stream()
+				.map(title -> PARENS.matcher(title).replaceAll("").strip()).filter(title -> !title.isBlank())
+				.distinct().limit(12).toList();
+	}
+
 	private record Routes(Area area, List<List<Place>> places) {}
 
 	private Optional<Routes> routesFor(String prompt) {

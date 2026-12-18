@@ -4,7 +4,15 @@ import java.util.List;
 
 public record FlowIdeas(List<Idea> ideas) {
 	public enum Kind { kind1, kind2, kind3 }
-	public record Idea(Kind kind, String topic, String title, String hook, Lyrics lyrics, List<String> itinerary) {
+	public record Treatment(String style, String transition, String reason, List<String> choices,
+			java.util.Map<String, Long> photos, boolean placeholders) {}
+	public record Idea(Kind kind, String topic, String title, String hook, Lyrics lyrics, List<String> itinerary,
+			@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+			Treatment treatment) {
+		public Idea(Kind kind, String topic, String title, String hook, Lyrics lyrics, List<String> itinerary) {
+			this(kind, topic, title, hook, lyrics, itinerary, null);
+		}
+
 		public Idea(Kind kind, String topic, String title, String hook, Lyrics lyrics) {
 			this(kind, topic, title, hook, lyrics, List.of());
 		}
