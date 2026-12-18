@@ -2,6 +2,7 @@ package com.trendswhat.hypebe.studio;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import com.trendswhat.hypebe.auth.repository.Users;
@@ -20,20 +21,25 @@ import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 class ProjectCopyController {
-	record Name(@NotBlank @Size(max=100) String name) {}
+	record Name(@NotBlank @Size(max=100) String name, @Size(min=64,max=64) String exportRevision) {}
 	record Copy(UUID id) {}
 	private final Users users;
 	private final ProjectCopies copies;
+	private final Optional<LocalExportHistory> history;
 
-	ProjectCopyController(Users users, ProjectCopies copies) {
+	ProjectCopyController(Users users, ProjectCopies copies, Optional<LocalExportHistory> history) {
 		this.users = users;
 		this.copies = copies;
+		this.history = history;
 	}
 
 	@PostMapping(value = "/api/flows/{id}/copies", consumes = MediaType.APPLICATION_JSON_VALUE)
 	@ResponseStatus(HttpStatus.CREATED)
 	Copy create(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user, @Valid @RequestBody Name body) {
-		return new Copy(copies.create(id, users.idForSubject(user.getSubject()), body.name().strip()));
+		long owner = users.idForSubject(user.getSubject());
+		if (body.exportRevision() == null) return new Copy(copies.create(id, owner, body.name().strip()));
+		return new Copy(history.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND))
+				.restore(id, owner, body.exportRevision(), body.name().strip()));
 	}
 }
 

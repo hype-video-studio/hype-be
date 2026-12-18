@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -37,7 +38,7 @@ import org.springframework.web.server.ResponseStatusException;
 @RequestMapping("/api/flows/{id}/studio/audio-edit")
 class StudioAudioController {
 	record ExportRequest(@Min(0) long revision, UUID pictureVersion, @Min(0) Long timelineRevision, Boolean burnCaptions) {}
-	record Export(String id, boolean captions) {}
+	record Export(String id, boolean captions, String version) {}
 
 	private final StudioRepository jobs;
 	private final StudioAudioRepository audio;
@@ -46,9 +47,10 @@ class StudioAudioController {
 	private final Users users;
 	private final StudioFiles files;
 	private final StudioTranscodeSlots ffmpeg;
+	private final Optional<LocalExportHistory> history;
 
 	StudioAudioController(StudioRepository jobs, StudioAudioRepository audio, StudioTimelineRepository timelines,
-			StudioVisualRepository visuals, Users users, StudioFiles files, StudioTranscodeSlots ffmpeg) {
+			StudioVisualRepository visuals, Users users, StudioFiles files, StudioTranscodeSlots ffmpeg, Optional<LocalExportHistory> history) {
 		this.jobs = jobs;
 		this.audio = audio;
 		this.timelines = timelines;
@@ -56,6 +58,7 @@ class StudioAudioController {
 		this.users = users;
 		this.files = files;
 		this.ffmpeg = ffmpeg;
+		this.history = history;
 	}
 
 	@GetMapping
@@ -146,7 +149,8 @@ class StudioAudioController {
 
 	@PostMapping(value = "/exports", consumes = MediaType.APPLICATION_JSON_VALUE)
 	Export export(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user, @Valid @RequestBody ExportRequest request) {
-		var job = load(id, users.idForSubject(user.getSubject()));
+		long owner = users.idForSubject(user.getSubject());
+		var job = load(id, owner);
 		var edit = audio.arrangement(id);
 		if (edit.revision() != request.revision()) throw new ResponseStatusException(HttpStatus.CONFLICT);
 		var source = StudioTimelineController.pictureSource(jobs, job, request.pictureVersion());
@@ -157,11 +161,12 @@ class StudioAudioController {
 		try {
 			var sequence = timeline == null ? picture : files.renderEditorPicture(id, source, timeline, visuals.check(id, timeline));
 			var mixed = files.mixEditorAudio(id, sequence, edit);
-			if (timeline == null) return new Export(mixed, false);
+			if (timeline == null) return new Export(mixed, false, null);
 			var cues = StudioTimeline.captionCues(timeline, StudioTimeline.sourceCuts(source));
-			if (cues.isEmpty()) return new Export(mixed, false);
-			// Older clients expect subtitles on the picture.
-			return new Export(files.bindEditorCaptions(id, mixed, cues, !Boolean.FALSE.equals(request.burnCaptions())), true);
+			boolean burn = !Boolean.FALSE.equals(request.burnCaptions());
+			var output = cues.isEmpty() ? mixed : files.bindEditorCaptions(id, mixed, cues, burn);
+			var version = history.isEmpty() ? null : history.get().remember(id, owner, source, timeline, edit, output, !cues.isEmpty(), burn);
+			return new Export(output, !cues.isEmpty(), version);
 		} catch (IOException | IllegalArgumentException ex) {
 			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
 		} catch (InterruptedException ex) {
