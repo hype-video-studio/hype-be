@@ -107,7 +107,7 @@ class ExternalVideoService {
 				// Normalize timebase and discard the remote audio before using local music.
 				StudioFiles.run(work, List.of("ffmpeg", "-v", "error", "-nostdin", "-protocol_whitelist", "file,pipe",
 						"-threads", "2", "-f", "mov", "-i", "clip.mp4", "-an", "-sn", "-dn", "-map", "0:v:0",
-						"-vf", "fps=24,scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,setsar=1",
+						"-vf", timing(selected) + "scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,setsar=1",
 						"-frames:v", Integer.toString(24 * selected.seconds()), "-threads:v", "2",
 						"-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p", "ready.mp4"), 60);
 				if (Files.size(work.resolve("ready.mp4")) < 1024) throw new IOException("Empty video");
@@ -130,6 +130,13 @@ class ExternalVideoService {
 		int next = job.position() + 1;
 		Phase phase = next == job.snapshot().chosen().size() ? Phase.ASSEMBLE : Phase.READY;
 		return jobs.move(checking, owner, phase, next, null, null).view();
+	}
+
+	static String timing(ExternalVideoPlan.Cut cut) {
+		return cut.seconds() > cut.billableSeconds()
+				? "settb=1/24000,setpts=(PTS-STARTPTS)*" + cut.seconds() + "/" + cut.billableSeconds() + ","
+					+ "tpad=stop_mode=clone:stop_duration=0.5,framerate=fps=24,"
+				: "fps=24,tpad=stop_mode=clone:stop_duration=0.5,";
 	}
 
 	private Status retry(Job checking, long owner, String code) {

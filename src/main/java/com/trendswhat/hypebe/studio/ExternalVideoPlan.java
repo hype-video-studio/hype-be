@@ -37,12 +37,11 @@ final class ExternalVideoPlan {
 			List<Cut> chosen) {}
 
 	static Quote quote(Studio.Job job, StudioFiles files, UUID previous) {
-		if (job.selection() == null || job.script() == null ||
-				!(job.status() == Studio.Status.REVIEW && job.scriptEditable() || job.canCopyStoryboard())) {
+		if (!job.canGenerateShots()) {
 			return unavailable("STORYBOARD_ONLY");
 		}
 		var shots = job.script().cuts();
-		if (shots.size() < Studio.MIN_CUTS || shots.size() > Studio.MAX_CUTS ||
+		if (shots.isEmpty() || shots.size() > Studio.MAX_CUTS ||
 				shots.getFirst().startSecond() != 0 || shots.getLast().endSecond() != Studio.TOTAL_SECONDS)
 			return unavailable("CHECK_LENGTH");
 		var version = new StringBuilder("kling-3.0/image-to-video/audio-off/v1")
@@ -57,13 +56,17 @@ final class ExternalVideoPlan {
 			if (cut.photo() == null || !Files.isRegularFile(files.photo(job.id(), i, cut.photo())))
 				return unavailable("MISSING_PHOTO");
 			int seconds = cut.endSecond() - cut.startSecond();
-			if (seconds < 1 || seconds > 15 || (i > 0 && shots.get(i - 1).endSecond() != cut.startSecond()))
+			if (seconds < 1 || seconds > Studio.TOTAL_SECONDS || (i > 0 && shots.get(i - 1).endSecond() != cut.startSecond()))
 				return unavailable("CHECK_LENGTH");
 			var fingerprint = files.photoFingerprint(job.id(), i, cut.photo());
 			if (fingerprint == null) return unavailable("MISSING_PHOTO");
-			String prompt = prompt(cut);
+			// Import descriptions contain local file names. Keep them out of the external model input.
+			String prompt = job.script().titleCaptions() != null || cut.photo().url().startsWith("urn:hype:sample:")
+					? "Vertical 9:16 video. Subtle natural movement based on the reference, with a slow camera push. "
+					  + "Preserve the original layout, geometry, subjects and lighting. No text or overlays."
+					: prompt(cut);
 			version.append('|').append(fingerprint).append('|').append(Studio.digest(prompt.getBytes(StandardCharsets.UTF_8)));
-			cuts.add(new Cut(i, cut.title(), seconds, Math.max(3, seconds), prompt, cut.photo().origin() == Studio.PhotoOrigin.UPLOAD));
+			cuts.add(new Cut(i, cut.title(), seconds, Math.clamp(seconds, 3, 15), prompt, cut.photo().origin() == Studio.PhotoOrigin.UPLOAD));
 		}
 		return new Quote(Studio.digest(version.toString().getBytes(StandardCharsets.UTF_8)), job.scriptRevision(), models, List.copyOf(cuts), null);
 	}

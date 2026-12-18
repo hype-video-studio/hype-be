@@ -41,6 +41,19 @@ class StudioFiles {
 		copyProject(sourceId, id, StudioFiles::projectAsset);
 	}
 
+	Path originalFootage(UUID id) {
+		return video(id).resolveSibling(".motion-source.mp4");
+	}
+
+	void stageRendition(Studio.Job job, UUID id) throws IOException {
+		copyStoryboard(job, id);
+		if (job.status() == Studio.Status.COMPLETE) {
+			var original = video(job.id());
+			if (!Files.isRegularFile(original, java.nio.file.LinkOption.NOFOLLOW_LINKS)) throw new IOException("Missing original");
+			Files.copy(original, originalFootage(id), java.nio.file.LinkOption.NOFOLLOW_LINKS);
+		}
+	}
+
 	void copyStoryboard(Studio.Job job, UUID id) throws IOException {
 		var inputs = new java.util.HashSet<Path>();
 		for (var cut : job.script().cuts()) inputs.add(cachedPhoto(job.id(), cut.photo()));

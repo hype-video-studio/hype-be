@@ -73,4 +73,27 @@ class ExternalVideoPlanTest {
 		assertEquals(Phase.ASSEMBLE, Phase.COMPOSING.afterInterruption());
 		assertFalse(Phase.COMPLETE.active());
 	}
+
+	@Test void acceptsSingleImportsWithoutSendingLocalNamesAndHonoursTheDurationLimit(@TempDir Path root) throws Exception {
+		var first = project(root);
+		var cut = new Studio.Cut("private-name", "private-address", "private-name.mp4", "private-action", null, photo, 0, 30, false);
+		var script = new Studio.Script("private-name", null, List.of(cut), null, true);
+		var source = new Studio.Job(first.id(), "private topic", Studio.Status.COMPLETE, first.selection(), script,
+				List.of(), null, null, null, "saved", null, "local", "{}");
+		assertTrue(source.canGenerateShots());
+		assertFalse(source.canCopyStoryboard());
+		assertTrue(source.view(null, null, null, true, true).canGenerateShots());
+		assertFalse(source.view(null, null, null, true, false).canGenerateShots());
+		var menu = quote(source, files, null);
+		assertNull(menu.unavailable());
+		var chosen = menu.cuts().getFirst();
+		assertFalse(chosen.prompt().contains("private"));
+		assertEquals(30, chosen.seconds());
+		assertEquals(15, chosen.billableSeconds());
+		assertTrue(ExternalVideoService.timing(chosen).contains("*30/15"));
+		assertDoesNotThrow(() -> approve(source, new Consent(UUID.randomUUID(), menu.revision(),
+				Tier.PRO, List.of(0), 15 * 112, true), menu));
+		assertThrows(ResponseStatusException.class, () -> approve(source, new Consent(UUID.randomUUID(), menu.revision(),
+				Tier.PRO, List.of(0), 30 * 112, true), menu));
+	}
 }

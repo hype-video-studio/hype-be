@@ -215,7 +215,7 @@ final class Studio {
 	record View(String prompt, Status status, Selection selection, Script script, String scriptRevision,
 			String videoRevision, boolean scriptEditable, VideoPlan videoPlan,
 			int readyAssets, int totalAssets, boolean uploadedAudio, boolean audioRecoverable, String errorCode,
-			Renders renders, boolean localPhotoVideo, boolean localMode, boolean canCopyStoryboard) {}
+			Renders renders, boolean localPhotoVideo, boolean localMode, boolean canCopyStoryboard, boolean canGenerateShots) {}
 
 	record Renders(UUID published, UUID attempt, List<Integer> replacedSegments,
 			List<VersionView> versions, RedoPlan plan) {}
@@ -316,6 +316,16 @@ final class Studio {
 					&& script.cuts().stream().allMatch(c -> c.photo() != null && !c.photo().url().startsWith("urn:hype:sample:"));
 		}
 
+		// Completed imports and samples keep a copy of the original movie, including its recorded audio.
+		// Replacing a shot therefore does not need to reconstruct the other shots from their covers.
+		boolean canGenerateShots() {
+			if (script == null || selection == null || savedScript == null || renderId != null || publishedRenderId != null
+					|| script.cuts().isEmpty() || script.cuts().size() > MAX_CUTS || script.cuts().stream().anyMatch(c -> c.photo() == null))
+				return false;
+			if (status == Status.REVIEW || status == Status.VIDEO_FAILED) return scriptEditable() || canCopyStoryboard();
+			return status == Status.COMPLETE && assets.isEmpty();
+		}
+
 		boolean scriptEditable() {
 			return renderId == null && script != null && (status == Status.REVIEW || status == Status.VIDEO_FAILED)
 					&& assets.stream().allMatch(asset -> asset.status() == AssetStatus.WAITING);
@@ -335,7 +345,7 @@ final class Studio {
 		View view(VideoPlan videoPlan, String videoRevision, Renders renders, boolean localPhotoVideo, boolean localMode) {
 			return new View(prompt, status, selection, script, scriptRevision(), videoRevision, scriptEditable(), videoPlan,
 					(int) assets.stream().filter(asset -> asset.status() == AssetStatus.READY).count(),
-					assets.size(), audioUpload != null, audioRecoverable(), errorCode, renders, localPhotoVideo, localMode, localMode && canCopyStoryboard());
+					assets.size(), audioUpload != null, audioRecoverable(), errorCode, renders, localPhotoVideo, localMode, localMode && canCopyStoryboard(), localMode && canGenerateShots());
 		}
 	}
 

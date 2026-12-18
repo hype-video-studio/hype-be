@@ -11,6 +11,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.ObjectMapper;
 
@@ -36,10 +38,7 @@ class LocalRenditions {
 
 	Studio.Job eligible(UUID source, long owner) {
 		var job = projects.find(source, owner).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
-		if (job.selection() == null || job.script() == null || job.scriptRevision() == null
-				|| !(job.canCopyStoryboard() || job.status() == Studio.Status.REVIEW && job.scriptEditable())
-				|| job.script().cuts().size() < Studio.MIN_CUTS || job.script().cuts().size() > Studio.MAX_CUTS
-				|| job.script().cuts().stream().anyMatch(c -> c.photo() == null))
+		if (!job.canGenerateShots())
 			throw new ResponseStatusException(HttpStatus.CONFLICT);
 		return job;
 	}
@@ -53,7 +52,7 @@ class LocalRenditions {
 		if (locked.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 		var job = eligible(source, owner);
 		if (!job.scriptRevision().equals(revision)) throw new ResponseStatusException(HttpStatus.CONFLICT);
-		files.copyStoryboard(job, id);
+		files.stageRendition(job, id);
 		return job;
 	}
 
@@ -76,5 +75,10 @@ class LocalRenditions {
 				""").param("id", id.toString()).param("selection", json.writeValueAsString(original.selection()))
 				.param("script", json.writeValueAsString(original.script())).param("audio", original.audioUpload()).update();
 		Files.move(ready, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+			@Override public void afterCommit() {
+				try { Files.deleteIfExists(files.originalFootage(id)); } catch (IOException ignored) {}
+			}
+		});
 	}
 }

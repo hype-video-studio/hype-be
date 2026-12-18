@@ -104,7 +104,7 @@ class DepthVideoController {
 				var audio = job.audioUpload() == null ? null : files.audio(target, job.audioUpload());
 				var original = new LocalRenditions.Original(job);
 				if (body.grids().size() == job.script().cuts().size()) {
-					var ready = DepthRenderer.complete(work, job, audio, out -> {
+					var ready = DepthRenderer.complete(work, job, audio, files.originalFootage(target), out -> {
 						for (var grid : body.grids()) {
 							var cut = job.script().cuts().get(grid.index());
 							camera(target, job, body, grid).stream(out, (cut.endSecond() - cut.startSecond()) * 24, false);

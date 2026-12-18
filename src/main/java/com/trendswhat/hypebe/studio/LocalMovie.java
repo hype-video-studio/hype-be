@@ -88,6 +88,40 @@ class LocalMovie {
 		return args;
 	}
 
+	// On a finished movie replace only the chosen intervals. Do not rebuild earlier
+	// generations, uploaded clips or sample footage from stills. Retain the audio stream.
+	static List<String> replaceShots(List<Shot> shots, Path original) {
+		if (shots.isEmpty() || shots.size() > Studio.MAX_CUTS || shots.stream().mapToInt(Shot::seconds).sum() != Studio.TOTAL_SECONDS)
+			throw new IllegalArgumentException("Invalid project length");
+		var args = new ArrayList<>(List.of("ffmpeg", "-v", "error", "-nostdin", "-filter_complex_threads", "2",
+				"-threads", "2", "-protocol_whitelist", "file,pipe", "-i", original.toString()));
+		var graph = new StringBuilder("[0:v:0]fps=24,setsar=1,settb=1/24,setpts=N[v0]");
+		int stream = 0, start = 0;
+		for (int i = 0; i < shots.size(); i++) {
+			var shot = shots.get(i);
+			int end = start + shot.seconds();
+			if (shot.video()) {
+				stream++;
+				args.addAll(List.of("-threads", "1", "-protocol_whitelist", "file,pipe", "-i", shot.source().toString()));
+				graph.append(";[").append(stream).append(":v:0]fps=24,trim=end_frame=").append(shot.seconds() * 24)
+						.append(",scale=720:1280,setsar=1,settb=1/24,setpts=N+").append(start * 24);
+				if (shot.credit() != null)
+					graph.append(",drawtext=fontfile=").append(TravelVideoTitles.FONT_FILE)
+							.append(":textfile=source-").append(i).append(".txt:expansion=none:fontsize=16:")
+							.append("fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=6:x=30:y=h-70");
+				graph.append("[shot").append(stream).append("];[v").append(stream - 1).append("][shot")
+						.append(stream).append("]overlay=enable='gte(t,").append(start).append(")*lt(t,").append(end)
+						.append(")'[v").append(stream).append("]");
+			}
+			start = end;
+		}
+		if (stream == 0) throw new IllegalArgumentException("No replacement");
+		args.addAll(List.of("-filter_complex", graph.toString(), "-map", "[v" + stream + "]", "-map", "0:a:0?", "-c:a", "copy",
+				"-t", "30", "-r", "24", "-c:v", "libx264", "-threads:v", "3", "-preset", "veryfast", "-crf", "18",
+				"-bf", "0", "-pix_fmt", "yuv420p", "-video_track_timescale", "12288", "-movflags", "+faststart", "ready.mp4"));
+		return args;
+	}
+
 	void compose(UUID id, List<Shot> shots, boolean score, Path ownMusic) throws IOException, InterruptedException {
 		compose(id, shots, score, ownMusic, (ready, target) ->
 				Files.move(ready, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING));
@@ -105,12 +139,14 @@ class LocalMovie {
 						Files.writeString(work.resolve("source-" + i + ".txt"), shots.get(i).credit());
 				}
 			}
+			var original = files.originalFootage(id);
+			boolean replace = Files.isRegularFile(original);
 			Path music = ownMusic;
-			if (score && music == null) {
+			if (!replace && score && music == null) {
 				music = work.resolve("score.m4a");
 				resource("score.m4a", music);
 			}
-			StudioFiles.run(work, arguments(shots, music), 100);
+			StudioFiles.run(work, replace ? replaceShots(shots, original) : arguments(shots, music), 100);
 			Path staged = work.resolve("ready.mp4");
 			StudioFiles.validatePicture(work, staged);
 			StudioFiles.validateEditorClock(work, staged);

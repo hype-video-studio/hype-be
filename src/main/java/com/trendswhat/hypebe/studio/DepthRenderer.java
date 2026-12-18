@@ -27,7 +27,7 @@ final class DepthRenderer {
 	}
 
 	// All cuts are projected in one pass. Keep local attribution and audio identical to the photo renderer.
-	static Path complete(Path work, Studio.Job job, Path audio, Frames frames) throws IOException, InterruptedException {
+	static Path complete(Path work, Studio.Job job, Path audio, Path original, Frames frames) throws IOException, InterruptedException {
 		var command = input(false);
 		var credits = new ArrayList<String>();
 		var cuts = job.script().cuts();
@@ -42,11 +42,14 @@ final class DepthRenderer {
 					+ "fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=6:x=30:y=h-70:"
 					+ "enable='between(n," + cut.startSecond() * 24 + "," + (cut.endSecond() * 24 - 1) + ")'");
 		}
-		if (audio == null && job.selection().audioMode() != Studio.AudioMode.SILENT) {
+		if (!Files.isRegularFile(original) && audio == null && job.selection().audioMode() != Studio.AudioMode.SILENT) {
 			audio = work.resolve("score.m4a");
 			LocalMovie.resource("score.m4a", audio);
 		}
-		if (audio == null) {
+		if (Files.isRegularFile(original)) {
+			command.addAll(List.of("-protocol_whitelist", "file,pipe", "-i", original.toString(),
+					"-map", "0:v:0", "-map", "1:a:0?", "-c:a", "copy"));
+		} else if (audio == null) {
 			command.add("-an");
 		} else {
 			command.addAll(List.of("-protocol_whitelist", "file,pipe", "-stream_loop", "-1", "-i", audio.toString(),
