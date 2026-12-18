@@ -1,0 +1,128 @@
+package com.trendswhat.hypebe.studio;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+import com.trendswhat.hypebe.flow.repository.FlowRepository;
+import com.trendswhat.hypebe.flow.service.FlowIdeas;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
+
+/** Review a local script, then explicitly compile the selected images only on request. */
+@Service
+@ConditionalOnProperty(name = "studio.script.provider", havingValue = "local")
+class LocalStoryboards {
+	private final LocalArtwork artwork;
+	private final LocalMovie movie;
+	private final StudioFiles files;
+	private final StudioTranscodeSlots slots;
+	private final LocalProjects projects;
+	private final FlowRepository flows;
+
+	LocalStoryboards(LocalArtwork artwork, LocalMovie movie, StudioFiles files, StudioTranscodeSlots slots,
+			LocalProjects projects, FlowRepository flows) {
+		this.artwork = artwork;
+		this.movie = movie;
+		this.files = files;
+		this.slots = slots;
+		this.projects = projects;
+		this.flows = flows;
+	}
+
+	void create(Studio.Job job, long owner, Studio.Selection input) {
+		var flow = flows.findByIdAndOwner(job.id(), owner).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+		if (flow.ideas() == null) throw new ResponseStatusException(HttpStatus.CONFLICT);
+		var selected = flow.ideas().stream().filter(i -> i.kind().name().equals(input.kind().name())
+						&& i.title().equals(input.title()) && i.hook().equals(input.hook())).findFirst()
+				.orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT));
+		var route = verifiedRoute(selected, input.itinerary());
+		var selection = new Studio.Selection(input.kind(), selected.title(), selected.hook(), input.audioMode(), route);
+		var script = resolve(job.id(), draft(selected, selection));
+		projects.draft(job, owner, flow, selection, script);
+	}
+
+	static List<String> verifiedRoute(FlowIdeas.Idea idea, List<String> request) {
+		var allowed = idea.treatment() == null ? idea.itinerary() : idea.treatment().choices();
+		var route = request.isEmpty() ? idea.itinerary() : request;
+		if (!allowed.containsAll(route) || route.size() != idea.itinerary().size() || route.stream().distinct().count() != route.size())
+			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
+		if (route.size() < Studio.MIN_CUTS) return List.of("첫 장면", "여행의 시작", "가장 기억나는 순간", "마지막 풍경");
+		return route;
+	}
+
+	static Studio.Script draft(FlowIdeas.Idea idea, Studio.Selection selection) {
+		var route = selection.itinerary();
+		var treatment = idea.treatment();
+		var marks = route.size() == 4 ? List.of(0, 6, 14, 22, 30) : LocalMovie.boundaries(route.size());
+		var style = treatment == null ? "" : treatment.style();
+		var cuts = new ArrayList<Studio.Cut>();
+		for (int i = 0; i < route.size(); i++) {
+			String place = route.get(i);
+			boolean last = i == route.size() - 1;
+			String scene = switch (style) {
+				case "걷는 사람의 시선" -> i == 0 ? "눈높이에서 시작해 시선이 향하는 방향을 보여 주세요."
+						: last ? "발걸음을 멈추고 돌아본 풍경으로 마무리해요." : "앞 장면의 선이나 색이 이어지는 부분을 찾아요.";
+				case "빛과 여운" -> i == 0 ? "빛이 닿는 부분을 중심으로 시작해요."
+						: last ? "가장 오래 기억하고 싶은 색에서 멈춰요." : "그림자와 빛의 경계가 잘 드러나는 구도를 골라요.";
+				default -> i == 0 ? "먼저 눈길이 가는 한 가지를 골라요."
+						: last ? "장소의 전체 모습을 한눈에 보여 주세요." : "주변을 넓게 보여 주고 다음 장소와 닮은 모양을 찾아요.";
+			};
+			var motion = i == 0 ? idea.hook() : last ? "마지막 2초 동안 여백을 남겨요."
+					: treatment == null ? "천천히 확대하며 다음 장면으로 연결해요." : treatment.transition();
+			String lyric = null;
+			if (selection.audioMode() == Studio.AudioMode.VOCAL && idea.lyrics() != null)
+				lyric = idea.lyrics().lines().get(Math.min(2, i * 3 / route.size()));
+			cuts.add(new Studio.Cut(limit(place, 60), place, scene, motion, lyric, null,
+					marks.get(i), marks.get(i + 1), false));
+		}
+		return new Studio.Script(limit(idea.title(), 100), selection.audioMode() == Studio.AudioMode.SILENT ? null
+				: "여행 필름 연주곡 · 96 BPM", List.copyOf(cuts));
+	}
+
+	private static String limit(String value, int max) {
+		if (value.length() <= max) return value;
+		return value.substring(0, Character.isHighSurrogate(value.charAt(max - 1)) ? max - 1 : max);
+	}
+
+	Studio.Script resolve(UUID id, Studio.Script script) {
+		try {
+			return artwork.complete(id, script);
+		} catch (IOException error) {
+			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "Cannot prepare project images", error);
+		}
+	}
+
+	List<StudioReferences.Choice> choices(Studio.Job job, int index) throws IOException {
+		return artwork.choices(job, index);
+	}
+
+	void render(Studio.Job job, long owner) {
+		if (job.renderId() != null || job.publishedRenderId() != null) throw new ResponseStatusException(HttpStatus.CONFLICT);
+		if (!slots.tryAcquire()) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
+		try {
+			var shots = new ArrayList<LocalMovie.Shot>();
+			for (var cut : job.script().cuts()) {
+				var photo = cut.photo();
+				if (photo == null) throw new ResponseStatusException(HttpStatus.CONFLICT);
+				var credit = photo.origin() == null && !photo.url().startsWith("urn:hype:card:")
+						? limit(photo.credit() + "  ·  " + photo.license(), 44) : null;
+				shots.add(new LocalMovie.Shot(files.photo(job.id(), shots.size(), photo), false,
+						cut.endSecond() - cut.startSecond(), credit));
+			}
+			var own = job.audioUpload() == null ? null : files.audio(job.id(), job.audioUpload());
+			movie.compose(job.id(), shots, job.selection().audioMode() != Studio.AudioMode.SILENT, own,
+					(ready, target) -> projects.finish(job, owner, ready, target));
+		} catch (IOException error) {
+			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "Check images and audio", error);
+		} catch (InterruptedException error) {
+			Thread.currentThread().interrupt();
+			throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+		} finally {
+			slots.release();
+		}
+	}
+}

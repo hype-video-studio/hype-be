@@ -200,7 +200,7 @@ final class Studio {
 	record View(String prompt, Status status, Selection selection, Script script, String scriptRevision,
 			String videoRevision, boolean scriptEditable, VideoPlan videoPlan,
 			int readyAssets, int totalAssets, boolean uploadedAudio, boolean audioRecoverable, String errorCode,
-			Renders renders, boolean localPhotoVideo) {}
+			Renders renders, boolean localPhotoVideo, boolean localMode) {}
 
 	record Renders(UUID published, UUID attempt, List<Integer> replacedSegments,
 			List<VersionView> versions, RedoPlan plan) {}
@@ -304,9 +304,13 @@ final class Studio {
 		}
 
 		View view(VideoPlan videoPlan, String videoRevision, Renders renders, boolean localPhotoVideo) {
+			return view(videoPlan, videoRevision, renders, localPhotoVideo, false);
+		}
+
+		View view(VideoPlan videoPlan, String videoRevision, Renders renders, boolean localPhotoVideo, boolean localMode) {
 			return new View(prompt, status, selection, script, scriptRevision(), videoRevision, scriptEditable(), videoPlan,
 					(int) assets.stream().filter(asset -> asset.status() == AssetStatus.READY).count(),
-					assets.size(), audioUpload != null, audioRecoverable(), errorCode, renders, localPhotoVideo);
+					assets.size(), audioUpload != null, audioRecoverable(), errorCode, renders, localPhotoVideo, localMode);
 		}
 	}
 

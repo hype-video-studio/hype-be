@@ -893,7 +893,7 @@ class StudioFiles {
 		return false;
 	}
 
-	private static Font prepareTitleFont(Path work) throws IOException, InterruptedException {
+	static Font prepareTitleFont(Path work) throws IOException, InterruptedException {
 		run(work, List.of("fc-match", "-f", "%{file}", "Noto Serif CJK KR:lang=ko"), 10);
 		var source = Path.of(Files.readString(work.resolve("process.out")).strip());
 		if (!Files.isRegularFile(source)) throw new IOException("Korean title font is unavailable");

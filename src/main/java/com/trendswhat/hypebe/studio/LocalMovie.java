@@ -14,7 +14,13 @@ import org.springframework.stereotype.Component;
 /** Only normalized assets, never user file names or user text, enter the filter graph. */
 @Component
 class LocalMovie {
-	record Shot(Path source, boolean video, int seconds) {
+	@FunctionalInterface interface Publish {
+		void accept(Path ready, Path target) throws IOException;
+	}
+
+	record Shot(Path source, boolean video, int seconds, String credit) {
+		Shot(Path source, boolean video, int seconds) { this(source, video, seconds, null); }
+
 		Shot {
 			if (seconds < 1 || seconds > Studio.TOTAL_SECONDS) throw new IllegalArgumentException();
 		}
@@ -58,6 +64,11 @@ class LocalMovie {
 						.append("':x='iw/2-iw/(2*zoom)':y='ih/2-ih/(2*zoom)':d=").append(frames)
 						.append(":s=720x1280:fps=24,");
 			}
+			if (shot.credit() != null) {
+				graph.append("drawtext=fontfile=").append(TravelVideoTitles.FONT_FILE)
+						.append(":textfile=source-").append(i).append(".txt:expansion=none:fontsize=16:")
+						.append("fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=6:x=30:y=h-70,");
+			}
 			graph.append("setsar=1,settb=1/24,setpts=N[v").append(i).append("];");
 		}
 		for (int i = 0; i < shots.size(); i++) graph.append("[v").append(i).append(']');
@@ -73,9 +84,22 @@ class LocalMovie {
 	}
 
 	void compose(UUID id, List<Shot> shots, boolean score, Path ownMusic) throws IOException, InterruptedException {
+		compose(id, shots, score, ownMusic, (ready, target) ->
+				Files.move(ready, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING));
+	}
+
+	void compose(UUID id, List<Shot> shots, boolean score, Path ownMusic, Publish publish)
+			throws IOException, InterruptedException {
 		var target = files.video(id);
 		var work = Files.createTempDirectory(target.getParent(), "compose-");
 		try {
+			if (shots.stream().anyMatch(shot -> shot.credit() != null)) {
+				StudioFiles.prepareTitleFont(work);
+				for (int i = 0; i < shots.size(); i++) {
+					if (shots.get(i).credit() != null)
+						Files.writeString(work.resolve("source-" + i + ".txt"), shots.get(i).credit());
+				}
+			}
 			Path music = ownMusic;
 			if (score && music == null) {
 				music = work.resolve("score.m4a");
@@ -85,7 +109,7 @@ class LocalMovie {
 			Path staged = work.resolve("ready.mp4");
 			StudioFiles.validatePicture(work, staged);
 			StudioFiles.validateEditorClock(work, staged);
-			Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+			publish.accept(staged, target);
 		} finally {
 			StudioFiles.clear(work);
 		}

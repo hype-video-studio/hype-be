@@ -55,9 +55,17 @@ class StudioController {
 	private final StudioProviders providers;
 	private final StudioFiles files;
 	private final StudioReferences references;
+	private final LocalStoryboards local;
 
 	StudioController(StudioRepository jobs, Users users, FlowRepository flows, StudioProviders providers,
 			StudioFiles files, StudioReferences references) {
+		this(jobs, users, flows, providers, files, references, java.util.Optional.empty());
+	}
+
+	@org.springframework.beans.factory.annotation.Autowired
+	StudioController(StudioRepository jobs, Users users, FlowRepository flows, StudioProviders providers,
+			StudioFiles files, StudioReferences references, java.util.Optional<LocalStoryboards> local) {
+		this.local = local.orElse(null);
 		this.jobs = jobs;
 		this.users = users;
 		this.flows = flows;
@@ -77,6 +85,10 @@ class StudioController {
 		var owner = users.idForSubject(user.getSubject());
 		var job = load(id, owner);
 		if (job.status() == null || job.status() == SCRIPT_FAILED) {
+			if (local != null) {
+				local.create(job, owner, selection);
+				return ResponseEntity.ok(studioView(load(id, owner)));
+			}
 			var writer = providers.script();
 			if (writer == null || !writer.available()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
 			if (job.prompt().length() > 2_000) throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
@@ -126,7 +138,8 @@ class StudioController {
 					place.equals(saved.place()) ? saved.placeEnglish() : null));
 		}
 		var musicStyle = job.selection().audioMode() == Studio.AudioMode.SILENT ? null : optionalText(edit.musicStyle());
-		var script = references.resolve(id, new Studio.Script(edit.title().strip(), musicStyle, cuts, job.script().destination()));
+		var updated = new Studio.Script(edit.title().strip(), musicStyle, cuts, job.script().destination());
+		var script = local == null ? references.resolve(id, updated) : local.resolve(id, updated);
 		boolean pendingPhotos = script.cuts().stream().anyMatch(cut -> cut.photo() == null);
 		boolean saved = pendingPhotos ? jobs.updateScriptAndPrepare(job, owner, script) : jobs.updateScript(job, owner, script);
 		if (!saved) throw new ResponseStatusException(HttpStatus.CONFLICT);
@@ -148,6 +161,7 @@ class StudioController {
 			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
 		}
 		if (script.equals(job.script())) return studioView(job);
+		if (local != null) script = local.resolve(id, script);
 		boolean pendingPhotos = script.cuts().stream().anyMatch(cut -> cut.photo() == null);
 		boolean saved = pendingPhotos ? jobs.updateScriptAndPrepare(job, owner, script) : jobs.updateScript(job, owner, script);
 		if (!saved) throw new ResponseStatusException(HttpStatus.CONFLICT);
@@ -173,6 +187,10 @@ class StudioController {
 			if (photo == null || !Files.isRegularFile(files.photo(id, index, photo))) {
 				throw new ResponseStatusException(HttpStatus.CONFLICT);
 			}
+		}
+		if (local != null) {
+			local.render(job, owner);
+			return ResponseEntity.ok(studioView(load(id, owner)));
 		}
 		if (job.scriptEditable() && !references.complete(id, job.script())) {
 			throw new ResponseStatusException(HttpStatus.CONFLICT);
@@ -377,7 +395,7 @@ class StudioController {
 		var photo = job.script().cuts().get(index).photo();
 		if (photo == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 		var path = files.photo(id, index, photo);
-		if (!Files.isRegularFile(path) && !files.savePhoto(id, photo)) {
+		if (!Files.isRegularFile(path) && (local != null || !files.savePhoto(id, photo))) {
 			throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 		}
 		return file(path, MediaType.IMAGE_JPEG);
@@ -388,7 +406,7 @@ class StudioController {
 			@AuthenticationPrincipal OidcUser user) {
 		var job = editablePhoto(id, user, index);
 		try {
-			return references.choices(job, index);
+			return local == null ? references.choices(job, index) : local.choices(job, index);
 		} catch (IOException ex) {
 			throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
 		}
@@ -453,6 +471,11 @@ class StudioController {
 				|| job.script().cuts().stream().allMatch(cut -> cut.photo() != null)) {
 			throw new ResponseStatusException(HttpStatus.CONFLICT);
 		}
+		if (local != null) {
+			if (!jobs.updateScript(job, owner, local.resolve(id, job.script())))
+				throw new ResponseStatusException(HttpStatus.CONFLICT);
+			return ResponseEntity.ok(studioView(load(id, owner)));
+		}
 		if (!jobs.queueReferenceRetry(job, owner)) throw new ResponseStatusException(HttpStatus.CONFLICT);
 		return ResponseEntity.accepted().body(studioView(load(id, owner)));
 	}
@@ -478,6 +501,7 @@ class StudioController {
 		}
 		cuts.set(index, cuts.get(index).withPhoto(photo));
 		var script = job.script().withCuts(List.copyOf(cuts)).clearDisconnectedPhotoReuse();
+		if (local != null) script = local.resolve(job.id(), script);
 		boolean pendingPhotos = script.cuts().stream().anyMatch(cut -> cut.photo() == null);
 		boolean saved = jobs.replacePhoto(job, owner, script, index, pendingPhotos);
 		if (!saved) throw new ResponseStatusException(HttpStatus.CONFLICT);
@@ -493,7 +517,8 @@ class StudioController {
 
 	private StudioReferences.Choice findChoice(Studio.Job job, int index, String choiceId) {
 		try {
-			var choice = references.choice(job, index, choiceId);
+			var choice = local == null ? references.choice(job, index, choiceId)
+					: local.choices(job, index).stream().filter(c -> c.id().equals(choiceId)).findFirst().orElse(null);
 			if (choice == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 			return choice;
 		} catch (IOException ex) {
@@ -646,7 +671,7 @@ class StudioController {
 				job.scriptRevision(), job.selection().audioMode(), job.audioUpload(), plan == null ? null : plan.provider(), newAudio,
 				plan == null ? "" : plan.segments(), plan == null ? "" : plan.plannedSubmissions(),
 				plan == null ? "" : plan.newWork())).getBytes(StandardCharsets.UTF_8));
-		return job.view(plan, revision, renders(job), media != null && media.canUseLocalPhotos());
+		return job.view(plan, revision, renders(job), local != null || (media != null && media.canUseLocalPhotos()), local != null);
 	}
 
 	private List<Studio.Asset> videoAssetsForPlan(Studio.Job job) {

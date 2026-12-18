@@ -1,9 +1,15 @@
 package com.trendswhat.hypebe.studio;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.List;
 import java.util.UUID;
 
 import com.trendswhat.hypebe.flow.repository.FlowRepository;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -13,11 +19,13 @@ import tools.jackson.databind.json.JsonMapper;
 @Service
 class LocalProjects {
 	private final FlowRepository flows;
+	private final StudioRepository jobs;
 	private final StudioVisualRepository visuals;
 	private final JdbcClient db;
 	private final JsonMapper json;
 
-	LocalProjects(FlowRepository flows, StudioVisualRepository visuals, JdbcClient db, JsonMapper json) {
+	LocalProjects(FlowRepository flows, StudioVisualRepository visuals, JdbcClient db, JsonMapper json, StudioRepository jobs) {
+		this.jobs = jobs;
 		this.flows = flows;
 		this.visuals = visuals;
 		this.db = db;
@@ -37,5 +45,27 @@ class LocalProjects {
 		for (var asset : media) {
 			if (!visuals.add(id, owner, asset)) throw new IllegalStateException("Could not add source");
 		}
+	}
+
+	@Transactional
+	void draft(Studio.Job job, long owner, FlowRepository.Flow previous, Studio.Selection selected, Studio.Script script) {
+		var locked = flows.lockForGeneration(job.id(), owner).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+		var current = jobs.find(job.id(), owner).orElseThrow();
+		if (!locked.equals(previous) || current.status() != job.status())
+			throw new ResponseStatusException(HttpStatus.CONFLICT);
+		db.sql("""
+				INSERT INTO flow_studio (flow_id, status, selection, script, script_provider, changed_at)
+				VALUES (:id, 'REVIEW', :selection, :script, 'local', CURRENT_TIMESTAMP(6))
+				ON DUPLICATE KEY UPDATE status = 'REVIEW', selection = :selection, script = :script,
+					script_provider = 'local', error_code = NULL, assets = NULL, lease_token = NULL, lease_until = NULL
+				""").param("id", job.id().toString()).param("selection", json.writeValueAsString(selected))
+				.param("script", json.writeValueAsString(script)).update();
+	}
+
+	@Transactional(rollbackFor = IOException.class)
+	void finish(Studio.Job job, long owner, Path staged, Path target) throws IOException {
+		if (!jobs.updateRenderState(job, owner, Studio.Status.COMPLETE, job.selection(), job.audioUpload(), List.of()))
+			throw new ResponseStatusException(HttpStatus.CONFLICT);
+		Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
 	}
 }
