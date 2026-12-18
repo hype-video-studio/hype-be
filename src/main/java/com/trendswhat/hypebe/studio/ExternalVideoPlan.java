@@ -1,0 +1,93 @@
+package com.trendswhat.hypebe.studio;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.UUID;
+
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
+
+/** Amounts are integer thousandths of a US dollar. No rounding per cut. */
+final class ExternalVideoPlan {
+	enum Tier {
+		STANDARD("standard", "Kling 3.0 Standard", 84),
+		PRO("pro", "Kling 3.0 Pro", 112);
+
+		final String endpoint;
+		final String label;
+		final int rate;
+
+		Tier(String tier, String label, int rate) {
+			this.endpoint = "fal-ai/kling-video/v3/" + tier + "/image-to-video";
+			this.label = label;
+			this.rate = rate;
+		}
+
+		Option option() { return new Option(name(), label, rate, "https://fal.ai/models/" + endpoint); }
+	}
+
+	record Option(String id, String name, int usdMillisPerSecond, String pricingPage) {}
+	record Cut(int index, String title, int seconds, int billableSeconds, String prompt, boolean upload) {}
+	record Quote(String revision, String scriptRevision, List<Option> models, List<Cut> cuts, String unavailable) {}
+	record Consent(UUID requestId, String revision, Tier model, List<Integer> cuts, int usdMillis, boolean confirmed) {}
+	record Snapshot(Consent consent, String prompt, Studio.Selection selection, Studio.Script script, String audioUpload,
+			List<Cut> chosen) {}
+
+	static Quote quote(Studio.Job job, StudioFiles files, UUID previous) {
+		if (job.selection() == null || job.script() == null ||
+				!(job.status() == Studio.Status.REVIEW && job.scriptEditable() || job.canCopyStoryboard())) {
+			return unavailable("STORYBOARD_ONLY");
+		}
+		var shots = job.script().cuts();
+		if (shots.size() < Studio.MIN_CUTS || shots.size() > Studio.MAX_CUTS ||
+				shots.getFirst().startSecond() != 0 || shots.getLast().endSecond() != Studio.TOTAL_SECONDS)
+			return unavailable("CHECK_LENGTH");
+		var version = new StringBuilder("kling-3.0/image-to-video/audio-off/v1")
+				.append('|').append(job.id()).append('|').append(job.scriptRevision())
+				.append('|').append(job.audioUpload()).append('|').append(job.selection().audioMode())
+				.append('|').append(previous);
+		var models = Arrays.stream(Tier.values()).map(Tier::option).toList();
+		version.append('|').append(models);
+		var cuts = new ArrayList<Cut>();
+		for (int i = 0; i < shots.size(); i++) {
+			var cut = shots.get(i);
+			if (cut.photo() == null || !Files.isRegularFile(files.photo(job.id(), i, cut.photo())))
+				return unavailable("MISSING_PHOTO");
+			int seconds = cut.endSecond() - cut.startSecond();
+			if (seconds < 1 || seconds > 15 || (i > 0 && shots.get(i - 1).endSecond() != cut.startSecond()))
+				return unavailable("CHECK_LENGTH");
+			var fingerprint = files.photoFingerprint(job.id(), i, cut.photo());
+			if (fingerprint == null) return unavailable("MISSING_PHOTO");
+			String prompt = prompt(cut);
+			version.append('|').append(fingerprint).append('|').append(Studio.digest(prompt.getBytes(StandardCharsets.UTF_8)));
+			cuts.add(new Cut(i, cut.title(), seconds, Math.max(3, seconds), prompt, cut.photo().origin() == Studio.PhotoOrigin.UPLOAD));
+		}
+		return new Quote(Studio.digest(version.toString().getBytes(StandardCharsets.UTF_8)), job.scriptRevision(), models, List.copyOf(cuts), null);
+	}
+
+	static String prompt(Studio.Cut cut) {
+		return "Vertical 9:16 travel film. Preserve the actual location, buildings and layout of the first frame. "
+				+ "Realistic continuous motion and lighting. No titles, watermarks or text.\n"
+				+ "Location: " + cut.place() + "\nScene: " + cut.scene() + "\nCamera: " + cut.motion();
+	}
+
+	static Snapshot approve(Studio.Job job, Consent approval, Quote quote) {
+		if (approval.requestId() == null || approval.model() == null || !approval.confirmed() ||
+				quote.revision() == null || !quote.revision().equals(approval.revision()) ||
+				approval.cuts() == null || approval.cuts().isEmpty() || approval.cuts().size() > quote.cuts().size())
+			throw conflict();
+		var selected = quote.cuts().stream().filter(c -> approval.cuts().contains(c.index())).toList();
+		// Comparing the complete ordered list rejects duplicates, invalid and reordered indexes.
+		if (!selected.stream().map(Cut::index).toList().equals(approval.cuts())) throw conflict();
+		int billable = selected.stream().mapToInt(Cut::billableSeconds).sum();
+		if (approval.usdMillis() != billable * approval.model().rate) throw conflict();
+		return new Snapshot(approval, job.prompt(), job.selection(), job.script(), job.audioUpload(), selected);
+	}
+
+	static ResponseStatusException conflict() { return new ResponseStatusException(HttpStatus.CONFLICT); }
+	private static Quote unavailable(String code) { return new Quote(null, null, List.of(), List.of(), code); }
+	private ExternalVideoPlan() {}
+}

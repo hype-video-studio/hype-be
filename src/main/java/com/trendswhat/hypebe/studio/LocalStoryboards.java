@@ -123,6 +123,11 @@ class LocalStoryboards {
 		return artwork.choices(job, index);
 	}
 
+	static String credit(Studio.Photo photo) {
+		return photo.origin() == null && !photo.url().startsWith("urn:hype:card:")
+				? limit(photo.credit() + "  ·  " + photo.license(), 44) : null;
+	}
+
 	void render(Studio.Job job, long owner) {
 		if (job.renderId() != null || job.publishedRenderId() != null) throw new ResponseStatusException(HttpStatus.CONFLICT);
 		if (!slots.tryAcquire()) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
@@ -131,10 +136,8 @@ class LocalStoryboards {
 			for (var cut : job.script().cuts()) {
 				var photo = cut.photo();
 				if (photo == null) throw new ResponseStatusException(HttpStatus.CONFLICT);
-				var credit = photo.origin() == null && !photo.url().startsWith("urn:hype:card:")
-						? limit(photo.credit() + "  ·  " + photo.license(), 44) : null;
 				shots.add(new LocalMovie.Shot(files.photo(job.id(), shots.size(), photo), false,
-						cut.endSecond() - cut.startSecond(), credit));
+						cut.endSecond() - cut.startSecond(), credit(photo)));
 			}
 			var own = job.audioUpload() == null ? null : files.audio(job.id(), job.audioUpload());
 			movie.compose(job.id(), shots, job.selection().audioMode() != Studio.AudioMode.SILENT, own,

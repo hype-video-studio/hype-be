@@ -218,6 +218,10 @@ class StudioFiles {
 	String videoFirstFrame(UUID flow, Studio.Photo photo) throws IOException {
 		var cached = cachedPhoto(flow, photo);
 		if (!Files.isRegularFile(cached) && !savePhoto(flow, photo)) throw new IOException("Reference photo unavailable");
+		return "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(portraitJpeg(cached));
+	}
+
+	static byte[] portraitJpeg(Path cached) throws IOException {
 		var source = readLocalPhoto(cached, 1);
 		int width = 720;
 		int height = 1280;
@@ -235,7 +239,7 @@ class StudioFiles {
 		}
 		try (var image = new ByteArrayOutputStream()) {
 			if (!ImageIO.write(portrait, "jpeg", image)) throw new IOException("JPEG encoder unavailable");
-			return "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(image.toByteArray());
+			return image.toByteArray();
 		}
 	}
 
