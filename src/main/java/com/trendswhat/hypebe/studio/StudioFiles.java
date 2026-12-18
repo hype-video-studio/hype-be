@@ -38,6 +38,24 @@ class StudioFiles {
 	private final Path root = Path.of("build", "studio-media").toAbsolutePath();
 
 	void copyProject(UUID sourceId, UUID id) throws IOException {
+		copyProject(sourceId, id, StudioFiles::projectAsset);
+	}
+
+	void copyStoryboard(Studio.Job job, UUID id) throws IOException {
+		var inputs = new java.util.HashSet<Path>();
+		for (var cut : job.script().cuts()) inputs.add(cachedPhoto(job.id(), cut.photo()));
+		if (job.audioUpload() != null) inputs.add(audio(job.id(), job.audioUpload()));
+		for (var file : inputs) {
+			if (!Files.isRegularFile(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) throw new java.nio.file.NoSuchFileException(file.toString());
+		}
+		var names = inputs.stream().map(file -> file.getFileName().toString()).collect(java.util.stream.Collectors.toSet());
+		copyProject(job.id(), id, names::contains);
+		for (var file : inputs) {
+			if (!Files.isRegularFile(video(id).resolveSibling(file.getFileName()))) throw new java.nio.file.NoSuchFileException(file.toString());
+		}
+	}
+
+	private void copyProject(UUID sourceId, UUID id, java.util.function.Predicate<String> include) throws IOException {
 		var source = root.resolve(sourceId.toString());
 		if (!Files.isDirectory(source, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return;
 		var target = Files.createDirectory(root.resolve(id.toString()));
@@ -52,7 +70,7 @@ class StudioFiles {
 		try (var paths = Files.list(source)) {
 			for (var path : paths.toList()) {
 				String name = path.getFileName().toString();
-				if (Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS) && projectAsset(name)) {
+				if (Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS) && include.test(name)) {
 					Files.copy(path, target.resolve(name), java.nio.file.LinkOption.NOFOLLOW_LINKS);
 				}
 			}
@@ -62,6 +80,7 @@ class StudioFiles {
 	static boolean projectAsset(String name) {
 		// Derived renders may be large and may reflect earlier, unsaved variations of this project.
 		return !name.startsWith(".") && !name.endsWith(".tmp") && !name.endsWith(".waveform-v1")
+				&& !name.startsWith("editor-frame-")
 				&& !name.startsWith("editor-picture-") && !name.startsWith("editor-export-")
 				&& !name.startsWith("editor-mix-") && !name.startsWith("editor-caption-") && !name.startsWith("editor-scenes-");
 	}

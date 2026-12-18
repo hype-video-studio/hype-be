@@ -215,7 +215,7 @@ final class Studio {
 	record View(String prompt, Status status, Selection selection, Script script, String scriptRevision,
 			String videoRevision, boolean scriptEditable, VideoPlan videoPlan,
 			int readyAssets, int totalAssets, boolean uploadedAudio, boolean audioRecoverable, String errorCode,
-			Renders renders, boolean localPhotoVideo, boolean localMode) {}
+			Renders renders, boolean localPhotoVideo, boolean localMode, boolean canCopyStoryboard) {}
 
 	record Renders(UUID published, UUID attempt, List<Integer> replacedSegments,
 			List<VersionView> versions, RedoPlan plan) {}
@@ -306,6 +306,16 @@ final class Studio {
 			return assets.stream().filter(asset -> asset.segment() == null).findFirst().orElse(null);
 		}
 
+		// Rebuild only photo-based projects. Video imports, samples and published versions have
+		// motion, timing or sound that cannot be reconstructed from a still image.
+		boolean canCopyStoryboard() {
+			return (status == Status.COMPLETE || status == Status.VIDEO_FAILED) && renderId == null && publishedRenderId == null
+					&& script != null && selection != null && script.titleCaptions() == null && !script.hasSourceSound()
+					&& script.cuts().size() >= MIN_CUTS && script.cuts().size() <= MAX_CUTS
+					&& (assets.isEmpty() || status == Status.VIDEO_FAILED)
+					&& script.cuts().stream().allMatch(c -> c.photo() != null && !c.photo().url().startsWith("urn:hype:sample:"));
+		}
+
 		boolean scriptEditable() {
 			return renderId == null && script != null && (status == Status.REVIEW || status == Status.VIDEO_FAILED)
 					&& assets.stream().allMatch(asset -> asset.status() == AssetStatus.WAITING);
@@ -325,7 +335,7 @@ final class Studio {
 		View view(VideoPlan videoPlan, String videoRevision, Renders renders, boolean localPhotoVideo, boolean localMode) {
 			return new View(prompt, status, selection, script, scriptRevision(), videoRevision, scriptEditable(), videoPlan,
 					(int) assets.stream().filter(asset -> asset.status() == AssetStatus.READY).count(),
-					assets.size(), audioUpload != null, audioRecoverable(), errorCode, renders, localPhotoVideo, localMode);
+					assets.size(), audioUpload != null, audioRecoverable(), errorCode, renders, localPhotoVideo, localMode, localMode && canCopyStoryboard());
 		}
 	}
 

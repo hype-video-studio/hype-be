@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.UUID;
 
 import com.trendswhat.hypebe.flow.repository.FlowRepository;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -17,14 +18,17 @@ import tools.jackson.databind.json.JsonMapper;
 
 /** Don't hold database connections or locks while decoding video. */
 @Service
+@ConditionalOnProperty(name = "studio.script.provider", havingValue = "local")
 class LocalProjects {
 	private final FlowRepository flows;
 	private final StudioRepository jobs;
+	private final StudioFiles files;
 	private final StudioVisualRepository visuals;
 	private final JdbcClient db;
 	private final JsonMapper json;
 
-	LocalProjects(FlowRepository flows, StudioVisualRepository visuals, JdbcClient db, JsonMapper json, StudioRepository jobs) {
+	LocalProjects(FlowRepository flows, StudioVisualRepository visuals, JdbcClient db, JsonMapper json, StudioRepository jobs, StudioFiles files) {
+		this.files = files;
 		this.jobs = jobs;
 		this.flows = flows;
 		this.visuals = visuals;
@@ -45,6 +49,35 @@ class LocalProjects {
 		for (var asset : media) {
 			if (!visuals.add(id, owner, asset)) throw new IllegalStateException("Could not add source");
 		}
+	}
+
+	@Transactional
+	UUID copyStoryboard(UUID source, long owner, String name, String revision) {
+		var original = source.toString();
+		var locked = db.sql("""
+				SELECT f.id FROM flow f JOIN flow_studio s ON f.id = s.flow_id
+				WHERE f.id = ? AND f.user_id = ? AND f.deleted_at IS NULL FOR UPDATE
+				""").params(original, owner).query(String.class).optional();
+		if (locked.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+		var job = jobs.find(source, owner).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+		if (!job.canCopyStoryboard() || !revision.equals(job.scriptRevision())) throw new ResponseStatusException(HttpStatus.CONFLICT);
+		var id = UUID.randomUUID();
+		db.sql("""
+				INSERT INTO flow(id, user_id, created_at, display_name, prompt, ideas)
+				SELECT ?, user_id, CURRENT_TIMESTAMP(6), ?, prompt, ideas FROM flow WHERE id = ?
+				""").params(id.toString(), name, original).update();
+		db.sql("""
+				INSERT INTO flow_studio(flow_id, status, selection, script, audio_upload, script_provider, changed_at)
+				SELECT ?, 'REVIEW', selection, script, audio_upload, 'local', CURRENT_TIMESTAMP(6) FROM flow_studio WHERE flow_id = ?
+				""").params(id.toString(), original).update();
+		try {
+			files.copyStoryboard(job, id);
+		} catch (java.nio.file.NoSuchFileException missing) {
+			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
+		} catch (IOException full) {
+			throw new ResponseStatusException(HttpStatus.INSUFFICIENT_STORAGE);
+		}
+		return id;
 	}
 
 	@Transactional

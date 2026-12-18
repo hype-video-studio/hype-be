@@ -21,13 +21,16 @@ import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 class ProjectCopyController {
-	record Name(@NotBlank @Size(max=100) String name, @Size(min=64,max=64) String exportRevision) {}
+	record Name(@NotBlank @Size(max=100) String name, @Size(min=64,max=64) String exportRevision,
+			@Size(min=64,max=64) String storyboardRevision) {}
 	record Copy(UUID id) {}
 	private final Users users;
 	private final ProjectCopies copies;
 	private final Optional<LocalExportHistory> history;
+	private final Optional<LocalProjects> local;
 
-	ProjectCopyController(Users users, ProjectCopies copies, Optional<LocalExportHistory> history) {
+	ProjectCopyController(Users users, ProjectCopies copies, Optional<LocalExportHistory> history, Optional<LocalProjects> local) {
+		this.local = local;
 		this.users = users;
 		this.copies = copies;
 		this.history = history;
@@ -37,6 +40,11 @@ class ProjectCopyController {
 	@ResponseStatus(HttpStatus.CREATED)
 	Copy create(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user, @Valid @RequestBody Name body) {
 		long owner = users.idForSubject(user.getSubject());
+		if (body.storyboardRevision() != null) {
+			if (body.exportRevision() != null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+			return new Copy(local.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND))
+					.copyStoryboard(id, owner, body.name().strip(), body.storyboardRevision()));
+		}
 		if (body.exportRevision() == null) return new Copy(copies.create(id, owner, body.name().strip()));
 		return new Copy(history.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND))
 				.restore(id, owner, body.exportRevision(), body.name().strip()));
