@@ -8,6 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import jakarta.annotation.PreDestroy;
@@ -57,8 +58,15 @@ class WanVideoJobs {
 		}
 	}
 
+	record ShotTime(int index, long generationMillis, long finishingMillis, boolean enhanced) {
+		private static ShotTime stop(int index, long start, long generated, boolean enhanced) {
+			return new ShotTime(index, TimeUnit.NANOSECONDS.toMillis(generated - start),
+					TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - generated), enhanced);
+		}
+	}
 	record Status(UUID id, UUID requestId, WanVideoModel.Profile profile, String phase, int finished,
-			List<Integer> cuts, long started, boolean active, boolean enhancementRequested, int enhanced) {}
+			List<Integer> cuts, long started, boolean active, boolean enhancementRequested, int enhanced,
+			Long elapsedMillis, List<ShotTime> shotTimes) {}
 	private record Source(UUID id, long owner) {}
 	private static final class Task {
 		final Source source;
@@ -66,12 +74,13 @@ class WanVideoJobs {
 		final UUID request;
 		final WanVideoModel.Profile profile;
 		final long started = System.currentTimeMillis();
+		final long startNanos = System.nanoTime();
 		final AtomicBoolean cancelled = new AtomicBoolean();
 		final List<Integer> cuts;
 		volatile String phase = "START";
 		final boolean enhancementRequested;
-		volatile int finished;
-		volatile int enhanced;
+		final List<ShotTime> shotTimes = new ArrayList<>();
+		Long elapsedMillis;
 		Task(Source source, Selection selection) {
 			this.source = source;
 			request = selection.requestId();
@@ -80,9 +89,14 @@ class WanVideoJobs {
 			enhancementRequested = Boolean.TRUE.equals(selection.enhance());
 		}
 
+		int enhanced() {
+			return (int) shotTimes.stream().filter(ShotTime::enhanced).count();
+		}
+
 		Status view(boolean active) {
 			String stage = active && cancelled.get() ? "STOPPING" : phase;
-			return new Status(id, request, profile, stage, finished, cuts, started, active, enhancementRequested, enhanced);
+			return new Status(id, request, profile, stage, shotTimes.size(), cuts, started, active, enhancementRequested,
+					enhanced(), elapsedMillis, List.copyOf(shotTimes));
 		}
 	}
 
@@ -156,9 +170,9 @@ class WanVideoJobs {
 			for (int index : task.cuts) {
 				if (task.cancelled.get()) break;
 				try {
-					receive(task, selection, job, index, work);
-					if (task.cancelled.get()) break;
-					task.finished++;
+					var shot = receive(task, selection, job, index, work);
+					if (shot == null) break;
+					synchronized (this) { task.shotTimes.add(shot); }
 				} catch (WanVideoModel.Busy unavailable) {
 					result = "BUSY";
 					break;
@@ -167,13 +181,13 @@ class WanVideoJobs {
 				}
 			}
 			if (task.cancelled.get()) result = "CANCELLED";
-			if (task.finished > 0) {
+			if (!task.shotTimes.isEmpty()) {
 				synchronized (this) {
 					task.phase = "ASSEMBLE";
 					task.cancelled.set(false);
 				}
 				assemble(task, job, work);
-				result = task.finished == task.cuts.size() ? "COMPLETE" : "PARTIAL";
+				result = task.shotTimes.size() == task.cuts.size() ? "COMPLETE" : "PARTIAL";
 			}
 		} catch (InterruptedException interrupted) {
 			Thread.currentThread().interrupt();
@@ -183,6 +197,7 @@ class WanVideoJobs {
 			if (work != null) clean(work);
 			if (staged && !Files.isRegularFile(files.video(task.id))) clean(files.video(task.id).getParent());
 			synchronized (this) {
+				task.elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - task.startNanos);
 				task.phase = result;
 				current = null;
 			}
@@ -193,7 +208,7 @@ class WanVideoJobs {
 		try { StudioFiles.clear(folder); } catch (IOException ignored) {}
 	}
 
-	private void receive(Task task, Selection selection, Studio.Job job, int index, Path work)
+	private ShotTime receive(Task task, Selection selection, Studio.Job job, int index, Path work)
 			throws IOException, InterruptedException {
 		var cut = job.script().cuts().get(index);
 		var image = StudioFiles.portraitJpeg(files.photo(task.id, index, cut.photo()));
@@ -204,23 +219,25 @@ class WanVideoJobs {
 				phase -> task.phase = phase, task.cancelled);
 		var source = work.resolve("shot.mp4");
 		task.phase = "START";
+		long start = System.nanoTime();
 		var clip = model.call(request).getResult().getOutput();
-		if (task.cancelled.get()) return;
+		long generated = System.nanoTime();
+		if (task.cancelled.get()) return null;
 		int seconds = cut.endSecond() - cut.startSecond();
 		if (task.enhancementRequested) {
 			task.phase = "ENHANCE";
 			var output = model.enhance(request, clip, seconds);
-			if (task.cancelled.get()) return;
+			if (task.cancelled.get()) return null;
 			if (output != null) {
 				Files.write(work.resolve("shot-" + index + ".mp4"), output);
-				task.enhanced++;
-				return;
+				return ShotTime.stop(index, start, generated, true);
 			}
 		}
 		task.phase = "TIMING";
 		Files.write(source, clip);
 		StudioFiles.run(work, timing(task.profile.frames, seconds, index), Math.max(100, seconds * 6));
 		Files.deleteIfExists(source);
+		return task.cancelled.get() ? null : ShotTime.stop(index, start, generated, false);
 	}
 
 	// Spread the samples over the original cut. Interpolate before scaling to the editing size.
@@ -243,7 +260,7 @@ class WanVideoJobs {
 		}
 		try {
 			var shots = new ArrayList<LocalMovie.Shot>();
-			var ready = task.cuts.subList(0, task.finished);
+			var ready = task.cuts.subList(0, task.shotTimes.size());
 			for (var cut : job.script().cuts()) {
 				int i = shots.size();
 				var image = cut.photo();
@@ -254,7 +271,7 @@ class WanVideoJobs {
 			var audio = job.audioUpload() == null ? null : files.audio(task.id, job.audioUpload());
 			var label = task.profile.model + (ready.size() < task.cuts.size() ? " 일부" : "");
 			movie.compose(task.id, shots, job.selection().audioMode() != Studio.AudioMode.SILENT, audio,
-					task.enhanced > 0 ? EditorResolution.FHD : EditorResolution.HD,
+					task.enhanced() > 0 ? EditorResolution.FHD : EditorResolution.HD,
 					(staged, target) -> copies.publish(task.id, task.source.owner(), new LocalRenditions.Original(job), label, staged, target));
 		} finally { slots.release(); }
 	}
