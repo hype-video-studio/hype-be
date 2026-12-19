@@ -21,12 +21,32 @@ import org.springframework.web.server.ResponseStatusException;
 @ConditionalOnProperty(name = "studio.script.provider", havingValue = "local")
 class WanVideoJobs {
 	record Scene(int index, String title, int seconds, boolean available) {}
+	record Direction(Integer index, String motion) {}
 	record Selection(UUID requestId, String revision, WanVideoModel.Profile profile, List<Integer> cuts, String motion,
-			Boolean enhance) {
+			Boolean enhance, List<Direction> directions) {
+		private static boolean valid(String text) {
+			return text != null && !text.isBlank() && text.length() <= 400;
+		}
+
+		String motionAt(int index) {
+			int position = cuts.indexOf(index);
+			if (position < 0) throw new IllegalArgumentException("Shot not selected");
+			return (directions == null ? motion : directions.get(position).motion()).strip();
+		}
+
 		void verify(Studio.Job original) {
 			if (requestId == null || profile == null || cuts == null || cuts.isEmpty()
-					|| cuts.size() > Studio.MAX_CUTS || motion == null || motion.isBlank() || motion.length() > 400)
-				throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+					|| cuts.size() > Studio.MAX_CUTS) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+			if (directions == null) {
+				if (!valid(motion)) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+			} else {
+				if (motion != null || directions.size() != cuts.size()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+				for (int i = 0; i < cuts.size(); i++) {
+					var direction = directions.get(i);
+					if (direction == null || direction.index() == null || !direction.index().equals(cuts.get(i))
+							|| !valid(direction.motion())) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+				}
+			}
 			if (!original.generationRevision().equals(revision)) throw conflict();
 			int last = -1;
 			for (Integer i : cuts) {
@@ -179,7 +199,7 @@ class WanVideoJobs {
 		var image = StudioFiles.portraitJpeg(files.photo(task.id, index, cut.photo()));
 		var request = new WanVideoModel.Request(
 				new WanVideoModel.Instructions("Realistic vertical travel film, stable geometry, natural light. "
-						+ selection.motion().strip(), image),
+						+ selection.motionAt(index), image),
 				new WanVideoModel.Options(task.profile, ThreadLocalRandom.current().nextLong(0, 1L << 48)),
 				phase -> task.phase = phase, task.cancelled);
 		var source = work.resolve("shot.mp4");

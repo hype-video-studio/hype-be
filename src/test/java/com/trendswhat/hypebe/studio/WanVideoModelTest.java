@@ -72,11 +72,11 @@ class WanVideoModelTest {
 		var id = UUID.randomUUID();
 		for (var bad : List.of(List.of(-1), List.of(0, 0), List.of(1), List.of(3))) {
 			assertThrows(ResponseStatusException.class,
-					() -> new WanVideoJobs.Selection(id, "rev", Profile.COMPACT, bad, "waves", false).verify(original));
+					() -> new WanVideoJobs.Selection(id, "rev", Profile.COMPACT, bad, "waves", false, null).verify(original));
 		}
 		assertThrows(ResponseStatusException.class,
-				() -> new WanVideoJobs.Selection(id, "old", Profile.COMPACT, List.of(0), "waves", false).verify(original));
-		new WanVideoJobs.Selection(id, "rev", Profile.COMPACT, List.of(0), "waves", false).verify(original);
+				() -> new WanVideoJobs.Selection(id, "old", Profile.COMPACT, List.of(0), "waves", false, null).verify(original));
+		new WanVideoJobs.Selection(id, "rev", Profile.COMPACT, List.of(0), "waves", false, null).verify(original);
 	}
 
 	@Test void outputFollowsTheCutDurationInsteadOfLoopingTheIntro() {
@@ -84,5 +84,31 @@ class WanVideoModelTest {
 		assertEquals("192", args.get(args.indexOf("-frames:v") + 1));
 		assertTrue(args.get(args.indexOf("-vf") + 1).contains("minterpolate=fps=24"));
 		assertEquals("shot-2.mp4", args.getLast());
+	}
+
+	@Test void bindsEveryLocalPromptToAnExplicitCutAndKeepsLegacyRequests() {
+		var photo = new Studio.Photo("urn:hype:reference:UPLOAD:1", null, "photo", "private");
+		var cut = new Studio.Cut("A", "a", "s", "m", null, photo, 0, 10, false);
+		var original = mock(Studio.Job.class);
+		when(original.generationRevision()).thenReturn("rev");
+		when(original.script()).thenReturn(new Studio.Script("trip", null, List.of(cut, cut, cut)));
+		var id = UUID.randomUUID();
+		var old = new tools.jackson.databind.ObjectMapper().readValue(
+				"{\"requestId\":\"" + id + "\",\"revision\":\"rev\",\"profile\":\"STAGED\",\"cuts\":[0,2],\"motion\":\"waves\"}",
+				WanVideoJobs.Selection.class);
+		old.verify(original);
+		assertEquals("waves", old.motionAt(2));
+		var a = new WanVideoJobs.Direction(0, " water ");
+		var b = new WanVideoJobs.Direction(2, "walk");
+		var shots = new WanVideoJobs.Selection(id, "rev", Profile.STAGED, List.of(0, 2), null, true, List.of(a, b));
+		shots.verify(original);
+		assertEquals("water", shots.motionAt(0));
+		assertEquals("walk", shots.motionAt(2));
+		assertThrows(IllegalArgumentException.class, () -> shots.motionAt(1));
+		for (var bad : List.of(List.of(a), List.of(b, a), List.of(a, a),
+				List.of(a, new WanVideoJobs.Direction(2, "  ")), List.of(a, new WanVideoJobs.Direction(2, "a".repeat(401))))) {
+			assertThrows(ResponseStatusException.class, () ->
+					new WanVideoJobs.Selection(id, "rev", Profile.STAGED, List.of(0, 2), null, true, bad).verify(original));
+		}
 	}
 }
