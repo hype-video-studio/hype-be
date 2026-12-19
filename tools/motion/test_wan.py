@@ -7,10 +7,13 @@ import wan
 
 
 class Profiles(unittest.TestCase):
-    def ready(self, **override):
+    def ready(self, missing=(), **override):
         stats = dict(memory=8192, free=6200, ram=16200, available=7200, load=3, commit=12900)
         stats.update(override)
-        with tempfile.TemporaryDirectory() as d, patch.object(wan, "hardware", return_value=stats), patch.object(wan, "has", return_value=True):
+        def has(roots, sub, name, expected):
+            return name not in missing
+
+        with tempfile.TemporaryDirectory() as d, patch.object(wan, "hardware", return_value=stats), patch.object(wan, "has", side_effect=has):
             root = Path(d)
             (root / "nodes.py").touch()
             plugin = root / "custom_nodes/ComfyUI-GGUF"
@@ -31,6 +34,21 @@ class Profiles(unittest.TestCase):
         self.assertEqual(self.ready(memory=12288, free=9400)["profiles"], ["COMPACT", "DETAIL"])
         high = self.ready(memory=24000, free=20500, ram=32000, available=18200, commit=27000)
         self.assertEqual(high["profiles"], ["COMPACT", "DETAIL", "CINEMA"])
+
+    def test_installation_survives_a_busy_gpu_but_never_enables_missing_or_blocked_models(self):
+        busy = self.ready(load=89)
+        self.assertEqual(busy["installedProfiles"], ["COMPACT", "DETAIL", "CINEMA"])
+        self.assertEqual(busy["profiles"], [])
+        small = self.ready(missing=[wan.LOW])
+        self.assertEqual(small["installedProfiles"], ["COMPACT", "DETAIL"])
+        self.assertEqual(small["profiles"], ["COMPACT"])
+        large = self.ready(missing=[wan.CLIP])
+        self.assertEqual(large["installedProfiles"], ["CINEMA"])
+        self.assertEqual(large["profiles"], [])
+        self.assertEqual(large["problem"], "HARDWARE")
+        incomplete = self.ready(missing=[wan.VAE])
+        self.assertEqual(incomplete["installedProfiles"], [])
+        self.assertEqual(incomplete["problem"], "NOT_INSTALLED")
 
     def test_runtime_never_contacts_a_model_host(self):
         for event in ("socket.connect", "socket.bind", "socket.getaddrinfo"):

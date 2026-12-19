@@ -120,9 +120,15 @@ def profile(comfy, roots):
     large = large and all(has(roots, "loras", LORA.format(band), 1226977424) for band in ("high", "low"))
     ready = ((comfy / "nodes.py").is_file() and (comfy / "custom_nodes/ComfyUI-GGUF/nodes.py").is_file()
              and has(roots, "text_encoders", TEXT, 4145878880) and has(roots, "vae", VAE, 253815318))
+    # Installation is independent of free memory. Only profiles below can run.
+    installed = []
+    if ready and small:
+        installed.extend(("COMPACT", "DETAIL"))
+    if ready and large:
+        installed.append("CINEMA")
     options = []
     problem = None
-    if not ready or not (small or large):
+    if not installed:
         problem = "NOT_INSTALLED"
     elif info["memory"] < 7400 or info["ram"] < 14200:
         problem = "HARDWARE"
@@ -138,7 +144,7 @@ def profile(comfy, roots):
             options.append("CINEMA")
         if not options:
             problem = "HARDWARE"
-    return dict(info, profiles=options, problem=problem)
+    return dict(info, profiles=options, installedProfiles=installed, problem=problem)
 
 
 def load_gguf(comfy):

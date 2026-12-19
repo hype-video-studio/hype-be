@@ -41,8 +41,19 @@ class WanVideoModel implements Model<WanVideoModel.Request, WanVideoModel.Respon
 	}
 
 	record Installation(String binary, String work, String script, String comfy, List<String> roots) {}
-	record Machine(String gpu, int memory, int free, int ram, int available, int load, List<Profile> profiles, String problem) {
-		static Machine absent(String code) { return new Machine("", 0, 0, 0, 0, -1, List.of(), code); }
+	record Machine(String gpu, int memory, int free, int ram, int available, int load, List<Profile> profiles,
+			List<Profile> installedProfiles, String problem) {
+		static Machine absent(String code) { return new Machine("", 0, 0, 0, 0, -1, List.of(), List.of(), code); }
+
+		static Machine fromProbe(ObjectMapper json, JsonNode state) {
+			var profiles = List.of(json.treeToValue(state.get("profiles"), Profile[].class));
+			// Older runners only report the profiles that can run right now.
+			var installed = state.has("installedProfiles")
+					? List.of(json.treeToValue(state.get("installedProfiles"), Profile[].class)) : profiles;
+			return new Machine(state.path("gpu").asString(""), state.path("memory").asInt(0),
+					state.path("free").asInt(0), state.path("ram").asInt(0), state.path("available").asInt(0),
+					state.path("load").asInt(-1), profiles, installed, state.path("problem").asString(null));
+		}
 	}
 	record Options(Profile profile, long seed) implements ModelOptions {}
 	record Instructions(String prompt, byte[] jpeg) {}
@@ -82,11 +93,7 @@ class WanVideoModel implements Model<WanVideoModel.Request, WanVideoModel.Respon
 	Machine inspect() {
 		if (installation == null) return Machine.absent("NOT_INSTALLED");
 		try {
-			var data = execute(null);
-			var state = json.readTree(data);
-			return new Machine(state.path("gpu").asString(""), state.path("memory").asInt(0),
-					state.path("free").asInt(0), state.path("ram").asInt(0), state.path("available").asInt(0),
-					state.path("load").asInt(-1), List.of(json.treeToValue(state.get("profiles"), Profile[].class)), state.path("problem").asString(null));
+			return Machine.fromProbe(json, json.readTree(execute(null)));
 		} catch (Exception failure) {
 			if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
 			return Machine.absent("UNAVAILABLE");

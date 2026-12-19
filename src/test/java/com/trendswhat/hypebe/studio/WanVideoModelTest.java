@@ -18,11 +18,27 @@ class WanVideoModelTest {
 	@Test void anAbsentRunnerCannotInitiateAnyRemoteCall(@TempDir Path root) {
 		var wan = new WanVideoModel(new ObjectMapper(), root.resolve("missing-config"));
 		assertTrue(wan.inspect().profiles().isEmpty());
+		assertTrue(wan.inspect().installedProfiles().isEmpty());
 		assertEquals("NOT_INSTALLED", wan.inspect().problem());
 		var request = new Request(new Instructions("private", new byte[8]),
 				new Options(Profile.COMPACT, 1), ignored -> {}, new AtomicBoolean());
 		assertThrows(Failed.class, () -> wan.call(request));
 		assertFalse(request.toString().contains("private"));
+	}
+
+	@Test void installedVideoProfilesAreInformationalEvenWhenTheDeviceIsBusy() {
+		var json = new ObjectMapper();
+		var busy = Machine.fromProbe(json, json.readTree("""
+				{"profiles":[],"installedProfiles":["COMPACT","DETAIL","CINEMA"],"problem":"BUSY"}
+				"""));
+		assertEquals(List.of(Profile.COMPACT, Profile.DETAIL, Profile.CINEMA), busy.installedProfiles());
+		assertTrue(busy.profiles().isEmpty());
+		assertEquals("BUSY", busy.problem());
+		var older = Machine.fromProbe(json, json.readTree("""
+				{"profiles":["COMPACT"],"problem":null}
+				"""));
+		assertEquals(List.of(Profile.COMPACT), older.profiles());
+		assertEquals(older.profiles(), older.installedProfiles());
 	}
 
 	@Test void staleDuplicateAndUnsupportedShotsAreRejected() {
