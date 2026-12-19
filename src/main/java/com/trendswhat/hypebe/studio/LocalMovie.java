@@ -41,6 +41,18 @@ class LocalMovie {
 		}
 	}
 
+	private static String photoMove(int frames) {
+		// zoompan rounds the crop to whole chroma samples. At a slow pace that
+		// freezes the frame between jumps. Resample from the original each time.
+		int last = frames - 1;
+		// Removing 1.69% at each edge yields the same 1.035x final framing.
+		String x = "W*0.0169*on/" + last, y = "H*0.0169*on/" + last;
+		return "trim=end_frame=1,loop=loop=" + last + ":size=1:start=0,"
+				+ "perspective=eval=frame:interpolation=cubic:sense=source"
+				+ ":x0=" + x + ":y0=" + y + ":x1=W-" + x + ":y1=" + y
+				+ ":x2=" + x + ":y2=H-" + y + ":x3=W-" + x + ":y3=H-" + y + ",";
+	}
+
 	static List<String> arguments(List<Shot> shots, Path music) {
 		if (shots.isEmpty() || shots.size() > Studio.MAX_CUTS || shots.stream().mapToInt(Shot::seconds).sum() != Studio.TOTAL_SECONDS)
 			throw new IllegalArgumentException("Invalid project length");
@@ -60,11 +72,7 @@ class LocalMovie {
 				.append("gblur=sigma=7,eq=brightness=-0.18,scale=720:1280,setsar=1[bg").append(i).append("];")
 				.append("[front").append(i).append("]scale=720:1280:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1[fg").append(i).append("];")
 				.append("[bg").append(i).append("][fg").append(i).append("]overlay=(W-w)/2:(H-h)/2:shortest=1,format=yuv420p,");
-			if (!shot.video()) {
-				graph.append("zoompan=z='1+0.035*on/").append(frames)
-						.append("':x='iw/2-iw/(2*zoom)':y='ih/2-ih/(2*zoom)':d=").append(frames)
-						.append(":s=720x1280:fps=24,");
-			}
+			if (!shot.video()) graph.append(photoMove(frames));
 			if (shot.credit() != null) {
 				graph.append("drawtext=fontfile=").append(TravelVideoTitles.FONT_FILE)
 						.append(":textfile=source-").append(i).append(".txt:expansion=none:fontsize=16:")
