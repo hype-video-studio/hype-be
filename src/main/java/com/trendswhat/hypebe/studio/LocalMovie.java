@@ -18,11 +18,13 @@ class LocalMovie {
 		void accept(Path ready, Path target) throws IOException;
 	}
 
-	record Shot(Path source, boolean video, int seconds, String credit, Path sound) {
+	record Shot(Path source, boolean video, int seconds, String credit, Path sound, PortraitCamera.View framing) {
+		Shot(Path source, boolean video, int seconds, String credit, Path sound) { this(source, video, seconds, credit, sound, null); }
 		Shot(Path source, boolean video, int seconds, String credit) { this(source, video, seconds, credit, null); }
 		Shot(Path source, boolean video, int seconds) { this(source, video, seconds, null); }
 
 		Shot {
+			if (video && framing != null) throw new IllegalArgumentException("Cannot move an existing video as a photo");
 			if (seconds < 1 || seconds > Studio.TOTAL_SECONDS) throw new IllegalArgumentException();
 		}
 	}
@@ -85,13 +87,17 @@ class LocalMovie {
 			int frames = shot.seconds() * StudioAudio.FRAMES_PER_SECOND;
 			// Keep wide pictures intact. A low-resolution blurred copy fills the unused space.
 			graph.append("[").append(i).append(":v]");
-			if (shot.video()) graph.append("trim=end_frame=").append(frames).append(",");
-			graph.append("setsar=1,split[back").append(i).append("][front").append(i).append("];")
-				.append("[back").append(i).append("]scale=90:160:force_original_aspect_ratio=increase,crop=90:160,")
-				.append("gblur=sigma=7,eq=brightness=-0.18,scale=").append(size).append(",setsar=1[bg").append(i).append("];")
-				.append("[front").append(i).append("]scale=").append(size).append(":force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1[fg").append(i).append("];")
-				.append("[bg").append(i).append("][fg").append(i).append("]overlay=(W-w)/2:(H-h)/2:shortest=1,format=yuv420p,");
-			if (!shot.video()) graph.append(photoMove(frames));
+			if (shot.framing() != null) {
+				graph.append(shot.framing().filter(frames, grid));
+			} else {
+				if (shot.video()) graph.append("trim=end_frame=").append(frames).append(",");
+				graph.append("setsar=1,split[back").append(i).append("][front").append(i).append("];")
+					.append("[back").append(i).append("]scale=90:160:force_original_aspect_ratio=increase,crop=90:160,")
+					.append("gblur=sigma=7,eq=brightness=-0.18,scale=").append(size).append(",setsar=1[bg").append(i).append("];")
+					.append("[front").append(i).append("]scale=").append(size).append(":force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1[fg").append(i).append("];")
+					.append("[bg").append(i).append("][fg").append(i).append("]overlay=(W-w)/2:(H-h)/2:shortest=1,format=yuv420p,");
+				if (!shot.video()) graph.append(photoMove(frames));
+			}
 			if (shot.credit() != null) graph.append(credit(i, grid)).append(',');
 			graph.append("setsar=1,settb=1/24,setpts=N[v").append(i).append("];");
 		}
@@ -127,11 +133,13 @@ class LocalMovie {
 		for (int i = 0; i < shots.size(); i++) {
 			var shot = shots.get(i);
 			int end = start + shot.seconds();
-			if (shot.video()) {
+			if (shot.video() || shot.framing() != null) {
 				stream++;
 				args.addAll(List.of("-threads", "1", "-protocol_whitelist", "file,pipe", "-i", shot.source().toString()));
-				graph.append(";[").append(stream).append(":v:0]fps=24,trim=end_frame=").append(shot.seconds() * 24)
-						.append(',').append(scale).append(",setsar=1,settb=1/24,setpts=N+").append(start * 24);
+				graph.append(";[").append(stream).append(":v:0]");
+				if (shot.framing() != null) graph.append(shot.framing().filter(shot.seconds() * 24, grid));
+				else graph.append("fps=24,trim=end_frame=").append(shot.seconds() * 24).append(',').append(scale).append(',');
+				graph.append("setsar=1,settb=1/24,setpts=N+").append(start * 24);
 				if (shot.credit() != null) graph.append(',').append(credit(i, grid));
 				graph.append("[shot").append(stream).append("];[v").append(stream - 1).append("][shot")
 						.append(stream).append("]overlay=enable='gte(t,").append(start).append(")*lt(t,").append(end)

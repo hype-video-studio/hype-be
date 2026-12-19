@@ -37,7 +37,7 @@ class DepthVideoController {
 	}
 
 	record Plan(String revision, List<Scene> cuts, String csrf) {}
-	record Scene(int index, String title, int seconds, boolean upload) {}
+	record Scene(int index, String title, int seconds, boolean upload, boolean available) {}
 	record Result(UUID id) {}
 	record Grid(int index, byte[] map) {}
 	record Request(String revision, DepthCamera.Path path, int strength, List<Grid> grids) {
@@ -62,7 +62,7 @@ class DepthVideoController {
 		var scenes = new ArrayList<Scene>();
 		for (var cut : job.script().cuts()) {
 			scenes.add(new Scene(scenes.size(), cut.title(), cut.endSecond() - cut.startSecond(),
-					cut.photo().origin() == Studio.PhotoOrigin.UPLOAD));
+					cut.photo().origin() == Studio.PhotoOrigin.UPLOAD, PortraitCamera.available(cut.photo())));
 		}
 		return new Plan(job.generationRevision(), scenes, csrf.getToken());
 	}
@@ -92,13 +92,7 @@ class DepthVideoController {
 	Result create(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user, @RequestBody Request body) {
 		long owner = users.idForSubject(user.getSubject());
 		body.verify(copies.eligible(id, owner), false);
-		if (!slots.tryAcquire()) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
-		var target = UUID.randomUUID();
-		var file = files.video(target);
-		boolean staged = false;
-		try {
-			var job = copies.stage(id, owner, target, body.revision());
-			staged = true;
+		return render(id, owner, body.revision(), (target, job, file) -> {
 			var work = Files.createTempDirectory(file.getParent(), "depth-");
 			try {
 				var audio = job.audioUpload() == null ? null : files.audio(target, job.audioUpload());
@@ -117,6 +111,42 @@ class DepthVideoController {
 							(ready, video) -> copies.publish(target, owner, original, "입체 영상", ready, video));
 				}
 			} finally { clean(work); }
+		});
+	}
+
+	@PostMapping(value = "/framing", consumes = MediaType.APPLICATION_JSON_VALUE)
+	Result frame(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user, @RequestBody PortraitCamera.Request body) {
+		long owner = users.idForSubject(user.getSubject());
+		body.verify(copies.eligible(id, owner));
+		return render(id, owner, body.revision(), (target, job, file) -> {
+			var shots = new ArrayList<LocalMovie.Shot>();
+			for (var cut : job.script().cuts()) {
+				int i = shots.size();
+				var crop = body.views().stream().filter(view -> view.index() == i).findFirst().orElse(null);
+				var source = files.photo(target, i, cut.photo());
+				shots.add(new LocalMovie.Shot(source, false, cut.endSecond() - cut.startSecond(),
+						LocalStoryboards.credit(cut.photo()), null, crop));
+			}
+			var audio = job.audioUpload() == null ? null : files.audio(target, job.audioUpload());
+			var original = new LocalRenditions.Original(job);
+			movie.compose(target, shots, job.selection().audioMode() != Studio.AudioMode.SILENT, audio, EditorResolution.FHD,
+					(ready, video) -> copies.publish(target, owner, original, "세로 구도", ready, video));
+		});
+	}
+
+	@FunctionalInterface private interface Render {
+		void compose(UUID target, Studio.Job job, Path file) throws IOException, InterruptedException;
+	}
+
+	private Result render(UUID id, long owner, String revision, Render action) {
+		if (!slots.tryAcquire()) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
+		var target = UUID.randomUUID();
+		var file = files.video(target);
+		boolean staged = false;
+		try {
+			var job = copies.stage(id, owner, target, revision);
+			staged = true;
+			action.compose(target, job, file);
 			return new Result(target);
 		} catch (IOException error) {
 			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "Check source files", error);
