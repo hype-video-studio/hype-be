@@ -46,7 +46,8 @@ class FinishTests(unittest.TestCase):
                 self.assertFalse(finish.installed(root))
 
     def test_rejects_invalid_media_parameters_without_starting_cuda(self):
-        for field, value in (("length", 3), ("length", 50_000_001), ("frames", 71), ("seconds", 31), ("seconds", 0)):
+        for field, value in (("length", 3), ("length", 50_000_001), ("frames", 71), ("seconds", 31), ("seconds", 0),
+                             ("photoLength", -1), ("photoLength", 8_000_001), ("photoLength", 1.1)):
             job = dict(length=2048, frames=49, seconds=4)
             job[field] = value
             with self.assertRaises(ValueError):
@@ -74,11 +75,29 @@ class FinishTests(unittest.TestCase):
               patch.object(wan, "can_enhance", return_value=True), patch.object(wan, "deliver") as deliver,
               patch.object(wan, "hardware", side_effect=[{**ready, "load": 92}, ready]),
               patch.object(wan, "module") as load):
-            load.return_value.render.return_value = b"finished"
+            load.return_value.render.return_value = b"finished", False
             wan.enhance(dict(length=2048, seconds=7, frames=65))
             pause.assert_called_once()
-            deliver.assert_called_once_with(168, b"finished")
-            load.return_value.render.assert_called_once_with(b"encoded", 65, 7, 1, runner.pace)
+            deliver.assert_called_once_with(168, b"finished", False)
+            load.return_value.render.assert_called_once_with(b"encoded", 65, 7, 1, runner.pace, None)
+
+    def test_optional_reference_is_separate_and_result_counts_only_an_actual_lock(self):
+        runner = Mock()
+        runner.read_exact.side_effect = [b"movie", b"picture"]
+        ready = dict(index=1, free=6450, available=9000, commit=12000, load=3)
+        with (patch.object(wan, "staged_runner", return_value=runner),
+              patch.object(wan.threading, "Thread"), patch.object(wan, "camera_option", return_value=True),
+              patch.object(wan, "can_enhance", return_value=True), patch.object(wan, "deliver") as deliver,
+              patch.object(wan, "hardware", return_value=ready), patch.object(wan, "module") as load):
+            load.return_value.render.return_value = b"stable", True
+            wan.enhance(dict(length=2048, seconds=3, frames=49, photoLength=4096))
+            deliver.assert_called_once_with(72, b"stable", True)
+            self.assertEqual([call.args[1] for call in runner.read_exact.call_args_list], [2048, 4096])
+            hook = load.return_value.render.call_args.args[-1]
+            hook([0, 1, 2])
+            load.return_value.from_photo.assert_called_once_with(b"picture", [0, 1, 2])
+            load.return_value.from_photo.side_effect = ValueError()
+            self.assertIsNone(hook([]))
 
 
 if __name__ == "__main__":

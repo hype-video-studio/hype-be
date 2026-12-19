@@ -63,7 +63,7 @@ def times(source_frames, frames):
         yield first, remainder / (frames - 1)
 
 
-def render(clip, count, seconds, device, monitor):
+def render(clip, count, seconds, device, monitor, lock=None):
     if not 1 <= seconds <= 30 or count not in (49, 65, 81) or not installed(verify=True):
         raise ValueError("Unsupported shot or incomplete local installation")
     import av
@@ -80,7 +80,7 @@ def render(clip, count, seconds, device, monitor):
         raise RuntimeError("GPU unavailable")
     with av.open(io.BytesIO(clip), format="mp4") as source:
         video = source.streams.video[0]
-        if (video.width, video.height) not in ((288, 512), (384, 672), (480, 840), (480, 848), (480, 854)):
+        if (video.width, video.height) not in ((288, 512), (384, 672), (480, 840), (480, 848), (480, 854), (848, 480)):
             raise ValueError("Unexpected resolution")
         frames = []
         for frame in source.decode(video):
@@ -89,14 +89,20 @@ def render(clip, count, seconds, device, monitor):
             frames.append(frame.to_ndarray(format="rgb24"))
         if len(frames) != count:
             raise ValueError("Incomplete video")
+    # Analyse the original samples only, before neural texture can bias tracking.
+    camera = lock(frames) if lock is not None else None
     h, w = frames[0].shape[:2]
-    width = max(1080, round(1920 * w / h / 2) * 2)
-    height = max(1920, round(1080 * h / w / 2) * 2)
-    top, left = (height - 1920) // 2, (width - 1080) // 2
+    area = w > h
+    if area != bool(getattr(camera, "partial", False)):
+        raise ValueError("Missing or unexpected area composition")
+    out_height = 612 if area else 1920
+    width = max(1080, round(out_height * w / h / 2) * 2)
+    height = max(out_height, round(1080 * h / w / 2) * 2)
+    top, left = (height - out_height) // 2, (width - 1080) // 2
 
     def resize(rgb, interpolation):
         image = cv.resize(rgb, (width, height), interpolation=interpolation)
-        return image[top:top + 1920, left:left + 1080]
+        return image[top:top + out_height, left:left + 1080]
 
     def gpu(index):
         return torch.from_numpy(frames[index]).permute(2, 0, 1)[None].cuda().float().div_(255)
@@ -139,8 +145,10 @@ def render(clip, count, seconds, device, monitor):
                 correction = cv.blendLinear(correction, old, 1. - weight, weight)
             previous = base, correction
             image = cv.addWeighted(base, 1., correction, .67, 0., dtype=cv.CV_8U)
+            if camera is not None:
+                image = camera.apply(image, (i + fraction) / (count - 1))
             for packet in stream.encode(av.VideoFrame.from_ndarray(image, format="rgb24")):
                 dest.mux(packet)
         for packet in stream.encode():
             dest.mux(packet)
-    return output.getvalue()
+    return output.getvalue(), camera is not None and getattr(camera, "stabilized", True)

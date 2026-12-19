@@ -24,7 +24,7 @@ class WanVideoJobs {
 	record Scene(int index, String title, int seconds, boolean available) {}
 	record Direction(Integer index, String motion) {}
 	record Selection(UUID requestId, String revision, WanVideoModel.Profile profile, List<Integer> cuts, String motion,
-			Boolean enhance, List<Direction> directions) {
+			Boolean enhance, List<Direction> directions, Boolean stabilize, Integer areaTop) {
 		private static boolean valid(String text) {
 			return text != null && !text.isBlank() && text.length() <= 400;
 		}
@@ -38,6 +38,12 @@ class WanVideoJobs {
 		void verify(Studio.Job original) {
 			if (requestId == null || profile == null || cuts == null || cuts.isEmpty()
 					|| cuts.size() > Studio.MAX_CUTS) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+			if (Boolean.TRUE.equals(stabilize) && !Boolean.TRUE.equals(enhance))
+				throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+			if (areaTop != null && (!MotionArea.valid(areaTop) || cuts.size() != 1 ||
+					!Boolean.TRUE.equals(enhance) || Boolean.TRUE.equals(stabilize) ||
+					(profile != WanVideoModel.Profile.STAGED && profile != WanVideoModel.Profile.CINEMA)))
+				throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
 			if (directions == null) {
 				if (!valid(motion)) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
 			} else {
@@ -58,15 +64,15 @@ class WanVideoJobs {
 		}
 	}
 
-	record ShotTime(int index, long generationMillis, long finishingMillis, boolean enhanced) {
-		private static ShotTime stop(int index, long start, long generated, boolean enhanced) {
+	record ShotTime(int index, long generationMillis, long finishingMillis, boolean enhanced, boolean stabilized) {
+		private static ShotTime stop(int index, long start, long generated, boolean enhanced, boolean stabilized) {
 			return new ShotTime(index, TimeUnit.NANOSECONDS.toMillis(generated - start),
-					TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - generated), enhanced);
+					TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - generated), enhanced, stabilized);
 		}
 	}
 	record Status(UUID id, UUID requestId, WanVideoModel.Profile profile, String phase, int finished,
 			List<Integer> cuts, long started, boolean active, boolean enhancementRequested, int enhanced,
-			Long elapsedMillis, List<ShotTime> shotTimes) {}
+			Long elapsedMillis, List<ShotTime> shotTimes, boolean stabilizationRequested, Integer areaTop) {}
 	private record Source(UUID id, long owner) {}
 	private static final class Task {
 		final Source source;
@@ -79,6 +85,8 @@ class WanVideoJobs {
 		final List<Integer> cuts;
 		volatile String phase = "START";
 		final boolean enhancementRequested;
+		final boolean stabilizationRequested;
+		final Integer areaTop;
 		final List<ShotTime> shotTimes = new ArrayList<>();
 		Long elapsedMillis;
 		Task(Source source, Selection selection) {
@@ -87,6 +95,8 @@ class WanVideoJobs {
 			profile = selection.profile();
 			cuts = List.copyOf(selection.cuts());
 			enhancementRequested = Boolean.TRUE.equals(selection.enhance());
+			stabilizationRequested = Boolean.TRUE.equals(selection.stabilize());
+			areaTop = selection.areaTop();
 		}
 
 		int enhanced() {
@@ -96,7 +106,7 @@ class WanVideoJobs {
 		Status view(boolean active) {
 			String stage = active && cancelled.get() ? "STOPPING" : phase;
 			return new Status(id, request, profile, stage, shotTimes.size(), cuts, started, active, enhancementRequested,
-					enhanced(), elapsedMillis, List.copyOf(shotTimes));
+					enhanced(), elapsedMillis, List.copyOf(shotTimes), stabilizationRequested, areaTop);
 		}
 	}
 
@@ -133,7 +143,9 @@ class WanVideoJobs {
 		}
 		var machine = model.inspect();
 		if (!machine.profiles().contains(selection.profile()) ||
-				(Boolean.TRUE.equals(selection.enhance()) && !machine.enhancement())) {
+				(Boolean.TRUE.equals(selection.enhance()) && !machine.enhancement()) ||
+				(Boolean.TRUE.equals(selection.stabilize()) && !machine.cameraLock()) ||
+				(selection.areaTop() != null && !machine.motionArea())) {
 			throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED);
 		}
 		Task task = new Task(project, selection);
@@ -211,10 +223,13 @@ class WanVideoJobs {
 	private ShotTime receive(Task task, Selection selection, Studio.Job job, int index, Path work)
 			throws IOException, InterruptedException {
 		var cut = job.script().cuts().get(index);
-		var image = StudioFiles.portraitJpeg(files.photo(task.id, index, cut.photo()));
+		var photo = files.photo(task.id, index, cut.photo());
+		var background = task.areaTop == null ? null : StudioFiles.portraitReference(photo);
+		var image = task.areaTop == null ? StudioFiles.portraitJpeg(photo) : MotionArea.extract(background, task.areaTop);
+		var framing = task.areaTop == null ? "Realistic vertical travel film, stable geometry, natural light. "
+				: "Realistic travel footage, fixed camera and natural light. ";
 		var request = new WanVideoModel.Request(
-				new WanVideoModel.Instructions("Realistic vertical travel film, stable geometry, natural light. "
-						+ selection.motionAt(index), image),
+				new WanVideoModel.Instructions(framing + selection.motionAt(index), image),
 				new WanVideoModel.Options(task.profile, ThreadLocalRandom.current().nextLong(0, 1L << 48)),
 				phase -> task.phase = phase, task.cancelled);
 		var source = work.resolve("shot.mp4");
@@ -226,30 +241,46 @@ class WanVideoJobs {
 		int seconds = cut.endSecond() - cut.startSecond();
 		if (task.enhancementRequested) {
 			task.phase = "ENHANCE";
-			var output = model.enhance(request, clip, seconds);
+			var reference = task.stabilizationRequested ? StudioFiles.portraitReference(photo) : background;
+			var output = model.enhance(request, clip, seconds, reference, task.areaTop);
 			if (task.cancelled.get()) return null;
 			if (output != null) {
-				Files.write(work.resolve("shot-" + index + ".mp4"), output);
-				return ShotTime.stop(index, start, generated, true);
+				Files.write(work.resolve("shot-" + index + ".mp4"), output.data());
+				return ShotTime.stop(index, start, generated, true, output.stabilized());
 			}
 		}
 		task.phase = "TIMING";
 		Files.write(source, clip);
-		StudioFiles.run(work, timing(task.profile.frames, seconds, index), Math.max(100, seconds * 6));
+		if (task.areaTop != null) MotionArea.cover(background, task.areaTop, work.resolve("still.png"));
+		StudioFiles.run(work, timing(task.profile.frames, seconds, index, task.areaTop), Math.max(100, seconds * 6));
 		Files.deleteIfExists(source);
-		return task.cancelled.get() ? null : ShotTime.stop(index, start, generated, false);
+		return task.cancelled.get() ? null : ShotTime.stop(index, start, generated, false, false);
 	}
 
 	// Spread the samples over the original cut. Interpolate before scaling to the editing size.
 	static List<String> timing(int frames, int seconds, int index) {
-		return List.of("ffmpeg", "-v", "error", "-nostdin", "-filter_threads", "2", "-protocol_whitelist", "file,pipe",
-				"-threads", "2", "-f", "mov", "-i", "shot.mp4", "-an", "-sn", "-dn", "-map", "0:v:0",
-				"-vf", "settb=1/24000,setpts=N*" + seconds + "/(" + (frames - 1) + "*TB),"
-						+ "tpad=stop_mode=clone:stop_duration=0.5,"
-						+ "minterpolate=fps=24:mi_mode=mci:mc_mode=obmc:me_mode=bidir:me=hexbs:mb_size=8:search_param=8:vsbmc=1,"
-						+ "scale=720:1280:force_original_aspect_ratio=increase:flags=lanczos,crop=720:1280,setsar=1",
-				"-frames:v", Integer.toString(seconds * 24), "-threads:v", "2", "-c:v", "libx264",
-				"-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p", "shot-" + index + ".mp4");
+		return timing(frames, seconds, index, null);
+	}
+
+	static List<String> timing(int frames, int seconds, int index, Integer areaTop) {
+		var filters = "settb=1/24000,setpts=N*" + seconds + "/(" + (frames - 1) + "*TB),"
+				+ "tpad=stop_mode=clone:stop_duration=0.5,"
+				+ "minterpolate=fps=24:mi_mode=mci:mc_mode=obmc:me_mode=bidir:me=hexbs:mb_size=8:search_param=8:vsbmc=1,";
+		var args = new ArrayList<>(List.of("ffmpeg", "-v", "error", "-nostdin", "-filter_threads", "2",
+				"-protocol_whitelist", "file,pipe", "-threads", "2", "-f", "mov", "-i", "shot.mp4"));
+		if (areaTop == null) {
+			args.addAll(List.of("-map", "0:v:0", "-vf",
+					filters + "scale=720:1280:force_original_aspect_ratio=increase:flags=lanczos,crop=720:1280,setsar=1"));
+		} else {
+			if (!MotionArea.valid(areaTop)) throw new IllegalArgumentException("Invalid motion area");
+			args.addAll(List.of("-filter_complex_threads", "2", "-protocol_whitelist", "file,pipe", "-threads", "1",
+					"-i", "still.png", "-filter_complex", "[0:v]" + filters + "scale=1080:612:flags=lanczos,"
+					+ "setsar=1,pad=1080:1920:0:" + areaTop + "[shot];[shot][1:v]overlay=0:0[out]", "-map", "[out]"));
+		}
+		args.addAll(List.of("-an", "-sn", "-dn", "-frames:v", Integer.toString(seconds * 24),
+				"-threads:v", "2", "-c:v", "libx264", "-preset", "veryfast", "-crf", "16",
+				"-pix_fmt", "yuv420p", "shot-" + index + ".mp4"));
+		return args;
 	}
 
 	private void assemble(Task task, Studio.Job job, Path work) throws IOException, InterruptedException {
@@ -271,7 +302,7 @@ class WanVideoJobs {
 			var audio = job.audioUpload() == null ? null : files.audio(task.id, job.audioUpload());
 			var label = task.profile.model + (ready.size() < task.cuts.size() ? " 일부" : "");
 			movie.compose(task.id, shots, job.selection().audioMode() != Studio.AudioMode.SILENT, audio,
-					task.enhanced() > 0 ? EditorResolution.FHD : EditorResolution.HD,
+					task.enhanced() > 0 || task.areaTop != null ? EditorResolution.FHD : EditorResolution.HD,
 					(staged, target) -> copies.publish(task.id, task.source.owner(), new LocalRenditions.Original(job), label, staged, target));
 		} finally { slots.release(); }
 	}

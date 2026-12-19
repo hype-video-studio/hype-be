@@ -24,7 +24,7 @@ class WanVideoModelTest {
 				new Options(Profile.COMPACT, 1), ignored -> {}, new AtomicBoolean());
 		assertThrows(Failed.class, () -> wan.call(request));
 		assertFalse(request.toString().contains("private"));
-		assertDoesNotThrow(() -> assertNull(wan.enhance(request, new byte[5], 4)));
+		assertDoesNotThrow(() -> assertNull(wan.enhance(request, new byte[5], 4, null, null)));
 	}
 
 	@Test void installedVideoProfilesAreInformationalEvenWhenTheDeviceIsBusy() {
@@ -41,6 +41,10 @@ class WanVideoModelTest {
 		assertEquals(List.of(Profile.COMPACT), older.profiles());
 		assertEquals(older.profiles(), older.installedProfiles());
 		assertFalse(older.enhancement());
+		assertFalse(older.cameraLock());
+		assertTrue(Machine.fromProbe(json, json.readTree("""
+				{"profiles":["STAGED"],"enhancement":true,"cameraLock":true}
+				""")).cameraLock());
 		assertTrue(Machine.fromProbe(json, json.readTree("""
 				{"profiles":["COMPACT"],"enhancement":true}
 				""")).enhancement());
@@ -72,11 +76,25 @@ class WanVideoModelTest {
 		var id = UUID.randomUUID();
 		for (var bad : List.of(List.of(-1), List.of(0, 0), List.of(1), List.of(3))) {
 			assertThrows(ResponseStatusException.class,
-					() -> new WanVideoJobs.Selection(id, "rev", Profile.COMPACT, bad, "waves", false, null).verify(original));
+					() -> new WanVideoJobs.Selection(id, "rev", Profile.COMPACT, bad, "waves", false, null, null, null).verify(original));
 		}
 		assertThrows(ResponseStatusException.class,
-				() -> new WanVideoJobs.Selection(id, "old", Profile.COMPACT, List.of(0), "waves", false, null).verify(original));
-		new WanVideoJobs.Selection(id, "rev", Profile.COMPACT, List.of(0), "waves", false, null).verify(original);
+				() -> new WanVideoJobs.Selection(id, "old", Profile.COMPACT, List.of(0), "waves", false, null, null, null).verify(original));
+		new WanVideoJobs.Selection(id, "rev", Profile.COMPACT, List.of(0), "waves", false, null, null, null).verify(original);
+	}
+
+	@Test void optionalReferencePreservesTheFhdCrop(@TempDir Path root) throws Exception {
+		var path = root.resolve("portrait.png");
+		assertNull(StudioFiles.portraitReference(path));
+		var picture = new java.awt.image.BufferedImage(1200, 1920, java.awt.image.BufferedImage.TYPE_INT_RGB);
+		picture.setRGB(60, 0, 0xffc070);
+		javax.imageio.ImageIO.write(picture, "png", path.toFile());
+		var bytes = StudioFiles.portraitReference(path);
+		assertNotNull(bytes);
+		var result = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(bytes));
+		assertEquals(1080, result.getWidth());
+		assertEquals(1920, result.getHeight());
+		assertEquals(0xffc070, result.getRGB(0, 0) & 0xffffff);
 	}
 
 	@Test void outputFollowsTheCutDurationInsteadOfLoopingTheIntro() {
@@ -97,10 +115,13 @@ class WanVideoModelTest {
 				"{\"requestId\":\"" + id + "\",\"revision\":\"rev\",\"profile\":\"STAGED\",\"cuts\":[0,2],\"motion\":\"waves\"}",
 				WanVideoJobs.Selection.class);
 		old.verify(original);
+		assertNull(old.stabilize());
+		assertThrows(ResponseStatusException.class, () -> new WanVideoJobs.Selection(
+				id, "rev", Profile.STAGED, List.of(0), "waves", false, null, true, null).verify(original));
 		assertEquals("waves", old.motionAt(2));
 		var a = new WanVideoJobs.Direction(0, " water ");
 		var b = new WanVideoJobs.Direction(2, "walk");
-		var shots = new WanVideoJobs.Selection(id, "rev", Profile.STAGED, List.of(0, 2), null, true, List.of(a, b));
+		var shots = new WanVideoJobs.Selection(id, "rev", Profile.STAGED, List.of(0, 2), null, true, List.of(a, b), true, null);
 		shots.verify(original);
 		assertEquals("water", shots.motionAt(0));
 		assertEquals("walk", shots.motionAt(2));
@@ -108,7 +129,7 @@ class WanVideoModelTest {
 		for (var bad : List.of(List.of(a), List.of(b, a), List.of(a, a),
 				List.of(a, new WanVideoJobs.Direction(2, "  ")), List.of(a, new WanVideoJobs.Direction(2, "a".repeat(401))))) {
 			assertThrows(ResponseStatusException.class, () ->
-					new WanVideoJobs.Selection(id, "rev", Profile.STAGED, List.of(0, 2), null, true, bad).verify(original));
+					new WanVideoJobs.Selection(id, "rev", Profile.STAGED, List.of(0, 2), null, true, bad, null, null).verify(original));
 		}
 	}
 }

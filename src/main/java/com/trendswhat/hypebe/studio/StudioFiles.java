@@ -247,9 +247,20 @@ class StudioFiles {
 	}
 
 	static BufferedImage portrait(Path cached) throws IOException {
+		return portrait(cached, 720, 1280);
+	}
+
+	// The optional camera pass uses a lossless reference, separate from the small model input.
+	static byte[] portraitReference(Path cached) {
+		try (var image = new ByteArrayOutputStream()) {
+			if (ImageIO.write(portrait(cached, 1080, 1920), "png", image) && image.size() <= 8_000_000)
+				return image.toByteArray();
+		} catch (IOException ignored) { /* Retain the generated video if the reference is no longer readable. */ }
+		return null;
+	}
+
+	private static BufferedImage portrait(Path cached, int width, int height) throws IOException {
 		var source = readLocalPhoto(cached, 1);
-		int width = 720;
-		int height = 1280;
 		int cropWidth = Math.max(1, Math.min(source.getWidth(), source.getHeight() * width / height));
 		int cropHeight = Math.max(1, Math.min(source.getHeight(), source.getWidth() * height / width));
 		int x = (source.getWidth() - cropWidth) / 2;
@@ -257,7 +268,8 @@ class StudioFiles {
 		var portrait = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
 		var graphics = portrait.createGraphics();
 		try {
-			graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+			graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, width == 1080
+					? RenderingHints.VALUE_INTERPOLATION_BICUBIC : RenderingHints.VALUE_INTERPOLATION_BILINEAR);
 			graphics.drawImage(source, 0, 0, width, height, x, y, x + cropWidth, y + cropHeight, null);
 		} finally {
 			graphics.dispose();

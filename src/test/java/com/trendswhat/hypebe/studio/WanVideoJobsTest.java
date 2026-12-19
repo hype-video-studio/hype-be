@@ -23,7 +23,7 @@ class WanVideoJobsTest {
 	private final LocalRenditions copies = mock(LocalRenditions.class);
 	private final WanVideoJobs jobs = new WanVideoJobs(model, files, mock(LocalMovie.class), copies, new StudioTranscodeSlots());
 	private final WanVideoJobs.Selection request = new WanVideoJobs.Selection(UUID.randomUUID(), "rev", Profile.STAGED,
-			List.of(0, 2), "light surf", true, null);
+			List.of(0, 2), "light surf", true, null, true, null);
 
 	private void prepare(Path root) throws Exception {
 		var image = root.resolve("photo.jpg");
@@ -39,8 +39,9 @@ class WanVideoJobsTest {
 		when(files.video(any())).thenReturn(Files.createDirectories(root.resolve("output")).resolve("preview.mp4"));
 		when(files.photo(any(), anyInt(), any())).thenReturn(image);
 		var profiles = List.of(Profile.STAGED);
-		when(model.inspect()).thenReturn(new Machine("Test", 8192, 7000, 16384, 8000, 0, profiles, profiles, null, true));
-		when(model.enhance(any(), any(), eq(10))).thenReturn(new byte[1]);
+		when(model.inspect()).thenReturn(new Machine("Test", 8192, 7000, 16384, 8000, 0, profiles, profiles, null, true, true, true));
+		when(model.enhance(any(), any(), eq(10), any(byte[].class), isNull()))
+				.thenReturn(new Output(new byte[1], true), new Output(new byte[1], false));
 	}
 
 	private WanVideoJobs.Status done() throws Exception {
@@ -76,6 +77,9 @@ class WanVideoJobsTest {
 		var result = done();
 		assertEquals("COMPLETE", result.phase());
 		assertEquals(2, result.enhanced());
+		assertTrue(result.stabilizationRequested());
+		assertTrue(result.shotTimes().getFirst().stabilized());
+		assertFalse(result.shotTimes().getLast().stabilized());
 		assertEquals(List.of(0, 2), result.shotTimes().stream().map(WanVideoJobs.ShotTime::index).toList());
 		long sum = result.shotTimes().stream().mapToLong(shot -> shot.generationMillis() + shot.finishingMillis()).sum();
 		assertTrue(result.elapsedMillis() >= sum);

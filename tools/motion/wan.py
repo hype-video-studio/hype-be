@@ -394,7 +394,11 @@ def sample(components, profile_id, request, *, stage=None, previous=None, check=
         "STAGED": (480, 848, 65, 4),
     }[profile_id]
     picture = Image.open(io.BytesIO(base64.b64decode(request["image"], validate=True)))
-    if picture.size != (720, 1280):
+    area = picture.size == (1080, 612) and cinema
+    if area:
+        # Trade height for width without increasing the token count.
+        width, height = height, width
+    elif picture.size != (720, 1280):
         raise ValueError("Invalid input size")
     rgb = torch.from_numpy(np.asarray(picture.convert("RGB")).copy()).float().div_(255).unsqueeze(0)
     seed = request["seed"]
@@ -486,22 +490,42 @@ def sample(components, profile_id, request, *, stage=None, previous=None, check=
         decoded = nodes.VAEDecodeTiled().decode(video_vae, generated, 256 if not cinema else 448, 48, 64, 8)[0]
         if len(decoded) != count:
             raise ValueError("Frame count")
-        return count, encode_video(decoded, torch, picture)
+        return count, encode_video(decoded, torch, None if area else picture)
 
 
-def deliver(count, body):
+def deliver(count, body, stabilized=False):
     if not 1024 < len(body) < 50_000_000:
         raise ValueError("Output size")
-    send(phase="CLIP", frames=count, length=len(body))
+    send(phase="CLIP", frames=count, length=len(body), stabilized=stabilized)
     OUTPUT.write(body)
     OUTPUT.flush()
 
 
+def camera_option():
+    return Path(__file__).with_name("camera_lock.py").is_file()
+
+
+def lock_background(photo, samples):
+    try:
+        return module("camera_lock").from_photo(photo, samples)
+    except (ImportError, OSError, ValueError, MemoryError):
+        # Extra camera correction must not discard a good interpolation.
+        return None
+
+
 def enhance(data):
     length, seconds, frames = data["length"], data["seconds"], data["frames"]
+    size = data.get("photoLength", 0)
+    top = data.get("areaTop")
+    if top is not None and (type(top) is not int or not 0 <= top <= 1308 or top % 2 or not size or frames == 49):
+        raise ValueError("Invalid motion area")
+    if type(size) is not int or not 0 <= size <= 8_000_000:
+        raise ValueError("Invalid reference")
     if not 1024 <= length <= 50_000_000 or not 1 <= seconds <= 30 or frames not in (49, 65, 81):
         raise ValueError("Invalid shot")
-    clip = staged_runner().read_exact(sys.stdin.buffer, length)
+    runner = staged_runner()
+    clip = runner.read_exact(sys.stdin.buffer, length)
+    photo = runner.read_exact(sys.stdin.buffer, size) if size else None
     threading.Thread(target=disconnect, daemon=True).start()
     if not can_enhance():
         send(phase="BUSY")
@@ -517,8 +541,15 @@ def enhance(data):
     else:
         send(phase="BUSY")
         return
-    body = module("neural_finish").render(clip, frames, seconds, stats["index"], staged_runner().pace)
-    deliver(seconds * 24, body)
+    lock = None
+    if top is not None:
+        def lock(samples):
+            return module("camera_lock").motion_area(photo, samples, top)
+    elif photo is not None and camera_option():
+        def lock(samples):
+            return lock_background(photo, samples)
+    body, stabilized = module("neural_finish").render(clip, frames, seconds, stats["index"], runner.pace, lock)
+    deliver(seconds * 24, body, stabilized)
 
 
 def run():
@@ -538,7 +569,8 @@ def run():
     comfy = Path(data["comfy"])
     stats = profile(comfy, roots)
     if data["op"] == "probe":
-        send(**stats, enhancement=can_enhance())
+        ready = can_enhance()
+        send(**stats, enhancement=ready, cameraLock=ready and camera_option(), motionArea=ready and camera_option())
         return
     if data["op"] != "generate" or data["profile"] not in stats["profiles"]:
         send(phase="BUSY")

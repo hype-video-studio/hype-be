@@ -46,8 +46,8 @@ class WanVideoModel implements Model<WanVideoModel.Request, WanVideoModel.Respon
 
 	record Installation(String binary, String work, String script, String comfy, List<String> roots) {}
 	record Machine(String gpu, int memory, int free, int ram, int available, int load, List<Profile> profiles,
-			List<Profile> installedProfiles, String problem, boolean enhancement) {
-		static Machine absent(String code) { return new Machine("", 0, 0, 0, 0, -1, List.of(), List.of(), code, false); }
+			List<Profile> installedProfiles, String problem, boolean enhancement, boolean cameraLock, boolean motionArea) {
+		static Machine absent(String code) { return new Machine("", 0, 0, 0, 0, -1, List.of(), List.of(), code, false, false, false); }
 
 		static Machine fromProbe(ObjectMapper json, JsonNode state) {
 			var profiles = List.of(json.treeToValue(state.get("profiles"), Profile[].class));
@@ -57,7 +57,8 @@ class WanVideoModel implements Model<WanVideoModel.Request, WanVideoModel.Respon
 			return new Machine(state.path("gpu").asString(""), state.path("memory").asInt(0),
 					state.path("free").asInt(0), state.path("ram").asInt(0), state.path("available").asInt(0),
 					state.path("load").asInt(-1), profiles, installed, state.path("problem").asString(null),
-					state.path("enhancement").asBoolean(false));
+					state.path("enhancement").asBoolean(false), state.path("cameraLock").asBoolean(false),
+					state.path("motionArea").asBoolean(false));
 		}
 	}
 	record Options(Profile profile, long seed) implements ModelOptions {}
@@ -119,28 +120,32 @@ class WanVideoModel implements Model<WanVideoModel.Request, WanVideoModel.Respon
 
 	private record Input(String op, String comfy, List<String> roots, Profile profile, long seed, String prompt, byte[] image) {}
 
-	private record Enhance(String op, int frames, int seconds, int length) {}
+	private record Enhance(String op, int frames, int seconds, int length, int photoLength, Integer areaTop) {}
+	record Output(byte[] data, boolean stabilized) {}
 
 	// Never discard a successful diffusion result when the optional second pass is unavailable.
-	byte[] enhance(Request request, byte[] clip, int seconds) throws InterruptedException {
+	Output enhance(Request request, byte[] clip, int seconds, byte[] reference, Integer areaTop)
+			throws InterruptedException {
 		if (installation == null || request.cancelled().get() || seconds < 1 || seconds > 30) return null;
 		try {
-			return execute(request, clip, seconds);
+			return execute(request, clip, seconds, reference, areaTop);
 		} catch (Busy | Failed | IOException failed) {
 			return null;
 		}
 	}
 
 	private byte[] execute(Request request) throws IOException, InterruptedException {
-		return execute(request, null, 0);
+		return execute(request, null, 0, null, null).data();
 	}
 
-	private byte[] execute(Request request, byte[] clip, int seconds) throws IOException, InterruptedException {
+	private Output execute(Request request, byte[] clip, int seconds, byte[] reference, Integer areaTop)
+			throws IOException, InterruptedException {
 		boolean probe = request == null;
 		var cfg = installation;
 		Object data;
 		if (probe) data = new Input("probe", cfg.comfy(), cfg.roots(), null, 0, null, null);
-		else if (clip != null) data = new Enhance("enhance", request.getOptions().profile().frames, seconds, clip.length);
+		else if (clip != null) data = new Enhance("enhance", request.getOptions().profile().frames,
+				seconds, clip.length, reference == null ? 0 : reference.length, areaTop);
 		else data = new Input("generate", cfg.comfy(), cfg.roots(), request.getOptions().profile(),
 				request.getOptions().seed(), request.getInstructions().prompt(), request.getInstructions().jpeg());
 		var engine = new ProcessBuilder(cfg.binary(), "-I", "-B", "-u", cfg.script()).directory(Path.of(cfg.work()).toFile())
@@ -161,8 +166,9 @@ class WanVideoModel implements Model<WanVideoModel.Request, WanVideoModel.Respon
 			writer.write(json.writeValueAsBytes(data));
 			writer.write('\n');
 			if (clip != null) writer.write(clip);
+			if (reference != null) writer.write(reference);
 			writer.flush();
-			if (probe) return line(input);
+			if (probe) return new Output(line(input), false);
 			for (int i = 0; i < 10; i++) {
 				JsonNode status = json.readTree(line(input));
 				String phase = status.path("phase").asString("");
@@ -174,7 +180,7 @@ class WanVideoModel implements Model<WanVideoModel.Request, WanVideoModel.Respon
 						throw new Failed();
 					byte[] encoded = input.readNBytes(size);
 					if (encoded.length != size || request.cancelled().get()) throw new Failed();
-					return encoded;
+					return new Output(encoded, reference != null && status.path("stabilized").asBoolean(false));
 				}
 				if (!EVENTS.contains(phase)) throw new Failed();
 				request.event().accept(phase);

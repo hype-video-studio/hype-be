@@ -38,7 +38,7 @@ class LocalRenditionsTest {
 		assertNotEquals(current.generationRevision(), previous.generationRevision());
 		assertEquals(current.generationRevision(), current.view(null, null, null, true, true).generationRevision());
 		var request = new WanVideoJobs.Selection(UUID.randomUUID(), previous.generationRevision(),
-				WanVideoModel.Profile.COMPACT, List.of(0), "waves", false, null);
+				WanVideoModel.Profile.COMPACT, List.of(0), "waves", false, null, null, null);
 		assertThrows(ResponseStatusException.class, () -> request.verify(current));
 	}
 
