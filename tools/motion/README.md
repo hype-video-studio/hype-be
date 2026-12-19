@@ -14,6 +14,12 @@
 
 이 수치는 이 작업실의 보수적인 시작 조건이다. GPU 사용률이 50% 이상이거나, Windows에서 추가로 커밋할 수 있는 메모리가 8,500MiB 미만이면 대기한다. 자동과 빠르게는 가능한 가장 작은 모델을 고르고 고품질은 가능한 가장 큰 모델을 고른다. 실행할 수 없으면 **빠른 입체 효과** 또는 **사진으로 영상 만들기**를 바로 선택할 수 있다. 외부 API로 자동 전환하지 않는다.
 
+## 원본 사진을 활용한 배경 보정
+
+생성 크기는 표의 값과 같다. OpenCV Python 모듈이 있으면 인코딩 전에 원본 사진의 모서리를 추적해 카메라의 작은 이동과 회전을 추정한다. 한 컷 내내 대응하는 위치의 색과 질감이 안정된 곳에만 사진 디테일을 더한다. 움직임이 큰 영역은 생성 결과를 유지한다. 위치가 맞지 않거나 OpenCV가 없으면 이 단계를 건너뛴다.
+
+보정을 적용한 중간 영상은 너비가 480픽셀이다. 대본 길이에 맞춰 동작을 보간하고 세로 HD로 편집한 뒤, 다운로드할 때 세로 FHD를 선택할 수 있다. 생성 단계에서 바뀐 사람의 동작이나 물체의 모양은 확대만으로 복구할 수 없으므로 최종 저장 전 영상을 확인한다.
+
 ## 새 PC에 설치
 
 로컬 작업실에 실행기와 ComfyUI, ComfyUI-GGUF를 연결하고 [모델 설치기](../model_store/README.md)를 활성화하면 **내 PC AI 모델 → 모델 설치 및 저장공간 → AI 동작 생성**에서 Wan 모델을 설치할 수 있다. 디스크 여유 공간을 확인하고 필요한 파일만 내려받는다. 이미 설치된 공통 파일은 다른 모델에서도 재사용한다. 아래 명령으로도 설치할 수 있다.
@@ -26,7 +32,7 @@
 python -B tools/motion/prepare_wan.py .hype-wan/models
 python -B tools/motion/prepare_wan.py .hype-wan/models --install
 python -B tools/motion/prepare_wan.py .hype-wan/models --check --comfy "/path/to/ComfyUI" --write-config hype-wan.json
-python -B tools/motion/test_wan.py
+python -B -m unittest discover -s tools/motion
 ```
 
 - 기본 설치는 약 8.8GB다. 고성능 컴퓨터에서 `--bundle cinema`는 큰 모델과 공통 파일만 준비한다. `--bundle all`은 두 모델을 함께 준비한다. 설치와 검사에 같은 옵션을 준다.

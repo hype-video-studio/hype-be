@@ -177,18 +177,124 @@ def engine(comfy, roots, device):
     return torch, nodes, load_gguf(comfy), memory, ModelSamplingSD3, WanFunInpaintToVideo, WanImageToVideo
 
 
-def encode_video(frames, torch):
+def track_camera(cv, reference, samples):
+    """Accept a small global motion only when widely distributed features agree."""
+    import numpy as np
+
+    h, w = reference.shape
+    points = cv.goodFeaturesToTrack(reference, 650, .002, max(6., w / 51), blockSize=5)
+    if points is None or len(points) < 20:
+        return None
+
+    transforms = []
+    options = dict(winSize=(23, 23), maxLevel=3)
+    for sample in samples:
+        gray = cv.cvtColor(sample, cv.COLOR_RGB2GRAY)
+        forward, ok, error = cv.calcOpticalFlowPyrLK(reference, gray, points, None, **options)
+        back, retained, _ = cv.calcOpticalFlowPyrLK(gray, reference, forward, None, **options)
+        valid = (ok > 0) & (retained > 0) & (error < 27) & (np.linalg.norm(points - back, axis=2) < 1.4)
+        a, b = points[valid], forward[valid]
+        if len(a) < 14:
+            return None
+        affine, inliers = cv.estimateAffinePartial2D(a, b, ransacReprojThreshold=1.75, maxIters=500)
+        if affine is None or inliers.sum() < max(12, len(a) * .4) or not np.isfinite(affine).all():
+            return None
+        if np.any(a[inliers.ravel() > 0].std(axis=0) < np.array([w, h]) * .11):
+            return None
+        transforms.append(affine)
+    if len(transforms) < 3:
+        return None
+    path = np.array(transforms)
+    corners = np.array([[0, 0, 1], [w, 0, 1], [0, h, 1], [w, h, 1]], dtype="f")
+    flow = path @ corners.T - corners.T[:2]
+    if np.max(np.abs(flow)) > .105 * w or np.max(np.abs(np.diff(flow, axis=0))) > .019 * w:
+        return None
+    smooth = cv.GaussianBlur(path.reshape(-1, 6), (1, 7), 1.16, borderType=cv.BORDER_REPLICATE)
+    return smooth.reshape(-1, 2, 3)
+
+
+def stationary_detail(cv, picture, samples):
+    """Recover still detail only on pixels that agree throughout this shot."""
+    import numpy as np
+    from PIL import Image, ImageOps
+
+    h, w = samples[0].shape[:2]
+    # Stay within the existing large profile's interpolation budget.
+    size = (480, round(h * 240 / w) * 2)
+    photo = np.asarray(ImageOps.fit(picture.convert("RGB"), size, method=Image.Resampling.LANCZOS))
+    ref = cv.resize(photo, (w, h), interpolation=cv.INTER_AREA)
+    gray = cv.cvtColor(ref, cv.COLOR_RGB2GRAY)
+    path = track_camera(cv, gray, samples)
+    if path is None:
+        return None
+
+    def blur(arr, radius):
+        return cv.GaussianBlur(arr, (0, 0), radius)
+
+    def confidence(value, start, end):
+        t = np.clip((end - value) / (end - start), 0., 1.)
+        return t * t * (3. - 2. * t)
+
+    low = np.full_like(ref, 255)
+    high = np.zeros_like(ref)
+    for sample, pose in zip(samples, path):
+        aligned = cv.warpAffine(sample, pose, (w, h), flags=cv.INTER_LINEAR | cv.WARP_INVERSE_MAP,
+                                borderMode=cv.BORDER_REPLICATE)
+        band = blur(aligned, 1.15)
+        np.minimum(low, band, out=low)
+        np.maximum(high, band, out=high)
+    # Protect moving edges, newly revealed areas, occlusions and changes of light.
+    variation = (high - low).max(axis=2)
+    expected = blur(ref, 2.5).astype("f")
+    error = np.maximum(abs(blur(high, 2.2) - expected), abs(blur(low, 2.2) - expected)).max(axis=2)
+    edge = cv.morphologyEx(blur(gray, 1.15), cv.MORPH_GRADIENT, np.ones((5, 5), "uint8")).astype("f")
+    contrast = np.minimum(60., blur(edge, 3.55))
+    score = confidence(variation / (1. + contrast * .009), 6., 24.)
+    score *= confidence(error / (1. + contrast * .005), 14., 38.)
+    # A single shared mask avoids toggling the original texture on and off.
+    confidence_map = blur(cv.erode(score, np.ones((3, 3), "uint8")), 2.1)
+    if np.count_nonzero((confidence_map > .5) & (edge > 14)) < .008 * w * h:
+        return None
+    alpha = cv.resize(confidence_map * .79, size)
+    path[:, :, 2] *= size[0] / w
+
+    def restore(index, sample):
+        crop = cv.resize(sample, size, interpolation=cv.INTER_LANCZOS4)
+        aligned = cv.warpAffine(photo, path[index], size, flags=cv.INTER_CUBIC, borderMode=cv.BORDER_REPLICATE)
+        mask = cv.warpAffine(alpha, path[index], size)
+        return cv.blendLinear(crop, aligned, 1. - mask, mask)
+
+    return size, restore
+
+
+def reference_detail(picture, samples):
+    try:
+        import cv2
+    except (ImportError, OSError):
+        return None
+    try:
+        cv2.setNumThreads(2)
+        return stationary_detail(cv2, picture, samples)
+    except cv2.error:
+        return None
+
+
+def encode_video(frames, torch, picture=None):
     import av
     if not torch.isfinite(frames).all().item() or frames.std().item() < 0.009:
         raise ValueError("Bad samples")
+    samples = [frame.mul(255).clamp_(0, 255).to(torch.uint8).cpu().contiguous().numpy() for frame in frames]
+    detail = reference_detail(picture, samples) if picture is not None else None
+    size = detail[0] if detail else (frames.shape[2], frames.shape[1])
     memory = io.BytesIO()
     with av.open(memory, "w", format="mp4") as target:
         stream = target.add_stream("libx264", rate=16, options={"preset": "veryfast", "crf": "15"})
-        stream.width, stream.height = frames.shape[2], frames.shape[1]
+        stream.width, stream.height = size
         stream.pix_fmt = "yuv420p"
         stream.thread_count = 2
-        for tensor in frames:
-            rgb = tensor.mul(255).clamp_(0, 255).to(torch.uint8).cpu().contiguous().numpy()
+        for index, rgb in enumerate(samples):
+            if detail:
+                rgb = detail[1](index, rgb)
             for packet in stream.encode(av.VideoFrame.from_ndarray(rgb, format="rgb24")):
                 target.mux(packet)
         for packet in stream.encode():
@@ -330,7 +436,7 @@ def sample(components, profile_id, request):
         decoded = nodes.VAEDecodeTiled().decode(video_vae, generated, 256 if not cinema else 448, 48, 64, 8)[0]
         if len(decoded) != count:
             raise ValueError("Frame count")
-        return count, encode_video(decoded, torch)
+        return count, encode_video(decoded, torch, picture)
 
 
 def run():
