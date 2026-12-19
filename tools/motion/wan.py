@@ -113,13 +113,24 @@ def has(roots, sub, name, expected):
     return False
 
 
-def staged_runner():
+def module(name):
     # The isolated interpreter does not put this directory on sys.path.
-    file = Path(__file__).with_name("staged_wan.py")
-    spec = importlib.util.spec_from_file_location("hype_stages", file)
+    file = Path(__file__).with_name(name + ".py")
+    spec = importlib.util.spec_from_file_location(name, file)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def staged_runner():
+    return module("staged_wan")
+
+
+def can_enhance():
+    return (os.name == "nt" and "SystemRoot" in os.environ
+            and (Path(os.environ["SystemRoot"]) / "System32/nvml.dll").is_file()
+            and all(Path(__file__).with_name(file).is_file() for file in ("staged_wan.py", "neural_finish.py"))
+            and module("neural_finish").installed())
 
 
 def profile(comfy, roots):
@@ -478,6 +489,38 @@ def sample(components, profile_id, request, *, stage=None, previous=None, check=
         return count, encode_video(decoded, torch, picture)
 
 
+def deliver(count, body):
+    if not 1024 < len(body) < 50_000_000:
+        raise ValueError("Output size")
+    send(phase="CLIP", frames=count, length=len(body))
+    OUTPUT.write(body)
+    OUTPUT.flush()
+
+
+def enhance(data):
+    length, seconds, frames = data["length"], data["seconds"], data["frames"]
+    if not 1024 <= length <= 50_000_000 or not 1 <= seconds <= 30 or frames not in (49, 65, 81):
+        raise ValueError("Invalid shot")
+    clip = staged_runner().read_exact(sys.stdin.buffer, length)
+    threading.Thread(target=disconnect, daemon=True).start()
+    if not can_enhance():
+        send(phase="BUSY")
+        return
+    # The generation worker has exited, but CUDA memory may still be released.
+    for attempt in range(6):
+        stats = hardware()
+        if (stats["free"] >= 4200 and stats["available"] >= 3000
+                and stats.get("commit", 0) >= 6200 and 0 <= stats["load"] < 50):
+            break
+        if attempt < 5:
+            time.sleep(1)
+    else:
+        send(phase="BUSY")
+        return
+    body = module("neural_finish").render(clip, frames, seconds, stats["index"], staged_runner().pace)
+    deliver(seconds * 24, body)
+
+
 def run():
     global OUTPUT
     # Keep framework logs away from the private binary stream.
@@ -488,11 +531,14 @@ def run():
         staged_runner().worker(sys.modules[__name__])
         return
     data = json.loads(sys.stdin.buffer.readline(4_000_000))
+    if data["op"] == "enhance":
+        enhance(data)
+        return
     roots = [Path(root) for root in data["roots"]]
     comfy = Path(data["comfy"])
     stats = profile(comfy, roots)
     if data["op"] == "probe":
-        send(**stats)
+        send(**stats, enhancement=can_enhance())
         return
     if data["op"] != "generate" or data["profile"] not in stats["profiles"]:
         send(phase="BUSY")
@@ -507,11 +553,7 @@ def run():
     else:
         core = engine(comfy, roots, stats["index"])
         count, body = sample(core, data["profile"], data)
-    if not 1024 < len(body) < 50_000_000:
-        raise ValueError("Output size")
-    send(phase="CLIP", frames=count, length=len(body))
-    OUTPUT.write(body)
-    OUTPUT.flush()
+    deliver(count, body)
 
 
 if __name__ == "__main__":

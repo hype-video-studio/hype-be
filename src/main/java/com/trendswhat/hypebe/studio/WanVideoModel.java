@@ -46,8 +46,8 @@ class WanVideoModel implements Model<WanVideoModel.Request, WanVideoModel.Respon
 
 	record Installation(String binary, String work, String script, String comfy, List<String> roots) {}
 	record Machine(String gpu, int memory, int free, int ram, int available, int load, List<Profile> profiles,
-			List<Profile> installedProfiles, String problem) {
-		static Machine absent(String code) { return new Machine("", 0, 0, 0, 0, -1, List.of(), List.of(), code); }
+			List<Profile> installedProfiles, String problem, boolean enhancement) {
+		static Machine absent(String code) { return new Machine("", 0, 0, 0, 0, -1, List.of(), List.of(), code, false); }
 
 		static Machine fromProbe(ObjectMapper json, JsonNode state) {
 			var profiles = List.of(json.treeToValue(state.get("profiles"), Profile[].class));
@@ -56,7 +56,8 @@ class WanVideoModel implements Model<WanVideoModel.Request, WanVideoModel.Respon
 					? List.of(json.treeToValue(state.get("installedProfiles"), Profile[].class)) : profiles;
 			return new Machine(state.path("gpu").asString(""), state.path("memory").asInt(0),
 					state.path("free").asInt(0), state.path("ram").asInt(0), state.path("available").asInt(0),
-					state.path("load").asInt(-1), profiles, installed, state.path("problem").asString(null));
+					state.path("load").asInt(-1), profiles, installed, state.path("problem").asString(null),
+					state.path("enhancement").asBoolean(false));
 		}
 	}
 	record Options(Profile profile, long seed) implements ModelOptions {}
@@ -118,12 +119,30 @@ class WanVideoModel implements Model<WanVideoModel.Request, WanVideoModel.Respon
 
 	private record Input(String op, String comfy, List<String> roots, Profile profile, long seed, String prompt, byte[] image) {}
 
+	private record Enhance(String op, int frames, int seconds, int length) {}
+
+	// Never discard a successful diffusion result when the optional second pass is unavailable.
+	byte[] enhance(Request request, byte[] clip, int seconds) throws InterruptedException {
+		if (installation == null || request.cancelled().get() || seconds < 1 || seconds > 30) return null;
+		try {
+			return execute(request, clip, seconds);
+		} catch (Busy | Failed | IOException failed) {
+			return null;
+		}
+	}
+
 	private byte[] execute(Request request) throws IOException, InterruptedException {
+		return execute(request, null, 0);
+	}
+
+	private byte[] execute(Request request, byte[] clip, int seconds) throws IOException, InterruptedException {
 		boolean probe = request == null;
 		var cfg = installation;
-		var data = probe ? new Input("probe", cfg.comfy(), cfg.roots(), null, 0, null, null)
-				: new Input("generate", cfg.comfy(), cfg.roots(), request.getOptions().profile(), request.getOptions().seed(),
-						request.getInstructions().prompt(), request.getInstructions().jpeg());
+		Object data;
+		if (probe) data = new Input("probe", cfg.comfy(), cfg.roots(), null, 0, null, null);
+		else if (clip != null) data = new Enhance("enhance", request.getOptions().profile().frames, seconds, clip.length);
+		else data = new Input("generate", cfg.comfy(), cfg.roots(), request.getOptions().profile(),
+				request.getOptions().seed(), request.getInstructions().prompt(), request.getInstructions().jpeg());
 		var engine = new ProcessBuilder(cfg.binary(), "-I", "-B", "-u", cfg.script()).directory(Path.of(cfg.work()).toFile())
 				.redirectError(ProcessBuilder.Redirect.DISCARD).start();
 		var timeout = Thread.ofVirtual().start(() -> {
@@ -141,6 +160,7 @@ class WanVideoModel implements Model<WanVideoModel.Request, WanVideoModel.Respon
 			var writer = engine.getOutputStream();
 			writer.write(json.writeValueAsBytes(data));
 			writer.write('\n');
+			if (clip != null) writer.write(clip);
 			writer.flush();
 			if (probe) return line(input);
 			for (int i = 0; i < 10; i++) {
@@ -149,7 +169,8 @@ class WanVideoModel implements Model<WanVideoModel.Request, WanVideoModel.Respon
 				if ("BUSY".equals(phase)) throw new Busy();
 				if ("CLIP".equals(phase)) {
 					int size = status.path("length").asInt(0);
-					if (size < 1024 || size > 50_000_000 || status.path("frames").asInt(0) != request.getOptions().profile().frames)
+					int frames = clip == null ? request.getOptions().profile().frames : seconds * 24;
+					if (size < 1024 || size > 50_000_000 || status.path("frames").asInt(0) != frames)
 						throw new Failed();
 					byte[] encoded = input.readNBytes(size);
 					if (encoded.length != size || request.cancelled().get()) throw new Failed();

@@ -24,6 +24,7 @@ class WanVideoModelTest {
 				new Options(Profile.COMPACT, 1), ignored -> {}, new AtomicBoolean());
 		assertThrows(Failed.class, () -> wan.call(request));
 		assertFalse(request.toString().contains("private"));
+		assertDoesNotThrow(() -> assertNull(wan.enhance(request, new byte[5], 4)));
 	}
 
 	@Test void installedVideoProfilesAreInformationalEvenWhenTheDeviceIsBusy() {
@@ -39,6 +40,10 @@ class WanVideoModelTest {
 				"""));
 		assertEquals(List.of(Profile.COMPACT), older.profiles());
 		assertEquals(older.profiles(), older.installedProfiles());
+		assertFalse(older.enhancement());
+		assertTrue(Machine.fromProbe(json, json.readTree("""
+				{"profiles":["COMPACT"],"enhancement":true}
+				""")).enhancement());
 	}
 
 	@Test void stagedCinemaHasItsOwnFrameCountAndSharesTheInstalledWan22Weights() {
@@ -67,11 +72,11 @@ class WanVideoModelTest {
 		var id = UUID.randomUUID();
 		for (var bad : List.of(List.of(-1), List.of(0, 0), List.of(1), List.of(3))) {
 			assertThrows(ResponseStatusException.class,
-					() -> new WanVideoJobs.Selection(id, "rev", Profile.COMPACT, bad, "waves").verify(original));
+					() -> new WanVideoJobs.Selection(id, "rev", Profile.COMPACT, bad, "waves", false).verify(original));
 		}
 		assertThrows(ResponseStatusException.class,
-				() -> new WanVideoJobs.Selection(id, "old", Profile.COMPACT, List.of(0), "waves").verify(original));
-		new WanVideoJobs.Selection(id, "rev", Profile.COMPACT, List.of(0), "waves").verify(original);
+				() -> new WanVideoJobs.Selection(id, "old", Profile.COMPACT, List.of(0), "waves", false).verify(original));
+		new WanVideoJobs.Selection(id, "rev", Profile.COMPACT, List.of(0), "waves", false).verify(original);
 	}
 
 	@Test void outputFollowsTheCutDurationInsteadOfLoopingTheIntro() {

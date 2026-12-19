@@ -21,7 +21,8 @@ import org.springframework.web.server.ResponseStatusException;
 @ConditionalOnProperty(name = "studio.script.provider", havingValue = "local")
 class WanVideoJobs {
 	record Scene(int index, String title, int seconds, boolean available) {}
-	record Selection(UUID requestId, String revision, WanVideoModel.Profile profile, List<Integer> cuts, String motion) {
+	record Selection(UUID requestId, String revision, WanVideoModel.Profile profile, List<Integer> cuts, String motion,
+			Boolean enhance) {
 		void verify(Studio.Job original) {
 			if (requestId == null || profile == null || cuts == null || cuts.isEmpty()
 					|| cuts.size() > Studio.MAX_CUTS || motion == null || motion.isBlank() || motion.length() > 400)
@@ -37,7 +38,7 @@ class WanVideoJobs {
 	}
 
 	record Status(UUID id, UUID requestId, WanVideoModel.Profile profile, String phase, int finished,
-			List<Integer> cuts, long started, boolean active) {}
+			List<Integer> cuts, long started, boolean active, boolean enhancementRequested, int enhanced) {}
 	private record Source(UUID id, long owner) {}
 	private static final class Task {
 		final Source source;
@@ -48,17 +49,20 @@ class WanVideoJobs {
 		final AtomicBoolean cancelled = new AtomicBoolean();
 		final List<Integer> cuts;
 		volatile String phase = "START";
+		final boolean enhancementRequested;
 		volatile int finished;
+		volatile int enhanced;
 		Task(Source source, Selection selection) {
 			this.source = source;
 			request = selection.requestId();
 			profile = selection.profile();
 			cuts = List.copyOf(selection.cuts());
+			enhancementRequested = Boolean.TRUE.equals(selection.enhance());
 		}
 
 		Status view(boolean active) {
 			String stage = active && cancelled.get() ? "STOPPING" : phase;
-			return new Status(id, request, profile, stage, finished, cuts, started, active);
+			return new Status(id, request, profile, stage, finished, cuts, started, active, enhancementRequested, enhanced);
 		}
 	}
 
@@ -93,7 +97,11 @@ class WanVideoJobs {
 			if (previous != null && previous.request.equals(selection.requestId())) return previous.view(previous == current);
 			if (current != null) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
 		}
-		if (!model.inspect().profiles().contains(selection.profile())) throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED);
+		var machine = model.inspect();
+		if (!machine.profiles().contains(selection.profile()) ||
+				(Boolean.TRUE.equals(selection.enhance()) && !machine.enhancement())) {
+			throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED);
+		}
 		Task task = new Task(project, selection);
 		synchronized (this) {
 			if (current != null) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
@@ -176,10 +184,21 @@ class WanVideoJobs {
 				phase -> task.phase = phase, task.cancelled);
 		var source = work.resolve("shot.mp4");
 		task.phase = "START";
-		Files.write(source, model.call(request).getResult().getOutput());
+		var clip = model.call(request).getResult().getOutput();
 		if (task.cancelled.get()) return;
-		task.phase = "TIMING";
 		int seconds = cut.endSecond() - cut.startSecond();
+		if (task.enhancementRequested) {
+			task.phase = "ENHANCE";
+			var output = model.enhance(request, clip, seconds);
+			if (task.cancelled.get()) return;
+			if (output != null) {
+				Files.write(work.resolve("shot-" + index + ".mp4"), output);
+				task.enhanced++;
+				return;
+			}
+		}
+		task.phase = "TIMING";
+		Files.write(source, clip);
 		StudioFiles.run(work, timing(task.profile.frames, seconds, index), Math.max(100, seconds * 6));
 		Files.deleteIfExists(source);
 	}
