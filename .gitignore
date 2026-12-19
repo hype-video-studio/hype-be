@@ -11,3 +11,4 @@ build/
 /hype-wan.json
 /.hype-wan/
 /tools/motion/__pycache__/
+/tools/model_store/__pycache__/
