@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from catalog import Download, GRAPH, InstallError, Library, browser_library, wan_library
+from catalog import Download, GRAPH, InstallError, Library, WARPLAYER, FINISH, browser_library, wan_library, finish_library
 from storage import GIB, RESERVE, Volume, disk, local_path, space_state
 from transfer import Installer, exclusive, trusted
 
@@ -89,6 +89,53 @@ class SpaceTests(unittest.TestCase):
             self.assertEqual(list(existing), ["common"])
             self.assertEqual(list(jobs.values()), [["compact"]])
             self.assertFalse((root / "new").exists())
+
+
+class FinishingTests(unittest.TestCase):
+    def test_pinned_downloads_match_the_offline_runtime(self):
+        import runpy
+        files = runpy.run_path(str(Path(__file__).resolve().parents[1] / "motion/neural_finish.py"))["FILES"]
+        self.assertEqual(files, {key: (job.size, job.digest) for key, job in FINISH.items()})
+        self.assertTrue(all(trusted(job.url) for job in FINISH.values()))
+        self.assertTrue(trusted(WARPLAYER + "?download=true"))
+        self.assertFalse(trusted(WARPLAYER.replace("warplayer.py", "unrelated.py")))
+        self.assertFalse(trusted(WARPLAYER + "?url=unexpected"))
+        self.assertFalse(trusted(WARPLAYER.replace("https:", "http:")))
+
+    def test_checks_the_actual_work_drive_and_reuses_verified_components(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            work = root / "work"
+            work.mkdir()
+            (root / "hype-wan.json").write_text(json.dumps({"work": str(work)}))
+            self.assertEqual(finish_library(root, "", SimpleNamespace(roots=[])).plan("wan-finish")[0]["state"], "NO_RUNNER")
+            with patch("catalog.disk", return_value=Volume("E:", 8 * GIB, 32 * GIB)) as probe:
+                lib = finish_library(root, "C", SimpleNamespace(roots=[root]))
+            probe.assert_called_once_with(work.resolve(), "C")
+            plan, _, downloads = lib.plan("wan-finish")
+            n = sum(job.size for job in FINISH.values())
+            self.assertEqual((plan["state"], plan["extra"], plan["peak"], plan["download"]), ("LOW", n, n, n))
+            self.assertEqual(len(downloads), 4)
+            self.assertFalse((work / "hype-finish").exists())
+            (work / "hype-finish").mkdir()
+            item = work / "hype-finish/warplayer.py"
+            item.write_bytes(bytes(FINISH["warplayer.py"].size))
+            self.assertEqual(lib.plan("wan-finish")[0]["extra"], n - item.stat().st_size)
+            with self.assertRaisesRegex(InstallError, "DAMAGED"):
+                Installer(lib, lambda e: None, lambda: False).run("wan-finish", lib.plan("wan-finish")[0]["revision"], True)
+            item.write_text("do not overwrite")
+            self.assertEqual(lib.plan("wan-finish")[0]["state"], "CONFLICT")
+
+    def test_rejects_missing_runner_directory_or_escaping_installation(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            runner = SimpleNamespace(roots=[root])
+            for path in (root / "absent", Path("../work")):
+                (root / "hype-wan.json").write_text(json.dumps({"work": str(path)}))
+                self.assertEqual(finish_library(root, "", runner).plan("wan-finish")[0]["state"], "NO_RUNNER")
+            (root / "hype-wan.json").write_text(json.dumps({"work": str(root)}))
+            (root / "hype-finish").symlink_to(root / "unrelated", target_is_directory=True)
+            self.assertEqual(finish_library(root, "", runner).plan("wan-finish")[0]["state"], "CONFLICT")
 
 
 class InstallTests(unittest.TestCase):

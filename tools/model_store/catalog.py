@@ -1,4 +1,4 @@
-"""Calculate immutable per-model plans from Hype's two pinned manifests, never from request paths."""
+"""Calculate immutable per-model plans from Hype's pinned file lists, never from request paths."""
 import hashlib
 import json
 from dataclasses import dataclass
@@ -155,9 +155,40 @@ def wan_library(lock, workspace, drive):
     return Library(roots, drive, sizes, downloads, groups)
 
 
+# These pins must match the runtime check in motion/neural_finish.py. Treat the
+# two Python modules like weights: never install unverified files or import them here.
+WARPLAYER = "https://raw.githubusercontent.com/hzwer/Practical-RIFE/bbfd2ea90910789a860ea3e2b32a240cd577b75e/model/warplayer.py"
+RIFE = "MonsterMMORPG/Practical-RIFE", "4bbe4c19fb5363333cca83b6e82bb65ee02d741b"
+FINISH = {
+    "warplayer.py": Download(WARPLAYER, 1209, "feb3af9475b724749b023d1913c3b135431eff13d0045b8efb472a699058385f"),
+    "IFNet_HDv3.py": Download(source(*RIFE, "train_log/IFNet_HDv3.py"), 6433,
+                               "655b4c772b037967b86c2dd31c8fa3b5323b79dd9a0e0088708d89149bbc8a32"),
+    "flownet.pkl": Download(source(*RIFE, "train_log/flownet.pkl"), 24636301,
+                             "6615790efd627772917205db291f51cd392528a157ecbb2ecaeec3bff8eb6de2"),
+    "RealESRGAN_x2plus.pth": Download(source("2kpr/Real-ESRGAN", "d43aff1f1c922c1d974ae3d9ee9be86580428231",
+                                           "RealESRGAN_x2plus.pth"), 67061725,
+                                      "49fafd45f8fd7aa8d31ab2a22d14d91b536c34494a5cfe31eb5d89c2fa266abb"),
+}
+
+
+def finish_library(workspace, drive, runner):
+    roots = []
+    if runner.roots:
+        try:
+            work = local_path(read_json(workspace / "hype-wan.json")["work"])
+            if work.is_dir() and not work.is_symlink():
+                roots = [work.resolve()]
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+            pass
+    downloads = {"hype-finish/" + key: job for key, job in FINISH.items()}
+    sizes = {key: (job.size, job.digest) for key, job in downloads.items()}
+    return Library(roots, drive, sizes, downloads, {"wan-finish": list(downloads)})
+
+
 def libraries(directory, workspace, drive):
+    wan = wan_library(read_json(directory / "wan-files.json"), workspace, drive)
     return [browser_library(read_json(directory / "device-models.json"), workspace, drive),
-            wan_library(read_json(directory / "wan-files.json"), workspace, drive)]
+            wan, finish_library(workspace, drive, wan)]
 
 
 def catalog(stores):

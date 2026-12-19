@@ -12,4 +12,16 @@
 
 설치 중 최대 필요량에 1GiB를 더한 공간이 없으면 진행할 수 없다. 예상 잔여 공간이 10GiB 미만이면 확인을 한 번 더 받는다. 작업 시작 직전과 다운로드 중에도 남은 파일 전체와 변환용 임시 파일이 들어갈지 확인한다. 연결이 끊긴 파일은 두 번까지 다시 시도한다. 사용자가 설치를 중지하면 임시 파일을 정리한다.
 
+## AI 영상 후처리
+
+**내 PC AI 모델 → 모델 설치 및 저장공간 → AI 영상 후처리**에서 RIFE 4.25와 Real-ESRGAN x2plus를 함께 설치한다. 두 모델과 RIFE 실행용 Python 모듈 두 개의 전체 크기는 91,705,668바이트다. 영상 생성 모델과 따로 설치할 수 있다. 후처리가 가능한 [Windows 영상 실행기](../motion/README.md)가 필요하다.
+
+일반 Wan 모델은 모델 폴더, 후처리 파일은 실행기의 작업 폴더(`hype-wan.json`의 `work` 아래 `hype-finish`)에 설치한다. 두 폴더가 서로 다른 드라이브에 있으면 각 드라이브를 따로 확인한다. `catalog.py`에서 다음 파일의 리비전과 해시를 고정했다.
+
+- [RIFE 4.25 실행 모듈과 가중치](https://huggingface.co/MonsterMMORPG/Practical-RIFE/tree/4bbe4c19fb5363333cca83b6e82bb65ee02d741b/train_log)
+- [Practical-RIFE warplayer.py](https://github.com/hzwer/Practical-RIFE/blob/bbfd2ea90910789a860ea3e2b32a240cd577b75e/model/warplayer.py)
+- [Real-ESRGAN x2plus](https://huggingface.co/2kpr/Real-ESRGAN/blob/d43aff1f1c922c1d974ae3d9ee9be86580428231/RealESRGAN_x2plus.pth)
+
+설치기는 모듈을 실행하지 않는다. 영상 실행기는 불러오기 전에 네 파일의 SHA-256을 다시 확인한다.
+
 오프라인 시험은 백엔드 폴더에서 `python3 -B tools/model_store/test_store.py`로 실행한다.

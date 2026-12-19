@@ -12,13 +12,16 @@ from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from catalog import GRAPH, InstallError, checked
+from catalog import GRAPH, WARPLAYER, InstallError, checked
 from storage import RESERVE, disk
 
 BLOCK = 1024 * 1024
 
 
 def trusted(url):
+    # Limit the extra host to one specific file at a fixed revision.
+    if url in (WARPLAYER, WARPLAYER + "?download=true"):
+        return True
     target = urlsplit(url)
     host = target.hostname or ""
     return (target.scheme == "https" and target.port in (None, 443)
