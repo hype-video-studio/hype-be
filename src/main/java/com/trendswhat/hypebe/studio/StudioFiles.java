@@ -616,15 +616,22 @@ class StudioFiles {
 
 	Path renderEditorPicture(UUID flow, Studio.Version version, StudioTimeline.Arrangement edit, Map<UUID, StudioVisual.Asset> assets,
 			List<StudioTimeline.Caption> burn) throws IOException, InterruptedException {
+		return renderEditorPicture(flow, version, edit, assets, burn, EditorResolution.HD);
+	}
+
+	Path renderEditorPicture(UUID flow, Studio.Version version, StudioTimeline.Arrangement edit, Map<UUID, StudioVisual.Asset> assets,
+			List<StudioTimeline.Caption> burn, EditorResolution resolution) throws IOException, InterruptedException {
 		var original = video(flow, version.legacy() ? null : version.id());
-		if (!StudioTimeline.needsRender(edit) && burn.isEmpty()) return original;
+		boolean hd = resolution == EditorResolution.HD;
+		if (hd && !StudioTimeline.needsRender(edit) && burn.isEmpty()) return original;
 		var clean = cleanEditorSource(flow, version, original);
 		var source = clean == null ? original : clean;
 		var ranges = StudioTimeline.needsRender(edit.clips()) ? StudioPictureGraph.ranges(edit.clips()) : List.<StudioPictureGraph.Range>of();
 		boolean reorderSound = version.script().hasSourceSound() && !StudioTimeline.isSourceOrder(edit.clips());
 		var spans = clean == null ? List.<StudioTimeline.SourceSpan>of()
 				: StudioTimeline.sourceSpans(edit.clips(), StudioTimeline.sourceCuts(version));
-		var id = Studio.digest(("composite-v2\n" + fingerprint(source) + "\n" + ranges + "\n" + reorderSound
+		var format = hd ? "composite-v2" : "composite-fhd-v1";
+		var id = Studio.digest((format + "\n" + fingerprint(source) + "\n" + ranges + "\n" + reorderSound
 				+ "\n" + edit.visuals() + "\n" + (clean == null ? "" : version.script()) + "\n" + spans
 				+ "\n" + StudioTimeline.captions(burn)).getBytes(StandardCharsets.UTF_8));
 		var output = editorPicture(flow, id);
@@ -632,7 +639,7 @@ class StudioFiles {
 		if (ranges.size() > StudioPictureGraph.MAX_INPUT_RANGES) {
 			// Batching bounds memory on a heavily split timeline.
 			source = renderManyRanges(flow, source, edit.clips(), ranges, reorderSound);
-			if (clean == null && edit.visuals().isEmpty() && burn.isEmpty()) return source;
+			if (hd && clean == null && edit.visuals().isEmpty() && burn.isEmpty()) return source;
 			ranges = List.of();
 			reorderSound = false;
 		}
@@ -640,14 +647,14 @@ class StudioFiles {
 		try {
 			var font = clean != null || !burn.isEmpty() ? prepareTitleFont(work) : null;
 			var titles = clean == null ? null
-					: TravelVideoTitles.prepare(work, font, version.script(), spans, photo -> cachedPhoto(flow, photo));
+					: TravelVideoTitles.prepare(work, font, version.script(), spans, photo -> cachedPhoto(flow, photo), resolution);
 			var text = titles == null ? "" : titles.filters().substring(1);
-			if (!burn.isEmpty()) text += (text.isEmpty() ? "" : ",") + TravelVideoTitles.subtitles(work, font, burn);
+			if (!burn.isEmpty()) text += (text.isEmpty() ? "" : ",") + TravelVideoTitles.subtitles(work, font, burn, resolution);
 			var args = StudioPictureGraph.command(source, ranges, reorderSound ? edit.clips() : List.of(),
-					edit.visuals(), assets, asset -> editorVisual(flow, asset), text, titles == null ? null : titles.metadata());
-			run(work, args, 115);
+					edit.visuals(), assets, asset -> editorVisual(flow, asset), text, titles == null ? null : titles.metadata(), resolution);
+			run(work, args, hd ? 115 : 170);
 			var staged = work.resolve("composite.mp4");
-			validatePicture(work, staged);
+			validatePicture(work, staged, resolution);
 			validateEditorClock(work, staged);
 			Files.move(staged, output, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
 			return output;
@@ -730,6 +737,11 @@ class StudioFiles {
 	}
 
 	String mixEditorAudio(UUID flow, Path picture, StudioAudio.Arrangement edit) throws IOException, InterruptedException {
+		return mixEditorAudio(flow, picture, edit, EditorResolution.HD);
+	}
+
+	String mixEditorAudio(UUID flow, Path picture, StudioAudio.Arrangement edit, EditorResolution resolution)
+			throws IOException, InterruptedException {
 		var id = Studio.digest((fingerprint(picture) + "\n" + edit).getBytes(StandardCharsets.UTF_8));
 		var output = editorExport(flow, id);
 		if (Files.isRegularFile(output)) return id;
@@ -781,7 +793,7 @@ class StudioFiles {
 					"-c:a", "aac", "-movflags", "+faststart", "mixed.mp4"));
 			run(work, ffmpeg, 60);
 			var staged = work.resolve("mixed.mp4");
-			validateOutput(work, staged, true);
+			validateOutput(work, staged, true, resolution);
 			Files.move(staged, output, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
 			return id;
 		} finally {
@@ -897,7 +909,12 @@ class StudioFiles {
 	}
 
 	private static void validateOutput(Path work, Path video, boolean hasAudio) throws IOException, InterruptedException {
-		validatePicture(work, video);
+		validateOutput(work, video, hasAudio, EditorResolution.HD);
+	}
+
+	private static void validateOutput(Path work, Path video, boolean hasAudio, EditorResolution resolution)
+			throws IOException, InterruptedException {
+		validatePicture(work, video, resolution);
 		run(work, List.of("ffprobe", "-v", "error", "-select_streams", "a", "-show_entries",
 				"stream=codec_name,duration", "-of", "default=noprint_wrappers=1", video.toString()), 12);
 		var audio = Files.readAllLines(work.resolve("process.out"));
@@ -907,11 +924,15 @@ class StudioFiles {
 	}
 
 	static void validatePicture(Path work, Path video) throws IOException, InterruptedException {
+		validatePicture(work, video, EditorResolution.HD);
+	}
+
+	static void validatePicture(Path work, Path video, EditorResolution resolution) throws IOException, InterruptedException {
 		run(work, List.of("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
 				"stream=codec_name,width,height,r_frame_rate,nb_frames,duration", "-of", "default=noprint_wrappers=1",
 				video.toString()), 12);
 		var fields = Files.readAllLines(work.resolve("process.out"));
-		if (!fields.containsAll(List.of("codec_name=h264", "width=720", "height=1280", "r_frame_rate=24/1",
+		if (!fields.containsAll(List.of("codec_name=h264", "width=" + resolution.width, "height=" + resolution.height, "r_frame_rate=24/1",
 				"nb_frames=" + (Studio.TOTAL_SECONDS * 24))) || !durationMatches(fields)) {
 			throw new IOException("Unexpected video format or duration");
 		}

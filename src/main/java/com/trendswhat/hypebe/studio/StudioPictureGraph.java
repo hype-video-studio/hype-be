@@ -75,6 +75,12 @@ final class StudioPictureGraph {
 	static List<String> command(Path source, List<Range> ranges, List<StudioTimeline.Clip> sound,
 			List<StudioVisual.Placement> placements, Map<UUID, StudioVisual.Asset> assets,
 			Function<StudioVisual.Asset, Path> media, String text, String metadata) {
+		return command(source, ranges, sound, placements, assets, media, text, metadata, EditorResolution.HD);
+	}
+
+	static List<String> command(Path source, List<Range> ranges, List<StudioTimeline.Clip> sound,
+			List<StudioVisual.Placement> placements, Map<UUID, StudioVisual.Asset> assets,
+			Function<StudioVisual.Asset, Path> media, String text, String metadata, EditorResolution resolution) {
 		var args = new ArrayList<String>();
 		var graph = sequence(source, ranges, args);
 		int index = 0;
@@ -93,6 +99,13 @@ final class StudioPictureGraph {
 					.append(")*lt(n,").append(clip.endFrame()).append(")'[base").append(++index).append(']');
 		}
 		var output = "[base" + index + "]";
+		if (resolution == EditorResolution.FHD) {
+			// Do this before native text and encode once. Preserve media crops and overlay positions.
+			graph.append(';').append(output).append("scale=").append(resolution.width).append(':').append(resolution.height)
+					.append(":flags=lanczos+accurate_rnd+full_chroma_int,unsharp=5:5:0.23:5:5:0,setsar=1[scaled]");
+			output = "[scaled]";
+			args.addAll(List.of("-crf", "15", "-maxrate", "26M", "-bufsize", "52M"));
+		}
 		if (!text.isEmpty()) {
 			graph.append(';').append(output).append(text).append("[picture]");
 			output = "[picture]";

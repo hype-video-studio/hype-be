@@ -16,8 +16,9 @@ import tools.jackson.databind.ObjectMapper;
 @ConditionalOnProperty(name = "studio.script.provider", havingValue = "local")
 class LocalExportHistory {
 	record Snapshot(String video, UUID picture, StudioTimeline.Arrangement timeline, StudioAudio.Arrangement audio,
-			boolean captions, boolean burned, String credits) {}
-	record Entry(String id, String video, long savedAt, int shots, int music, boolean captions, boolean burned) {}
+			boolean captions, boolean burned, String credits, EditorResolution resolution) {}
+	record Entry(String id, String video, long savedAt, int shots, int music, boolean captions, boolean burned,
+			EditorResolution resolution) {}
 	record Page(List<Entry> items, boolean more) {}
 	private static final int PAGE = 8;
 	private final JdbcClient db;
@@ -40,9 +41,9 @@ class LocalExportHistory {
 	}
 
 	String remember(UUID flow, long owner, Studio.Version source, StudioTimeline.Arrangement timeline,
-			StudioAudio.Arrangement edit, String video, boolean captions, boolean burned) throws java.io.IOException {
+			StudioAudio.Arrangement edit, String video, boolean captions, boolean burned, EditorResolution resolution) throws java.io.IOException {
 		var snapshot = new Snapshot(video, source.id(), timeline, edit, captions, captions && burned,
-				StudioExportBundle.credits(source.script()));
+				StudioExportBundle.credits(source.script()), resolution);
 		var bytes = json.writeValueAsBytes(snapshot);
 		String id = Studio.digest(bytes);
 		db.sql("""
@@ -64,7 +65,7 @@ class LocalExportHistory {
 					var state = json.readValue(row.getString("snapshot"), Snapshot.class);
 					return new Entry(row.getString("id"), state.video(), row.getLong("stamp"), state.timeline().clips().size(),
 							(int) state.audio().clips().stream().filter(c -> !c.muted() && c.volume() > 0).count(),
-							state.captions(), state.burned());
+							state.captions(), state.burned(), EditorResolution.orHD(state.resolution()));
 				}).list();
 		return new Page(rows.stream().limit(PAGE).toList(), rows.size() > PAGE);
 	}

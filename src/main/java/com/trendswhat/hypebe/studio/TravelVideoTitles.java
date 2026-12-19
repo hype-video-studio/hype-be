@@ -25,17 +25,25 @@ final class TravelVideoTitles {
 	private static final int ENDING_SECONDS = 3;
 	private static final int MAX_LINE_WIDTH = 588;
 	private static final String CENTER = "(w-tw)/2";
-	private static final String RIGHT = "w-tw-64";
 	private static final FontRenderContext FONT_CONTEXT = new FontRenderContext(null, true, true);
 	private enum TextStyle {
-		LIGHT(":fontcolor=0xfaf7ed:borderw=2:bordercolor=black@0.78"),
-		DARK(":fontcolor=0x171611:borderw=1:bordercolor=0xfaf7ed@0.45"),
-		CREDIT(":fontcolor=0xfaf7ed:box=1:boxcolor=black@0.68:boxborderw=3"),
-		CAPTION(":fontcolor=white:box=1:boxcolor=black@0.72:boxborderw=9:line_spacing=6");
+		LIGHT(":fontcolor=0xfaf7ed:borderw=%d:bordercolor=black@0.78", 2),
+		DARK(":fontcolor=0x171611:borderw=%d:bordercolor=0xfaf7ed@0.45", 1),
+		CREDIT(":fontcolor=0xfaf7ed:box=1:boxcolor=black@0.68:boxborderw=%d", 3),
+		CAPTION(":fontcolor=white:box=1:boxcolor=black@0.72:boxborderw=%d", 9);
 
 		private final String filter;
+		private final int border;
 
-		TextStyle(String filter) { this.filter = filter; }
+		TextStyle(String filter, int border) {
+			this.filter = filter;
+			this.border = border;
+		}
+
+		String filter(EditorResolution resolution) {
+			return filter.formatted(resolution.pixels(border))
+					+ (this == CAPTION ? ":line_spacing=" + resolution.pixels(6) : "");
+		}
 	}
 
 	private final Path work;
@@ -43,7 +51,10 @@ final class TravelVideoTitles {
 	private final StringBuilder filters = new StringBuilder();
 	private int nextFile;
 
-	private TravelVideoTitles(Path work, Font font) {
+	private final EditorResolution resolution;
+
+	private TravelVideoTitles(Path work, Font font, EditorResolution resolution) {
+		this.resolution = resolution;
 		this.work = work;
 		this.font = font;
 	}
@@ -61,15 +72,24 @@ final class TravelVideoTitles {
 
 	static Layout prepare(Path work, Font font, Studio.Script script, List<StudioTimeline.SourceSpan> spans,
 			Function<Studio.Photo, Path> picture) throws IOException {
-		return new TravelVideoTitles(work, font).layout(script, spans, picture);
+		return prepare(work, font, script, spans, picture, EditorResolution.HD);
+	}
+
+	static Layout prepare(Path work, Font font, Studio.Script script, List<StudioTimeline.SourceSpan> spans,
+			Function<Studio.Photo, Path> picture, EditorResolution resolution) throws IOException {
+		return new TravelVideoTitles(work, font, resolution).layout(script, spans, picture);
 	}
 
 	static String subtitles(Path work, Font font, List<StudioTimeline.Caption> cues) throws IOException {
-		var layout = new TravelVideoTitles(work, font);
+		return subtitles(work, font, cues, EditorResolution.HD);
+	}
+
+	static String subtitles(Path work, Font font, List<StudioTimeline.Caption> cues, EditorResolution resolution) throws IOException {
+		var layout = new TravelVideoTitles(work, font, resolution);
 		for (var cue : cues) {
 			var text = cue.text().lines().flatMap(line -> layout.lines(line, 30).stream())
 					.collect(java.util.stream.Collectors.joining("\n"));
-			layout.appendText(text, 30, CENTER, "min(h*0.79-th/2,h-th-174)",
+			layout.appendText(text, 30, CENTER, "min(h*0.79-th/2,h-th-" + resolution.pixels(174) + ")",
 					frames(cue.startFrame(), cue.endFrame()), TextStyle.CAPTION);
 		}
 		return layout.filters.substring(1);
@@ -77,6 +97,7 @@ final class TravelVideoTitles {
 
 	private Layout layout(Studio.Script script, List<StudioTimeline.SourceSpan> spans,
 			Function<Studio.Photo, Path> picture) throws IOException {
+		var right = "w-tw-" + resolution.pixels(64);
 		var credits = new LinkedHashSet<String>();
 		var metadata = new LinkedHashSet<String>();
 		var styles = new HashMap<Integer, TextStyle>();
@@ -86,8 +107,8 @@ final class TravelVideoTitles {
 			var photo = cut.photo();
 			var style = styles.computeIfAbsent(span.cutIndex(), ignored ->
 					photo != null && brightBehindLabel(picture.apply(photo)) ? TextStyle.DARK : TextStyle.LIGHT);
-			int y = appendLines(lines(cut.place(), 33), 33, RIGHT, "115", timing, style);
-			appendLines(lines(cut.placeEnglish(), 24), 24, RIGHT, Integer.toString(115 + y), timing, style);
+			int y = appendLines(lines(cut.place(), 33), 33, right, Integer.toString(resolution.pixels(115)), timing, style);
+			appendLines(lines(cut.placeEnglish(), 24), 24, right, Integer.toString(resolution.pixels(115 + y)), timing, style);
 			if (photo == null) continue;
 			var attribution = String.join(" / ", photo.credit(), photo.license());
 			if (photo.origin() == null) credits.add(attribution);
@@ -103,14 +124,14 @@ final class TravelVideoTitles {
 		int titleSize = titleSize(titleText);
 		var title = lines(titleText, titleSize);
 		var english = lines(destination == null ? null : Objects.toString(destination.english(), "").toUpperCase(Locale.ROOT), 25);
-		int height = title.size() * (titleSize + 8) + english.size() * 33;
+		int height = resolution.pixels(title.size() * (titleSize + 8) + english.size() * 33);
 		int y = appendLines(title, titleSize, CENTER, "(h-" + height + ")/2", titleTiming, TextStyle.LIGHT);
-		appendLines(english, 25, CENTER, "(h-" + height + ")/2+" + y, titleTiming, TextStyle.LIGHT);
+		appendLines(english, 25, CENTER, "(h-" + height + ")/2+" + resolution.pixels(y), titleTiming, TextStyle.LIGHT);
 
 		if (!credits.isEmpty()) {
 			var endingLines = new ArrayList<>(List.of("사진 출처 · AI 영상화"));
 			for (var credit : credits) endingLines.addAll(lines(credit, 20));
-			appendLines(endingLines, 20, RIGHT, "h-" + (62 + endingLines.size() * 28), ending, TextStyle.CREDIT);
+			appendLines(endingLines, 20, right, "h-" + resolution.pixels(62 + endingLines.size() * 28), ending, TextStyle.CREDIT);
 		}
 		return new Layout(filters.toString(), String.join(" | ", metadata));
 	}
@@ -118,7 +139,7 @@ final class TravelVideoTitles {
 	private int appendLines(List<String> lines, int size, String x, String y, String timing, TextStyle style) throws IOException {
 		int offset = 0;
 		for (var line : lines) {
-			appendText(line, size, x, y + "+" + offset, timing, style);
+			appendText(line, size, x, y + "+" + resolution.pixels(offset), timing, style);
 			offset += size + 8;
 		}
 		return offset;
@@ -128,9 +149,9 @@ final class TravelVideoTitles {
 		var file = (style == TextStyle.CAPTION ? "subtitle-" : "title-") + nextFile++ + ".txt";
 		Files.writeString(work.resolve(file), text);
 		filters.append(",drawtext=fontfile=").append(FONT_FILE).append(":textfile=").append(file)
-				.append(":expansion=none:fontsize=").append(size)
+				.append(":expansion=none:fontsize=").append(resolution.pixels(size))
 				.append(":x='").append(x).append("':y='").append(y).append('\'')
-				.append(style.filter).append(":enable='").append(timing).append('\'');
+				.append(style.filter(resolution)).append(":enable='").append(timing).append('\'');
 	}
 
 	private static String frames(int start, int end) {

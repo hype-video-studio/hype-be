@@ -37,8 +37,9 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 @RequestMapping("/api/flows/{id}/studio/audio-edit")
 class StudioAudioController {
-	record ExportRequest(@Min(0) long revision, UUID pictureVersion, @Min(0) Long timelineRevision, Boolean burnCaptions) {}
-	record Export(String id, boolean captions, String version) {}
+	record ExportRequest(@Min(0) long revision, UUID pictureVersion, @Min(0) Long timelineRevision, Boolean burnCaptions,
+			EditorResolution resolution) {}
+	record Export(String id, boolean captions, String version, EditorResolution resolution) {}
 
 	private final StudioRepository jobs;
 	private final StudioAudioRepository audio;
@@ -159,15 +160,24 @@ class StudioAudioController {
 		var timeline = request.timelineRevision() == null ? null : exportTimeline(id, source, request.timelineRevision());
 		if (!ffmpeg.tryAcquire()) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
 		try {
-			if (timeline == null) return new Export(files.mixEditorAudio(id, picture, edit), false, null);
+			var resolution = EditorResolution.orHD(request.resolution());
+			if (timeline == null) {
+				if (resolution == EditorResolution.FHD) {
+					var original = StudioTimeline.original(StudioTimeline.sourceCuts(source));
+					picture = files.renderEditorPicture(id, source, original, java.util.Map.of(), List.of(), resolution);
+				}
+				return new Export(files.mixEditorAudio(id, picture, edit, resolution), false, null, resolution);
+			}
 			var cues = StudioTimeline.captionCues(timeline, StudioTimeline.sourceCuts(source));
 			boolean burn = !Boolean.FALSE.equals(request.burnCaptions());
-			boolean combine = burn && !cues.isEmpty() && StudioTimeline.needsRender(timeline);
-			var sequence = files.renderEditorPicture(id, source, timeline, visuals.check(id, timeline), combine ? cues : List.of());
-			var mixed = files.mixEditorAudio(id, sequence, edit);
+			boolean combine = burn && !cues.isEmpty() && (resolution == EditorResolution.FHD || StudioTimeline.needsRender(timeline));
+			var sequence = files.renderEditorPicture(id, source, timeline, visuals.check(id, timeline),
+					combine ? cues : List.of(), resolution);
+			var mixed = files.mixEditorAudio(id, sequence, edit, resolution);
 			var output = cues.isEmpty() ? mixed : files.bindEditorCaptions(id, mixed, cues, burn && !combine);
-			var version = history.isEmpty() ? null : history.get().remember(id, owner, source, timeline, edit, output, !cues.isEmpty(), burn);
-			return new Export(output, !cues.isEmpty(), version);
+			var version = history.isEmpty() ? null : history.get().remember(id, owner, source, timeline, edit,
+					output, !cues.isEmpty(), burn, resolution);
+			return new Export(output, !cues.isEmpty(), version, resolution);
 		} catch (IOException | IllegalArgumentException ex) {
 			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
 		} catch (InterruptedException ex) {
