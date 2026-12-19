@@ -1,0 +1,98 @@
+"""The memory-saving profile is opt-in and rechecks headroom at every stage."""
+import io
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+import staged_wan as stages
+import wan
+
+READY = dict(index=0, memory=8192, ram=16000, free=6300, available=6600, load=4, commit=9500)
+
+
+class StagedTests(unittest.TestCase):
+    def probe(self, *, supported=True, missing=(), **fields):
+        with (tempfile.TemporaryDirectory() as folder,
+              patch.object(wan, "hardware", return_value={**READY, **fields}),
+              patch.object(wan, "has", side_effect=lambda roots, sub, name, size: name not in missing),
+              patch.object(wan, "staged_runner", return_value=stages),
+              patch.object(stages, "supports", return_value=supported)):
+            root = Path(folder)
+            (root / "nodes.py").touch()
+            plugin = root / "custom_nodes/ComfyUI-GGUF"
+            plugin.mkdir(parents=True)
+            (plugin / "nodes.py").touch()
+            return wan.profile(root, [root])
+
+    def test_reuses_complete_cinema_bundle_in_a_compatible_installation(self):
+        self.assertEqual(self.probe()["profiles"], ["COMPACT", "STAGED"])
+        self.assertEqual(self.probe(missing=[wan.CLIP])["profiles"], ["STAGED"])
+        self.assertEqual(self.probe(missing=[wan.LORA.format("low")])["profiles"], ["COMPACT"])
+        self.assertNotIn("STAGED", self.probe(supported=False)["installedProfiles"])
+        self.assertEqual(self.probe(memory=24000, free=18600, ram=32000, available=17450, commit=24600)
+                         ["profiles"], ["COMPACT", "DETAIL", "CINEMA"])
+
+    def test_headroom_does_not_change_what_is_installed(self):
+        for key, limit in [("load", -1), ("load", 50), ("free", 5999), ("available", 5999), ("commit", 8999)]:
+            state = self.probe(missing=[wan.SMALL], **{key: limit})
+            self.assertEqual(state["profiles"], [])
+            self.assertEqual(state["problem"], "BUSY")
+            self.assertEqual(state["installedProfiles"], ["CINEMA", "STAGED"])
+        self.assertEqual(self.probe(available=5450)["profiles"], ["COMPACT"])
+
+    def test_workers_receive_only_the_inputs_for_their_stage(self):
+        runner = Mock(__file__=__file__)
+        runner.hardware.return_value = READY
+        seen = []
+        def worker(_, name, device, data, packets):
+            seen.append((name, device, list(packets)))
+            return name.encode()
+        with patch.object(stages, "exchange", side_effect=worker):
+            self.assertEqual(stages.generate(runner, {}, 0), b"DECODE")
+        self.assertEqual(seen, [("TEXT", 0, []), ("COARSE", 0, [b"TEXT"]),
+                                ("REFINE", 0, [b"TEXT", b"COARSE"]), ("DECODE", 0, [b"REFINE"])])
+        self.assertEqual(runner.hardware.call_count, 3)
+
+    def test_stops_before_the_next_model_when_device_changes_or_ram_is_low(self):
+        for stats in [{**READY, "index": 3}, {**READY, "commit": 6200}]:
+            runner = Mock(__file__=__file__)
+            runner.hardware.return_value = stats
+            with (patch.object(stages, "exchange", return_value=b"state") as launch,
+                  patch.object(stages.time, "monotonic", side_effect=[10, 101])):
+                self.assertIsNone(stages.generate(runner, {}, 0))
+                self.assertEqual(launch.call_count, 1)
+            runner.send.assert_called_with(phase="BUSY")
+
+    def test_temperature_pauses_until_cool_and_aborts_invalid_sensor_readings(self):
+        torch = Mock()
+        measure = Mock(side_effect=[78, 76, 73])
+        with (patch.object(stages, "thermometer", return_value=measure),
+              patch.object(stages.time, "sleep") as wait):
+            stages.pace(torch, 0)
+            self.assertEqual(wait.call_count, 2)
+        with patch.object(stages, "thermometer", return_value=lambda: 92):
+            with self.assertRaises(RuntimeError):
+                stages.pace(torch, 0)
+
+    def test_worker_protocol_rejects_incomplete_and_oversized_packets(self):
+        self.assertEqual(stages.read_exact(io.BytesIO(b"ok"), 2), b"ok")
+        for size in (0, -1, stages.LIMIT + 1):
+            with self.assertRaises(ValueError):
+                stages.read_exact(io.BytesIO(), size)
+        with self.assertRaises(EOFError):
+            stages.read_exact(io.BytesIO(b"partial"), 8)
+
+    def test_failing_worker_is_reaped_without_publishing_an_incomplete_clip(self):
+        child = Mock(stdin=io.BytesIO(), stdout=io.BytesIO(b"12\nabc"))
+        child.poll.return_value = None
+        with patch.object(stages.subprocess, "Popen") as create:
+            create.return_value.__enter__.return_value = child
+            with self.assertRaises(EOFError):
+                stages.exchange(Path("wan.py"), "DECODE", 0, {}, [b"samples"])
+        child.kill.assert_called_once()
+        self.assertTrue(child.stdin.getvalue().endswith(b"\nsamples"))
+
+
+if __name__ == "__main__":
+    unittest.main()

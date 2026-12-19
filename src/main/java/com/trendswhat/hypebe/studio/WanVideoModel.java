@@ -30,14 +30,18 @@ import tools.jackson.databind.ObjectMapper;
 @Component
 @ConditionalOnProperty(name = "studio.script.provider", havingValue = "local")
 class WanVideoModel implements Model<WanVideoModel.Request, WanVideoModel.Response> {
-	private static final Set<String> EVENTS = Set.of("START", "TEXT", "IMAGE", "DENOISE", "DECODE");
+	private static final Set<String> EVENTS = Set.of("START", "TEXT", "IMAGE", "DENOISE", "COARSE", "REFINE", "DECODE");
 	private final Installation installation;
 	private final ObjectMapper json;
 
 	enum Profile {
-		COMPACT(49), DETAIL(65), CINEMA(81);
+		COMPACT(49, "Wan 2.1"), DETAIL(65, "Wan 2.1"), CINEMA(81, "Wan 2.2"), STAGED(65, "Wan 2.2");
 		final int frames;
-		Profile(int frames) { this.frames = frames; }
+		final String model;
+		Profile(int frames, String model) {
+			this.frames = frames;
+			this.model = model;
+		}
 	}
 
 	record Installation(String binary, String work, String script, String comfy, List<String> roots) {}

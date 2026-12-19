@@ -41,6 +41,21 @@ class WanVideoModelTest {
 		assertEquals(older.profiles(), older.installedProfiles());
 	}
 
+	@Test void stagedCinemaHasItsOwnFrameCountAndSharesTheInstalledWan22Weights() {
+		var json = new ObjectMapper();
+		var state = Machine.fromProbe(json, json.readTree("""
+				{"profiles":["COMPACT","STAGED"],"installedProfiles":["COMPACT","DETAIL","CINEMA","STAGED"]}
+				"""));
+		assertEquals(List.of(Profile.COMPACT, Profile.STAGED), state.profiles());
+		assertEquals(65, Profile.STAGED.frames);
+		assertEquals("Wan 2.2", Profile.STAGED.model);
+		assertEquals("Wan 2.2", Profile.CINEMA.model);
+		assertEquals("Wan 2.1", Profile.DETAIL.model);
+		var args = WanVideoJobs.timing(Profile.STAGED.frames, 4, 0);
+		assertTrue(args.get(args.indexOf("-vf") + 1).contains("setpts=N*4/(64*TB)"));
+		assertEquals("96", args.get(args.indexOf("-frames:v") + 1));
+	}
+
 	@Test void staleDuplicateAndUnsupportedShotsAreRejected() {
 		var photo = new Studio.Photo("urn:hype:reference:UPLOAD:1", null, "photo", "private");
 		var card = new Studio.Photo("urn:hype:card:2", null, "card", "generated");

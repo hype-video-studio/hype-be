@@ -180,11 +180,11 @@ class WanVideoJobs {
 		if (task.cancelled.get()) return;
 		task.phase = "TIMING";
 		int seconds = cut.endSecond() - cut.startSecond();
-		StudioFiles.run(work, timing(task.profile.frames, seconds, index), 100);
+		StudioFiles.run(work, timing(task.profile.frames, seconds, index), Math.max(100, seconds * 6));
 		Files.deleteIfExists(source);
 	}
 
-	// Spread the samples over the original cut. Interpolate at model size, then upscale just once.
+	// Spread the samples over the original cut. Interpolate before scaling to the editing size.
 	static List<String> timing(int frames, int seconds, int index) {
 		return List.of("ffmpeg", "-v", "error", "-nostdin", "-filter_threads", "2", "-protocol_whitelist", "file,pipe",
 				"-threads", "2", "-f", "mov", "-i", "shot.mp4", "-an", "-sn", "-dn", "-map", "0:v:0",
@@ -213,8 +213,7 @@ class WanVideoJobs {
 				shots.add(new LocalMovie.Shot(input, animated, cut.endSecond() - cut.startSecond(), LocalStoryboards.credit(image)));
 			}
 			var audio = job.audioUpload() == null ? null : files.audio(task.id, job.audioUpload());
-			var title = task.profile == WanVideoModel.Profile.CINEMA ? "Wan 2.2" : "Wan 2.1";
-			var label = title + (ready.size() < task.cuts.size() ? " 일부" : "");
+			var label = task.profile.model + (ready.size() < task.cuts.size() ? " 일부" : "");
 			movie.compose(task.id, shots, job.selection().audioMode() != Studio.AudioMode.SILENT, audio,
 					(staged, target) -> copies.publish(task.id, task.source.owner(), new LocalRenditions.Original(job), label, staged, target));
 		} finally { slots.release(); }

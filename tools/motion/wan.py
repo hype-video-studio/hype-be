@@ -113,6 +113,15 @@ def has(roots, sub, name, expected):
     return False
 
 
+def staged_runner():
+    # The isolated interpreter does not put this directory on sys.path.
+    file = Path(__file__).with_name("staged_wan.py")
+    spec = importlib.util.spec_from_file_location("hype_stages", file)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def profile(comfy, roots):
     info = hardware()
     small = has(roots, "diffusion_models", SMALL, 3128957992) and has(roots, "clip_vision", CLIP, 1264219396)
@@ -124,8 +133,14 @@ def profile(comfy, roots):
     installed = []
     if ready and small:
         installed.extend(("COMPACT", "DETAIL"))
+    staged = None
     if ready and large:
         installed.append("CINEMA")
+        if Path(__file__).with_name("staged_wan.py").is_file():
+            candidate = staged_runner()
+            if candidate.supports(comfy):
+                staged = candidate
+                installed.append("STAGED")
     options = []
     problem = None
     if not installed:
@@ -142,8 +157,10 @@ def profile(comfy, roots):
         # A two-stage 14B denoiser can page heavily even when its VRAM fits.
         if large and info["free"] >= 11200 and info["available"] >= 15800:
             options.append("CINEMA")
+        elif staged and staged.room(info):
+            options.append("STAGED")
         if not options:
-            problem = "HARDWARE"
+            problem = "BUSY" if staged else "HARDWARE"
     return dict(info, profiles=options, installedProfiles=installed, problem=problem)
 
 
@@ -156,9 +173,9 @@ def load_gguf(comfy):
     return plugin.NODE_CLASS_MAPPINGS
 
 
-def engine(comfy, roots, device):
+def engine(comfy, roots, device, low_vram=False):
     sys.path.insert(0, str(comfy))
-    sys.argv = ["hype", "--normalvram", "--reserve-vram", "1.5", "--fp16-unet", "--fp16-vae",
+    sys.argv = ["hype", "--lowvram" if low_vram else "--normalvram", "--reserve-vram", "1.5", "--fp16-unet", "--fp16-vae",
                 "--fp16-text-enc", "--use-pytorch-cross-attention", "--disable-auto-launch",
                 "--disable-api-nodes", "--disable-all-custom-nodes"]
     import comfy.options as options
@@ -352,15 +369,18 @@ def prompt_vectors(torch, gguf, positive, negative):
     return [clip.encode_from_tokens_scheduled(prompt) for prompt in prompts]
 
 
-def sample(components, profile_id, request):
+def sample(components, profile_id, request, *, stage=None, previous=None, check=None):
     import numpy as np
     from PIL import Image
     torch, nodes, gguf, memory, sampler, inpaint, i2v = components
-    cinema = profile_id == "CINEMA"
+    cinema = profile_id in ("CINEMA", "STAGED")
+    if (profile_id == "STAGED") != bool(stage):
+        raise ValueError("Unexpected execution mode")
     width, height, count, steps = {
         "COMPACT": (288, 512, 49, 16),
         "DETAIL": (384, 672, 65, 22),
         "CINEMA": (480, 848, 81, 4),
+        "STAGED": (480, 848, 65, 4),
     }[profile_id]
     picture = Image.open(io.BytesIO(base64.b64decode(request["image"], validate=True)))
     if picture.size != (720, 1280):
@@ -401,6 +421,9 @@ def sample(components, profile_id, request):
         high = band == "high"
         base = gguf["UnetLoaderGGUFAdvanced"]().load_unet(
             HIGH if high else LOW, "float16", "float16", False)[0]
+        if stage:
+            # ComfyUI-GGUF otherwise copies the whole 10 GiB mapping on first use.
+            base.mmap_released = True
         path = folder_paths.get_full_path_or_raise("loras", LORA.format(band))
         weights = comfy.utils.load_torch_file(path, safe_load=True)
         weights = {key.removesuffix(".diff_m") + ".modulation.diff" if key.endswith(".diff_m") else key: value
@@ -415,24 +438,40 @@ def sample(components, profile_id, request):
             0 if high else 2, 2 if high else 4, "enable" if high else "disable")[0]
 
     with torch.inference_mode():
-        send(phase="TEXT")
-        positive, negative = describe()
-        unload()
-        send(phase="IMAGE")
-        features = None if cinema else reference()
-        unload()
-        pos, neg, latent = condition()
-        unload()
-        send(phase="DENOISE")
-        if cinema:
-            noisy = expert("high", latent)
+        if stage is None or stage == "TEXT":
+            if not stage:
+                send(phase="TEXT")
+            positive, negative = describe()
             unload()
-            generated = expert("low", noisy)
+            if not stage:
+                send(phase="IMAGE")
+            features = None if cinema else reference()
+            unload()
+            pos, neg, latent = condition()
+            if stage:
+                return pos, neg, latent
+            unload()
+            send(phase="DENOISE")
+            if cinema:
+                noisy = expert("high", latent)
+                unload()
+                generated = expert("low", noisy)
+            else:
+                generated = compact()
+            unload()
+            send(phase="DECODE")
+        elif stage in ("COARSE", "REFINE"):
+            pos, neg, latent = previous[0]
+            return expert("high", latent) if stage == "COARSE" else expert("low", previous[1])
+        elif stage == "DECODE":
+            generated = previous[0]
         else:
-            generated = compact()
-        unload()
-        send(phase="DECODE")
+            raise ValueError("Invalid stage")
         video_vae = nodes.VAELoader().load_vae(VAE)[0]
+        if check:
+            for layer in video_vae.first_stage_model.modules():
+                if layer.__class__.__name__ in ("CausalConv3d", "ResidualBlock"):
+                    layer.register_forward_pre_hook(check)
         decoded = nodes.VAEDecodeTiled().decode(video_vae, generated, 256 if not cinema else 448, 48, 64, 8)[0]
         if len(decoded) != count:
             raise ValueError("Frame count")
@@ -444,10 +483,13 @@ def run():
     # Keep framework logs away from the private binary stream.
     OUTPUT = os.fdopen(os.dup(sys.stdout.fileno()), "wb", buffering=65536)
     os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
+    sys.addaudithook(private_only)
+    if sys.argv[1:] == ["--stage"]:
+        staged_runner().worker(sys.modules[__name__])
+        return
     data = json.loads(sys.stdin.buffer.readline(4_000_000))
     roots = [Path(root) for root in data["roots"]]
     comfy = Path(data["comfy"])
-    sys.addaudithook(private_only)
     stats = profile(comfy, roots)
     if data["op"] == "probe":
         send(**stats)
@@ -457,8 +499,14 @@ def run():
         return
     threading.Thread(target=disconnect, daemon=True).start()
     send(phase="START")
-    core = engine(comfy, roots, stats["index"])
-    count, body = sample(core, data["profile"], data)
+    if data["profile"] == "STAGED":
+        body = staged_runner().generate(sys.modules[__name__], data, stats["index"])
+        if body is None:
+            return
+        count = 65
+    else:
+        core = engine(comfy, roots, stats["index"])
+        count, body = sample(core, data["profile"], data)
     if not 1024 < len(body) < 50_000_000:
         raise ValueError("Output size")
     send(phase="CLIP", frames=count, length=len(body))
