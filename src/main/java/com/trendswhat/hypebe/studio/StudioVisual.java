@@ -40,12 +40,14 @@ final class StudioVisual {
 			this(id, assetId, layer, startFrame, sourceInFrame, durationFrames, null, null);
 		}
 		Size bounds() { return size == null ? Size.MEDIUM : size; }
-		String position() {
+		String position() { return position(EditorResolution.HD); }
+		String position(EditorResolution grid) {
 			if (layer == Layer.REPLACEMENT) return "x=0:y=0";
 			// Unpositioned projects retain their historical upper right alignment.
-			if (corner == null) return "x=main_w-overlay_w-24:y=24";
-			return (corner.right ? "x=main_w-overlay_w-24" : "x=24")
-					+ (corner.bottom ? ":y=main_h-overlay_h-346" : ":y=154");
+			int margin = grid.pixels(24);
+			if (corner == null) return "x=main_w-overlay_w-" + margin + ":y=" + margin;
+			return (corner.right ? "x=main_w-overlay_w-" : "x=") + margin
+					+ (corner.bottom ? ":y=main_h-overlay_h-" + grid.pixels(346) : ":y=" + grid.pixels(154));
 		}
 		int endFrame() { return startFrame + durationFrames; }
 	}

@@ -90,13 +90,13 @@ def render(clip, count, seconds, device, monitor):
         if len(frames) != count:
             raise ValueError("Incomplete video")
     h, w = frames[0].shape[:2]
-    width = max(720, round(1280 * w / h / 2) * 2)
-    height = max(1280, round(720 * h / w / 2) * 2)
-    top, left = (height - 1280) // 2, (width - 720) // 2
+    width = max(1080, round(1920 * w / h / 2) * 2)
+    height = max(1920, round(1080 * h / w / 2) * 2)
+    top, left = (height - 1920) // 2, (width - 1080) // 2
 
     def resize(rgb, interpolation):
         image = cv.resize(rgb, (width, height), interpolation=interpolation)
-        return image[top:top + 1280, left:left + 720]
+        return image[top:top + 1920, left:left + 1080]
 
     def gpu(index):
         return torch.from_numpy(frames[index]).permute(2, 0, 1)[None].cuda().float().div_(255)
@@ -120,7 +120,7 @@ def render(clip, count, seconds, device, monitor):
         motion, detail = models(torch)
         stream = dest.add_stream("libx264", rate=24, options={"preset": "fast", "crf": "14",
                                                               "maxrate": "11000k", "bufsize": "22000k"})
-        stream.width, stream.height, stream.pix_fmt, stream.thread_count = 720, 1280, "yuv420p", 2
+        stream.width, stream.height, stream.pix_fmt, stream.thread_count = 1080, 1920, "yuv420p", 2
         previous = None
         for i, fraction in times(count, seconds * 24):
             check()

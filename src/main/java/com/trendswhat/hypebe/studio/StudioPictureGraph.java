@@ -60,10 +60,15 @@ final class StudioPictureGraph {
 	}
 
 	static List<String> partial(Path source, List<Range> ranges, String name) {
+		return partial(source, ranges, name, EditorResolution.HD);
+	}
+
+	static List<String> partial(Path source, List<Range> ranges, String name, EditorResolution input) {
 		var args = new ArrayList<String>();
 		var graph = sequence(source, ranges, args);
 		args.addAll(List.of("-filter_complex_threads", "1", "-filter_complex", graph.toString(), "-map", "[base0]",
 				"-an", "-frames:v", Integer.toString(duration(ranges))));
+		if (input == EditorResolution.FHD) fhdBitrate(args);
 		addEncoder(args, name);
 		return args;
 	}
@@ -81,6 +86,13 @@ final class StudioPictureGraph {
 	static List<String> command(Path source, List<Range> ranges, List<StudioTimeline.Clip> sound,
 			List<StudioVisual.Placement> placements, Map<UUID, StudioVisual.Asset> assets,
 			Function<StudioVisual.Asset, Path> media, String text, String metadata, EditorResolution resolution) {
+		return command(source, ranges, sound, placements, assets, media, text, metadata, resolution, EditorResolution.HD);
+	}
+
+	static List<String> command(Path source, List<Range> ranges, List<StudioTimeline.Clip> sound,
+			List<StudioVisual.Placement> placements, Map<UUID, StudioVisual.Asset> assets,
+			Function<StudioVisual.Asset, Path> media, String text, String metadata, EditorResolution resolution, EditorResolution grid) {
+		if (grid.width > resolution.width) throw new IllegalArgumentException("Use the HD preview for HD edits");
 		var args = new ArrayList<String>();
 		var graph = sequence(source, ranges, args);
 		int index = 0;
@@ -89,22 +101,23 @@ final class StudioPictureGraph {
 			if (asset.kind() == StudioVisual.Kind.PHOTO) args.addAll(List.of("-loop", "1", "-framerate", "24"));
 			args.addAll(List.of("-threads", "1", "-i", media.apply(asset).toString()));
 			boolean full = clip.layer() == StudioVisual.Layer.REPLACEMENT;
-			var scale = StudioFiles.containedScale(full ? 720 : clip.bounds().width, full ? 1280 : clip.bounds().height);
+			var scale = StudioFiles.containedScale(full ? grid.width : grid.pixels(clip.bounds().width),
+					full ? grid.height : grid.pixels(clip.bounds().height));
 			graph.append(";[").append(ranges.size() + index + 1).append(":v]trim=start_frame=").append(clip.sourceInFrame())
 					.append(":end_frame=").append(clip.sourceInFrame() + clip.durationFrames()).append(',').append(scale)
-					.append(full ? ",format=rgb24,pad=720:1280:(ow-iw)/2:(oh-ih)/2:black" : ",format=rgba")
+					.append(full ? ",format=rgb24,pad=" + grid.width + ":" + grid.height + ":(ow-iw)/2:(oh-ih)/2:black" : ",format=rgba")
 					.append(",settb=1/12288,setpts=(N+").append(clip.startFrame()).append(")*512[media").append(index).append(']')
 					.append(";[base").append(index).append("][media").append(index).append("]overlay=")
-					.append(clip.position()).append(":eof_action=pass:repeatlast=0:enable='gte(n,").append(clip.startFrame())
+					.append(clip.position(grid)).append(":eof_action=pass:repeatlast=0:enable='gte(n,").append(clip.startFrame())
 					.append(")*lt(n,").append(clip.endFrame()).append(")'[base").append(++index).append(']');
 		}
 		var output = "[base" + index + "]";
-		if (resolution == EditorResolution.FHD) {
+		if (resolution == EditorResolution.FHD) fhdBitrate(args);
+		if (resolution != grid) {
 			// Do this before native text and encode once. Preserve media crops and overlay positions.
 			graph.append(';').append(output).append("scale=").append(resolution.width).append(':').append(resolution.height)
 					.append(":flags=lanczos+accurate_rnd+full_chroma_int,unsharp=5:5:0.23:5:5:0,setsar=1[scaled]");
 			output = "[scaled]";
-			args.addAll(List.of("-crf", "15", "-maxrate", "26M", "-bufsize", "52M"));
 		}
 		if (!text.isEmpty()) {
 			graph.append(';').append(output).append(text).append("[picture]");
@@ -118,6 +131,10 @@ final class StudioPictureGraph {
 		if (metadata != null) args.addAll(List.of("-metadata", "comment=" + metadata));
 		addEncoder(args, "composite.mp4");
 		return args;
+	}
+
+	private static void fhdBitrate(List<String> args) {
+		args.addAll(List.of("-crf", "15", "-maxrate", "26M", "-bufsize", "52M"));
 	}
 
 	private static void addEncoder(List<String> args, String name) {

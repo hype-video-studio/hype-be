@@ -234,6 +234,7 @@ class WanVideoJobs {
 			var audio = job.audioUpload() == null ? null : files.audio(task.id, job.audioUpload());
 			var label = task.profile.model + (ready.size() < task.cuts.size() ? " 일부" : "");
 			movie.compose(task.id, shots, job.selection().audioMode() != Studio.AudioMode.SILENT, audio,
+					task.enhanced > 0 ? EditorResolution.FHD : EditorResolution.HD,
 					(staged, target) -> copies.publish(task.id, task.source.owner(), new LocalRenditions.Original(job), label, staged, target));
 		} finally { slots.release(); }
 	}

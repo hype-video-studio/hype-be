@@ -53,7 +53,26 @@ class LocalMovie {
 				+ ":x2=" + x + ":y2=H-" + y + ":x3=W-" + x + ":y3=H-" + y + ",";
 	}
 
+	private static String credit(int index, EditorResolution grid) {
+		return "drawtext=fontfile=" + TravelVideoTitles.FONT_FILE
+				+ ":textfile=source-" + index + ".txt:expansion=none:fontsize=" + grid.pixels(16)
+				+ ":fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=" + grid.pixels(6)
+				+ ":x=" + grid.pixels(30) + ":y=h-" + grid.pixels(70);
+	}
+
+	private static void encoder(List<String> args, EditorResolution grid, String quality, String name) {
+		if (grid == EditorResolution.FHD) args.addAll(List.of("-maxrate", "26M", "-bufsize", "52M"));
+		args.addAll(List.of("-t", "30", "-r", "24", "-c:v", "libx264", "-threads:v", "3", "-preset", "veryfast",
+				"-crf", grid == EditorResolution.FHD ? "15" : quality, "-bf", "0", "-pix_fmt", "yuv420p",
+				"-video_track_timescale", "12288", "-movflags", "+faststart", name));
+	}
+
 	static List<String> arguments(List<Shot> shots, Path music) {
+		return arguments(shots, music, EditorResolution.HD);
+	}
+
+	static List<String> arguments(List<Shot> shots, Path music, EditorResolution grid) {
+		String size = grid.width + ":" + grid.height;
 		if (shots.isEmpty() || shots.size() > Studio.MAX_CUTS || shots.stream().mapToInt(Shot::seconds).sum() != Studio.TOTAL_SECONDS)
 			throw new IllegalArgumentException("Invalid project length");
 		var args = new ArrayList<>(List.of("ffmpeg", "-v", "error", "-nostdin", "-filter_complex_threads", "2"));
@@ -69,15 +88,11 @@ class LocalMovie {
 			if (shot.video()) graph.append("trim=end_frame=").append(frames).append(",");
 			graph.append("setsar=1,split[back").append(i).append("][front").append(i).append("];")
 				.append("[back").append(i).append("]scale=90:160:force_original_aspect_ratio=increase,crop=90:160,")
-				.append("gblur=sigma=7,eq=brightness=-0.18,scale=720:1280,setsar=1[bg").append(i).append("];")
-				.append("[front").append(i).append("]scale=720:1280:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1[fg").append(i).append("];")
+				.append("gblur=sigma=7,eq=brightness=-0.18,scale=").append(size).append(",setsar=1[bg").append(i).append("];")
+				.append("[front").append(i).append("]scale=").append(size).append(":force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1[fg").append(i).append("];")
 				.append("[bg").append(i).append("][fg").append(i).append("]overlay=(W-w)/2:(H-h)/2:shortest=1,format=yuv420p,");
 			if (!shot.video()) graph.append(photoMove(frames));
-			if (shot.credit() != null) {
-				graph.append("drawtext=fontfile=").append(TravelVideoTitles.FONT_FILE)
-						.append(":textfile=source-").append(i).append(".txt:expansion=none:fontsize=16:")
-						.append("fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=6:x=30:y=h-70,");
-			}
+			if (shot.credit() != null) graph.append(credit(i, grid)).append(',');
 			graph.append("setsar=1,settb=1/24,setpts=N[v").append(i).append("];");
 		}
 		for (int i = 0; i < shots.size(); i++) graph.append("[v").append(i).append(']');
@@ -91,19 +106,23 @@ class LocalMovie {
 		else if (location) args.addAll(List.of("-map", "[sound]", "-c:a", "aac", "-threads:a", "1",
 				"-ar", "48000", "-ac", "2", "-b:a", "160k"));
 		else args.add("-an");
-		args.addAll(List.of("-t","30","-r","24","-c:v","libx264","-threads:v","3","-preset","veryfast",
-				"-crf","19","-bf","0","-pix_fmt","yuv420p","-video_track_timescale","12288","-movflags","+faststart","ready.mp4"));
+		encoder(args, grid, "19", "ready.mp4");
 		return args;
 	}
 
 	// On a finished movie replace only the chosen intervals. Do not rebuild earlier
 	// generations, uploaded clips or sample footage from stills. Retain the audio stream.
 	static List<String> replaceShots(List<Shot> shots, Path original) {
+		return replaceShots(shots, original, EditorResolution.HD);
+	}
+
+	static List<String> replaceShots(List<Shot> shots, Path original, EditorResolution grid) {
 		if (shots.isEmpty() || shots.size() > Studio.MAX_CUTS || shots.stream().mapToInt(Shot::seconds).sum() != Studio.TOTAL_SECONDS)
 			throw new IllegalArgumentException("Invalid project length");
 		var args = new ArrayList<>(List.of("ffmpeg", "-v", "error", "-nostdin", "-filter_complex_threads", "2",
 				"-threads", "2", "-protocol_whitelist", "file,pipe", "-i", original.toString()));
-		var graph = new StringBuilder("[0:v:0]fps=24,setsar=1,settb=1/24,setpts=N[v0]");
+		String scale = "scale=" + grid.width + ":" + grid.height + ":flags=lanczos+accurate_rnd";
+		var graph = new StringBuilder("[0:v:0]fps=24,").append(scale).append(",setsar=1,settb=1/24,setpts=N[v0]");
 		int stream = 0, start = 0;
 		for (int i = 0; i < shots.size(); i++) {
 			var shot = shots.get(i);
@@ -112,11 +131,8 @@ class LocalMovie {
 				stream++;
 				args.addAll(List.of("-threads", "1", "-protocol_whitelist", "file,pipe", "-i", shot.source().toString()));
 				graph.append(";[").append(stream).append(":v:0]fps=24,trim=end_frame=").append(shot.seconds() * 24)
-						.append(",scale=720:1280,setsar=1,settb=1/24,setpts=N+").append(start * 24);
-				if (shot.credit() != null)
-					graph.append(",drawtext=fontfile=").append(TravelVideoTitles.FONT_FILE)
-							.append(":textfile=source-").append(i).append(".txt:expansion=none:fontsize=16:")
-							.append("fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=6:x=30:y=h-70");
+						.append(',').append(scale).append(",setsar=1,settb=1/24,setpts=N+").append(start * 24);
+				if (shot.credit() != null) graph.append(',').append(credit(i, grid));
 				graph.append("[shot").append(stream).append("];[v").append(stream - 1).append("][shot")
 						.append(stream).append("]overlay=enable='gte(t,").append(start).append(")*lt(t,").append(end)
 						.append(")'[v").append(stream).append("]");
@@ -124,9 +140,8 @@ class LocalMovie {
 			start = end;
 		}
 		if (stream == 0) throw new IllegalArgumentException("No replacement");
-		args.addAll(List.of("-filter_complex", graph.toString(), "-map", "[v" + stream + "]", "-map", "0:a:0?", "-c:a", "copy",
-				"-t", "30", "-r", "24", "-c:v", "libx264", "-threads:v", "3", "-preset", "veryfast", "-crf", "18",
-				"-bf", "0", "-pix_fmt", "yuv420p", "-video_track_timescale", "12288", "-movflags", "+faststart", "ready.mp4"));
+		args.addAll(List.of("-filter_complex", graph.toString(), "-map", "[v" + stream + "]", "-map", "0:a:0?", "-c:a", "copy"));
+		encoder(args, grid, "18", "ready.mp4");
 		return args;
 	}
 
@@ -136,6 +151,26 @@ class LocalMovie {
 	}
 
 	void compose(UUID id, List<Shot> shots, boolean score, Path ownMusic, Publish publish)
+			throws IOException, InterruptedException {
+		compose(id, shots, score, ownMusic, EditorResolution.HD, publish);
+	}
+
+	// The editor keeps its HD clock and preview. Save the full-quality source alongside
+	// the preview in the same private project, before the publishing transaction.
+	private static Path preview(Path work, Path master, Path target) throws IOException, InterruptedException {
+		var args = new ArrayList<>(List.of("ffmpeg", "-v", "error", "-nostdin", "-filter_threads", "2",
+				"-threads", "2", "-i", master.toString(), "-map", "0:v:0", "-map", "0:a:0?", "-c:a", "copy",
+				"-vf", "scale=720:1280:flags=lanczos+accurate_rnd,setsar=1"));
+		encoder(args, EditorResolution.HD, "18", "preview.mp4");
+		StudioFiles.run(work, args, 100);
+		var preview = work.resolve("preview.mp4");
+		StudioFiles.validatePicture(work, preview);
+		StudioFiles.validateEditorClock(work, preview);
+		Files.createLink(target.resolveSibling(StudioFiles.localMaster(preview).getFileName()), master);
+		return preview;
+	}
+
+	void compose(UUID id, List<Shot> shots, boolean score, Path ownMusic, EditorResolution requested, Publish publish)
 			throws IOException, InterruptedException {
 		var target = files.video(id);
 		var work = Files.createTempDirectory(target.getParent(), "compose-");
@@ -149,15 +184,22 @@ class LocalMovie {
 			}
 			var original = files.originalFootage(id);
 			boolean replace = Files.isRegularFile(original);
+			var grid = requested;
+			if (replace && Files.isRegularFile(files.originalMaster(id))) {
+				original = files.originalMaster(id);
+				grid = EditorResolution.FHD;
+			}
 			Path music = ownMusic;
 			if (!replace && score && music == null) {
 				music = work.resolve("score.m4a");
 				resource("score.m4a", music);
 			}
-			StudioFiles.run(work, replace ? replaceShots(shots, original) : arguments(shots, music), 100);
+			StudioFiles.run(work, replace ? replaceShots(shots, original, grid) : arguments(shots, music, grid),
+					grid == EditorResolution.HD ? 100 : 180);
 			Path staged = work.resolve("ready.mp4");
-			StudioFiles.validatePicture(work, staged);
+			StudioFiles.validatePicture(work, staged, grid);
 			StudioFiles.validateEditorClock(work, staged);
+			if (grid == EditorResolution.FHD) staged = preview(work, staged, target);
 			publish.accept(staged, target);
 		} finally {
 			StudioFiles.clear(work);

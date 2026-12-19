@@ -94,6 +94,7 @@ class LocalRenditions {
 		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
 			@Override public void afterCommit() {
 				try { Files.deleteIfExists(files.originalFootage(id)); } catch (IOException ignored) {}
+				try { Files.deleteIfExists(files.originalMaster(id)); } catch (IOException ignored) {}
 			}
 		});
 	}

@@ -45,12 +45,24 @@ class StudioFiles {
 		return video(id).resolveSibling(".motion-source.mp4");
 	}
 
+	Path originalMaster(UUID id) {
+		return video(id).resolveSibling(".motion-source-fhd.mp4");
+	}
+
+	// A different preview, including a later version, must never pick up the old master.
+	static Path localMaster(Path preview) throws IOException {
+		return preview.resolveSibling("local-fhd-" + fingerprint(preview) + ".mp4");
+	}
+
 	void stageRendition(Studio.Job job, UUID id, UUID render) throws IOException {
 		copyStoryboard(job, id);
 		if (job.status() == Studio.Status.COMPLETE) {
 			var original = video(job.id(), render);
 			if (!Files.isRegularFile(original, java.nio.file.LinkOption.NOFOLLOW_LINKS)) throw new IOException("Missing original");
 			Files.copy(original, originalFootage(id), java.nio.file.LinkOption.NOFOLLOW_LINKS);
+			var master = localMaster(original);
+			if (Files.isRegularFile(master, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+				Files.createLink(originalMaster(id), master);
 		}
 	}
 
@@ -624,13 +636,17 @@ class StudioFiles {
 		var original = video(flow, version.legacy() ? null : version.id());
 		boolean hd = resolution == EditorResolution.HD;
 		if (hd && !StudioTimeline.needsRender(edit) && burn.isEmpty()) return original;
-		var clean = cleanEditorSource(flow, version, original);
-		var source = clean == null ? original : clean;
+		var master = hd ? null : localMaster(original);
+		boolean full = master != null && Files.isRegularFile(master, java.nio.file.LinkOption.NOFOLLOW_LINKS);
+		if (full && !StudioTimeline.needsRender(edit) && burn.isEmpty()) return master;
+		var clean = full ? null : cleanEditorSource(flow, version, original);
+		var source = full ? master : clean == null ? original : clean;
+		var input = full ? EditorResolution.FHD : EditorResolution.HD;
 		var ranges = StudioTimeline.needsRender(edit.clips()) ? StudioPictureGraph.ranges(edit.clips()) : List.<StudioPictureGraph.Range>of();
 		boolean reorderSound = version.script().hasSourceSound() && !StudioTimeline.isSourceOrder(edit.clips());
 		var spans = clean == null ? List.<StudioTimeline.SourceSpan>of()
 				: StudioTimeline.sourceSpans(edit.clips(), StudioTimeline.sourceCuts(version));
-		var format = hd ? "composite-v2" : "composite-fhd-v1";
+		var format = hd ? "composite-v2" : full ? "master-fhd-v1" : "composite-fhd-v1";
 		var id = Studio.digest((format + "\n" + fingerprint(source) + "\n" + ranges + "\n" + reorderSound
 				+ "\n" + edit.visuals() + "\n" + (clean == null ? "" : version.script()) + "\n" + spans
 				+ "\n" + StudioTimeline.captions(burn)).getBytes(StandardCharsets.UTF_8));
@@ -638,8 +654,8 @@ class StudioFiles {
 		if (Files.isRegularFile(output)) return output;
 		if (ranges.size() > StudioPictureGraph.MAX_INPUT_RANGES) {
 			// Batching bounds memory on a heavily split timeline.
-			source = renderManyRanges(flow, source, edit.clips(), ranges, reorderSound);
-			if (hd && clean == null && edit.visuals().isEmpty() && burn.isEmpty()) return source;
+			source = renderManyRanges(flow, source, edit.clips(), ranges, reorderSound, input);
+			if (input == resolution && clean == null && edit.visuals().isEmpty() && burn.isEmpty()) return source;
 			ranges = List.of();
 			reorderSound = false;
 		}
@@ -651,7 +667,7 @@ class StudioFiles {
 			var text = titles == null ? "" : titles.filters().substring(1);
 			if (!burn.isEmpty()) text += (text.isEmpty() ? "" : ",") + TravelVideoTitles.subtitles(work, font, burn, resolution);
 			var args = StudioPictureGraph.command(source, ranges, reorderSound ? edit.clips() : List.of(),
-					edit.visuals(), assets, asset -> editorVisual(flow, asset), text, titles == null ? null : titles.metadata(), resolution);
+					edit.visuals(), assets, asset -> editorVisual(flow, asset), text, titles == null ? null : titles.metadata(), resolution, input);
 			run(work, args, hd ? 115 : 170);
 			var staged = work.resolve("composite.mp4");
 			validatePicture(work, staged, resolution);
@@ -677,8 +693,9 @@ class StudioFiles {
 	}
 
 	private Path renderManyRanges(UUID flow, Path source, List<StudioTimeline.Clip> clips, List<StudioPictureGraph.Range> ranges,
-			boolean sourceSound) throws IOException, InterruptedException {
+			boolean sourceSound, EditorResolution input) throws IOException, InterruptedException {
 		var kind = sourceSound ? "batch-location-v1" : "batch-v1";
+		if (input == EditorResolution.FHD) kind += "-master";
 		var id = Studio.digest((kind + "\n" + fingerprint(source) + "\n" + ranges).getBytes(StandardCharsets.UTF_8));
 		var output = editorPicture(flow, id);
 		if (Files.isRegularFile(output)) return output;
@@ -689,7 +706,7 @@ class StudioFiles {
 			for (int offset = 0; offset < ranges.size(); offset += StudioPictureGraph.MAX_INPUT_RANGES) {
 				var batch = ranges.subList(offset, Math.min(offset + StudioPictureGraph.MAX_INPUT_RANGES, ranges.size()));
 				var part = "part-" + index++ + ".mp4";
-				run(work, StudioPictureGraph.partial(source, batch, part), 60);
+				run(work, StudioPictureGraph.partial(source, batch, part, input), input == EditorResolution.HD ? 60 : 120);
 				list.append("file '").append(part).append("'\n")
 						.append("duration ").append(StudioPictureGraph.duration(batch) / (double) StudioAudio.FRAMES_PER_SECOND).append('\n');
 			}
@@ -705,7 +722,7 @@ class StudioFiles {
 			}
 			join.addAll(List.of("-map_metadata", "1", "-video_track_timescale", "12288", "-movflags", "+faststart", staged.toString()));
 			run(work, join, 30);
-			validatePicture(work, staged);
+			validatePicture(work, staged, input);
 			validateEditorClock(work, staged);
 			Files.move(staged, output, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
 			return output;
