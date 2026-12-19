@@ -1,5 +1,6 @@
 """Offline tests. Never touch the workspace models or connect to a download host."""
 import hashlib
+import http.client
 import io
 import json
 import tarfile
@@ -161,6 +162,25 @@ class InstallTests(unittest.TestCase):
         with self.assertRaisesRegex(InstallError, "SHORT"):
             self.install()
         self.assertFalse(list(self.root.iterdir()))
+
+    def test_free_space_must_cover_the_remaining_bundle_during_each_transfer(self):
+        def partial_space(url):
+            # The first file fits, but the other file no longer does.
+            self.volume = Volume("E:", RESERVE + len(self.data["a"]), 40 * GIB)
+            return Response(self.data[url])
+        self.fetch.side_effect = partial_space
+        with self.assertRaisesRegex(InstallError, "SHORT"):
+            self.install()
+        self.fetch.assert_called_once_with("a")
+        self.assertFalse(list(self.root.iterdir()))
+
+    def test_incomplete_http_transfers_are_retried_without_publishing_partial_files(self):
+        self.patch("transfer.time.sleep")
+        self.fetch.side_effect = [
+            Response(b"fir"), http.client.IncompleteRead(b"x"), Response(self.data["a"]), Response(self.data["b"])]
+        self.install()
+        self.assertEqual(self.fetch.call_count, 4)
+        self.assertEqual({p.name: p.read_bytes() for p in self.root.iterdir()}, self.data)
 
     def test_do_not_replace_corrupt_links_or_another_process_output(self):
         path = self.root / "b"

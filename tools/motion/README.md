@@ -16,6 +16,8 @@
 
 ## 새 PC에 설치
 
+로컬 작업실에 실행기와 ComfyUI, ComfyUI-GGUF를 연결하고 [모델 설치기](../model_store/README.md)를 활성화하면 **내 PC AI 모델 → 모델 설치 및 저장공간 → AI 동작 생성**에서 Wan 모델을 설치할 수 있다. 디스크 여유 공간을 확인하고 필요한 파일만 내려받는다. 이미 설치된 공통 파일은 다른 모델에서도 재사용한다. 아래 명령으로도 설치할 수 있다.
+
 현재 검증한 환경은 Python 3.11, NVIDIA CUDA용 PyTorch 2.6, ComfyUI 0.3.60과 호환되는 ComfyUI-GGUF, PyAV, psutil, NumPy와 Pillow다. 해당 패키지와 ComfyUI 실행 의존성이 설치된 Python을 사용한다. 기본 FFmpeg와 ffprobe는 로컬 Hype 서버에서 실행할 수 있어야 한다. ComfyUI HTTP 서버를 켤 필요가 없다.
 
 아래 명령은 백엔드 폴더에서 실행한다. 첫 명령은 필요한 용량만 보여 준다. `--install`을 붙여야 공개 모델을 내려받는다. 기존 파일은 검증 후 사용하고, 파일이 다르면 덮어쓰지 않고 멈춘다. 기존 모델 루트를 읽기 전용으로 더하려면 `--reuse "/path/to/other/models"`를 추가한다.

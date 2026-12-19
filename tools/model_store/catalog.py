@@ -62,6 +62,15 @@ class Library:
                 return path
         return None
 
+    def scratch(self, job, found):
+        if job.kind == "file":
+            return 0
+        # The raw archive or embedded ONNX graph coexists with its outputs.
+        # The splitter always creates both parts, even when one is installed.
+        if job.kind == "graph":
+            return job.size + sum(self.sizes[k][0] for k in (GRAPH, GRAPH + "_data") if k in found)
+        return job.size
+
     def plan(self, name):
         keys = sorted(set(self.groups[name]))
         missing, found = [], {}
@@ -80,16 +89,8 @@ class Library:
         for key in missing:
             jobs.setdefault(self.downloads[key], []).append(key)
         extra = sum(self.sizes[key][0] for key in missing)
-        # Verified outputs remain staged on the destination volume. Count the compressed
-        # runtime or unsplit ONNX source while it coexists with the staged outputs.
-        scratch = 0
-        for job in jobs:
-            if job.kind != "file":
-                temporary = job.size
-                if job.kind == "graph":
-                    temporary += sum(self.sizes[k][0] for k in (GRAPH, GRAPH + "_data") if k in found)
-                scratch = max(scratch, temporary)
-        peak = extra + scratch
+        # Only one temporary source is present alongside all the staged outputs.
+        peak = extra + max((self.scratch(job, found) for job in jobs), default=0)
         if not problem:
             if not missing:
                 problem = "INSTALLED"

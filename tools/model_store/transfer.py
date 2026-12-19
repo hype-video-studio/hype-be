@@ -1,6 +1,7 @@
 """Only stage pinned, size-limited downloads. No user-provided URL or archive path is accepted."""
 import errno
 import hashlib
+import http.client
 import json
 import os
 import tarfile
@@ -92,9 +93,10 @@ class Installer:
         if sha.hexdigest() != digest:
             raise InstallError("DAMAGED")
 
-    def download(self, job, path):
+    def download(self, job, path, required):
         for attempt in range(3):
             self.progress("DOWNLOADING")
+            self.space(required)
             sha = hashlib.sha256()
             count = 0
             suffix = "?download=true" if attempt == 1 else ""
@@ -108,18 +110,20 @@ class Installer:
                             if count + len(data) > job.size:
                                 raise InstallError("DAMAGED")
                             if count % (32 * BLOCK) == 0:
-                                self.space(job.size - count)
+                                self.space(required - count)
                             stream.write(data)
                             sha.update(data)
                             count += len(data)
                             self.progress("DOWNLOADING", count)
-                if count != job.size or sha.hexdigest() != job.digest:
+                if count < job.size:
+                    raise http.client.IncompleteRead(b"", job.size - count)
+                if sha.hexdigest() != job.digest:
                     raise InstallError("DAMAGED")
                 self.sent += count
                 return
-            except OSError as error:
+            except (OSError, http.client.HTTPException) as error:
                 # Disk write failures must not trigger another multi-GB download.
-                if isinstance(error, (PermissionError, FileNotFoundError)) or error.errno in (
+                if isinstance(error, (PermissionError, FileNotFoundError)) or getattr(error, "errno", None) in (
                         errno.EIO, errno.ENOSPC, errno.EROFS, errno.EDQUOT):
                     raise
                 path.unlink(missing_ok=True)
@@ -206,12 +210,18 @@ class Installer:
             with tempfile.TemporaryDirectory(prefix=".hype-stage-", dir=self.root) as temp:
                 work = Path(temp)
                 staged = {}
+                remaining = plan["extra"]
+                scratch = {job: self.library.scratch(job, found) for job in jobs}
                 for job, keys in jobs.items():
                     self.check()
                     raw = work / "download.part"
-                    self.download(job, raw)
+                    # Recheck the entire unfinished bundle, including temporary files.
+                    # A concurrent export may have consumed space since confirmation.
+                    self.download(job, raw, remaining + max(scratch.values()))
                     files = {key: work / str(i) for i, key in enumerate(keys, start=len(staged))}
                     self.expand(job, raw, files)
                     staged.update(files)
+                    remaining -= sum(self.library.sizes[key][0] for key in keys)
+                    del scratch[job]
                 self.space(0)
                 self.publish(staged)
