@@ -32,8 +32,10 @@ SAMPLING = {
     "CINEMA": (480, 848, 81, 4),
     "STAGED": (480, 848, 65, 4),
     "STAGED_HD": (720, 1280, 29, 4),
+    "STAGED_HD_45": (720, 1280, 45, 4),
 }
-STAGED_PROFILES = ("STAGED", "STAGED_HD")
+HD_PROFILES = ("STAGED_HD", "STAGED_HD_45")
+STAGED_PROFILES = ("STAGED", *HD_PROFILES)
 
 
 def send(**fields):
@@ -182,7 +184,7 @@ def profile(comfy, roots):
         elif staged and staged.room(info):
             options.append("STAGED")
         if staged and staged.room(info):
-            options.append("STAGED_HD")
+            options.extend(HD_PROFILES)
         if not options:
             problem = "BUSY" if staged else "HARDWARE"
     return dict(info, profiles=options, installedProfiles=installed, problem=problem)
@@ -438,7 +440,7 @@ def sample(components, profile_id, request, *, stage=None, previous=None, check=
 
     def condition():
         vae = nodes.VAELoader().load_vae(VAE)[0]
-        if profile_id == "STAGED_HD":
+        if profile_id in HD_PROFILES:
             vae = TiledReference(vae)
         method = i2v if cinema else inpaint
         result = method.execute(positive, negative, vae, width, height, count, 1,
@@ -542,7 +544,7 @@ def enhance(data):
         raise ValueError("Invalid motion area")
     if type(size) is not int or not 0 <= size <= 8_000_000:
         raise ValueError("Invalid reference")
-    if not 1024 <= length <= 50_000_000 or not 1 <= seconds <= 30 or frames not in (29, 49, 65, 81):
+    if not 1024 <= length <= 50_000_000 or not 1 <= seconds <= 30 or frames not in (29, 45, 49, 65, 81):
         raise ValueError("Invalid shot")
     runner = staged_runner()
     clip = runner.read_exact(sys.stdin.buffer, length)

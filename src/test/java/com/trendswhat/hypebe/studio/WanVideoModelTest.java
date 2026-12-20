@@ -79,6 +79,18 @@ class WanVideoModelTest {
 		assertEquals("shot-4.mp4", args.getLast());
 	}
 
+	@Test void longerHdTakeUsesTheSameTimelineWithoutDuplicatingTheLastStep() {
+		var json = new ObjectMapper();
+		var state = Machine.fromProbe(json, json.readTree("""
+				{"profiles":["STAGED_HD","STAGED_HD_45"]}
+				"""));
+		assertEquals(List.of(Profile.STAGED_HD, Profile.STAGED_HD_45), state.profiles());
+		assertEquals(45, Profile.STAGED_HD_45.frames);
+		var args = WanVideoJobs.timing(Profile.STAGED_HD_45.frames, 3, 0);
+		assertTrue(args.get(args.indexOf("-vf") + 1).contains("setpts=N*3/(44*TB)"));
+		assertEquals("72", args.get(args.indexOf("-frames:v") + 1));
+	}
+
 	@Test void staleDuplicateAndUnsupportedShotsAreRejected() {
 		var photo = new Studio.Photo("urn:hype:reference:UPLOAD:1", null, "photo", "private");
 		var card = new Studio.Photo("urn:hype:card:2", null, "card", "generated");

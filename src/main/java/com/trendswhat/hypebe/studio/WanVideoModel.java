@@ -36,7 +36,7 @@ class WanVideoModel implements Model<WanVideoModel.Request, WanVideoModel.Respon
 
 	enum Profile {
 		COMPACT(49, "Wan 2.1"), DETAIL(65, "Wan 2.1"), CINEMA(81, "Wan 2.2"), STAGED(65, "Wan 2.2"),
-		STAGED_HD(29, "Wan 2.2 · 720p");
+		STAGED_HD(29, "Wan 2.2 · 720p"), STAGED_HD_45(45, "Wan 2.2 · 720p 45장");
 		final int frames;
 		final String model;
 		Profile(int frames, String model) {
@@ -151,8 +151,11 @@ class WanVideoModel implements Model<WanVideoModel.Request, WanVideoModel.Respon
 				request.getOptions().seed(), request.getInstructions().prompt(), request.getInstructions().image());
 		var engine = new ProcessBuilder(cfg.binary(), "-I", "-B", "-u", cfg.script()).directory(Path.of(cfg.work()).toFile())
 				.redirectError(ProcessBuilder.Redirect.DISCARD).start();
+		// The 45-frame 720p pass took 27 minutes on an 8 GB RTX 2080 before
+		// allowing for thermal pauses. Other stages keep their original limit.
+		long timeoutSeconds = probe ? 12 : (data instanceof Input input && input.profile() == Profile.STAGED_HD_45 ? 2700 : 1800);
 		var timeout = Thread.ofVirtual().start(() -> {
-			long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(probe ? 12 : 1800);
+			long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
 			try {
 				while (!engine.waitFor(250, TimeUnit.MILLISECONDS)) {
 					if (System.nanoTime() > deadline || !probe && request.cancelled().get()) {

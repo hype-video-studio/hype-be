@@ -11,7 +11,7 @@ import sys
 import threading
 import time
 
-# Only the verified pointwise operation may be split on the sequence dimension.
+# Verify the exact pointwise rotation before splitting its sequence dimension.
 ROPE = "3523d230cf2f0df6328e778acdd8aadcba282d198c12440b03a6edea71912707"
 STEPS = ("TEXT", "COARSE", "REFINE", "DECODE")
 LIMIT = 96 * 1024 * 1024
@@ -96,11 +96,31 @@ def pace(torch, device):
     return check
 
 
-def limit_memory(check):
+def shorter_queries(reference, check, window=8192):
+    """Keep the complete key/value context for every self-attention query."""
+    def attend(q, k, v, *args, **options):
+        # Preserve the backend's behavior for cross-attention, masks, alternate
+        # tensor layouts, and any unfamiliar call signature.
+        if (q.ndim != 3 or q.shape != k.shape or k.shape != v.shape
+                or q.shape[1] <= window or args
+                or set(options) - {"heads", "transformer_options"}):
+            return reference(q, k, v, *args, **options)
+        result = q.new_empty(q.shape)
+        for start in range(0, q.shape[1], window):
+            check()
+            rows = slice(start, start + window)
+            result[:, rows] = reference(q[:, rows], k, v, **options)
+        return result
+    return attend
+
+
+def limit_memory(check, long_hd=False):
     import comfy.ldm.wan.model as wan
     if signature(inspect.getsource(wan.apply_rope1)) != ROPE:
         raise RuntimeError("Unsupported Wan operation")
     wan.apply_rope1 = chunked(wan.apply_rope1)
+    if long_hd:
+        wan.optimized_attention = shorter_queries(wan.optimized_attention, check)
 
     def paced(forward):
         def call(self, *args, **kwargs):
@@ -172,7 +192,7 @@ def worker(runner):
     torch = core[0]
     check = pace(torch, device)
     if stage in ("COARSE", "REFINE"):
-        limit_memory(check)
+        limit_memory(check, long_hd=data["profile"] == "STAGED_HD_45")
     previous = [torch.load(io.BytesIO(blob), map_location="cpu", weights_only=True) for blob in blobs]
     result = runner.sample(core, data["profile"], data, stage=stage, previous=previous, check=check)
     blob = result[1] if stage == "DECODE" else serialize(torch, result)

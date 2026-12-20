@@ -8,6 +8,11 @@ from unittest.mock import Mock, patch
 import staged_wan as stages
 import wan
 
+try:
+    import numpy as np
+except ImportError:
+    np = None
+
 READY = dict(index=0, memory=8192, ram=16000, free=6300, available=6600, load=4, commit=9500)
 
 
@@ -33,12 +38,12 @@ class StagedTests(unittest.TestCase):
         vae.encode.assert_not_called()
 
     def test_reuses_complete_cinema_bundle_in_a_compatible_installation(self):
-        self.assertEqual(self.probe()["profiles"], ["COMPACT", "STAGED", "STAGED_HD"])
-        self.assertEqual(self.probe(missing=[wan.CLIP])["profiles"], ["STAGED", "STAGED_HD"])
+        self.assertEqual(self.probe()["profiles"], ["COMPACT", "STAGED", "STAGED_HD", "STAGED_HD_45"])
+        self.assertEqual(self.probe(missing=[wan.CLIP])["profiles"], ["STAGED", "STAGED_HD", "STAGED_HD_45"])
         self.assertEqual(self.probe(missing=[wan.LORA.format("low")])["profiles"], ["COMPACT"])
         self.assertNotIn("STAGED", self.probe(supported=False)["installedProfiles"])
         self.assertEqual(self.probe(memory=24000, free=18600, ram=32000, available=17450, commit=24600)
-                         ["profiles"], ["COMPACT", "DETAIL", "CINEMA", "STAGED_HD"])
+                         ["profiles"], ["COMPACT", "DETAIL", "CINEMA", "STAGED_HD", "STAGED_HD_45"])
 
     def test_short_hd_reuses_weights_and_fits_a_similar_pixel_budget(self):
         width, height, frames, steps = wan.SAMPLING["STAGED_HD"]
@@ -49,12 +54,41 @@ class StagedTests(unittest.TestCase):
         self.assertNotIn("STAGED_HD", self.probe(free=5999)["profiles"])
         self.assertIn("STAGED_HD", self.probe(load=50)["installedProfiles"])
 
+    def test_45_frame_profile_is_only_offered_when_staging_is_available(self):
+        self.assertEqual(wan.SAMPLING["STAGED_HD_45"], (720, 1280, 45, 4))
+        self.assertNotIn("STAGED_HD_45", self.probe(supported=False)["installedProfiles"])
+        self.assertNotIn("STAGED_HD_45", self.probe(commit=8999)["profiles"])
+        self.assertIn("STAGED_HD_45", self.probe(load=75)["installedProfiles"])
+
+    @unittest.skipIf(np is None, "Uses the local video runner's NumPy")
+    def test_query_slices_keep_the_entire_key_value_context(self):
+        class Matrix(np.ndarray):
+            def new_empty(self, shape):
+                return np.empty(shape, dtype=self.dtype)
+
+        def full(q, k, v, **options):
+            logits = q @ k.transpose(0, 2, 1)
+            weights = np.exp(logits - logits.max(axis=2, keepdims=True))
+            return weights / weights.sum(axis=2, keepdims=True) @ v
+
+        rng = np.random.default_rng(14032)
+        q, k, v = [rng.normal(size=(2, 133, 32)).view(Matrix) for _ in range(3)]
+        check = Mock()
+        attend = stages.shorter_queries(full, check, window=22)
+        np.testing.assert_allclose(attend(q, k, v, heads=1), full(q, k, v), atol=1e-10)
+        self.assertEqual(check.call_count, 7)
+        check.reset_mock()
+        for a, b, c, kw in ((q, k, v, {"mask": object()}), (q, k[:, :18], v[:, :18], {}),
+                             (q[:, :22], k[:, :22], v[:, :22], {})):
+            np.testing.assert_allclose(attend(a, b, c, **kw), full(a, b, c))
+        check.assert_not_called()
+
     def test_headroom_does_not_change_what_is_installed(self):
         for key, limit in [("load", -1), ("load", 50), ("free", 5999), ("available", 5999), ("commit", 8999)]:
             state = self.probe(missing=[wan.SMALL], **{key: limit})
             self.assertEqual(state["profiles"], [])
             self.assertEqual(state["problem"], "BUSY")
-            self.assertEqual(state["installedProfiles"], ["CINEMA", "STAGED", "STAGED_HD"])
+            self.assertEqual(state["installedProfiles"], ["CINEMA", "STAGED", "STAGED_HD", "STAGED_HD_45"])
         self.assertEqual(self.probe(available=5450)["profiles"], ["COMPACT"])
 
     def test_workers_receive_only_the_inputs_for_their_stage(self):
