@@ -29,12 +29,13 @@ public class TravelDestinations {
 	// A city alone is enough. In a sentence, require a landmark or a destination-related context
 	// so homonyms such as 자동차 경주 and 스포츠 경기 do not generate a trip.
 	private static final Pattern TRAVEL = Pattern.compile(
-			"여행|관광|홍보|명소|가볼\\s*만|나들이|산책|둘레길|투어|코스|탐방|축제|기행|방문|구경|여정|드라이브|"
+			"여행|관광|명소|가볼\\s*만|나들이|산책|둘레길|투어|코스|탐방|축제|기행|방문|구경|여정|드라이브|"
+			+ "캠핑|글램핑|서핑|등산|하이킹|트레킹|떠나|가고\\s*싶|\\d{1,2}박\\s*\\d{1,2}일|\\d{1,2}일\\s*일정|"
 			+ "당일치기|풍경|경치|전경|야경|노을|일출|일몰|일출봉|바다|바닷|해안|해변|해수욕|파도|갈대밭|"
-			+ "단풍|벚꽃|골목|거리|마을|유적|문화재|사찰|한옥|시장|맛집|카페|먹거리|기차|박물관|미술관|"
+			+ "단풍|벚꽃|골목|거리|마을|유적|문화재|사찰|한옥|전통시장|재래시장|야시장|맛집|카페|먹거리|기차|박물관|미술관|"
 			+ "궁궐|공원|정원|수목원|자연|둘러|걷는|걸어|풍광|핫플|여름휴가|여행지|도심|도시|해돋이|해넘이");
 	private static final Pattern SIMPLE = Pattern.compile(
-			"(?:\\s|\\p{P}|\\d+초|소개|홍보|영상|숏폼|릴스|쇼츠|브이로그|만들어\\s*(?:줘|주세요)|부탁해|추천|"
+			"(?:\\s|\\p{P}|\\d+초|(?:소개|홍보)(?:하는)?|시장|보내는|영상|숏폼|릴스|쇼츠|브이로그|만들어\\s*(?:줘|주세요)|부탁해|추천|"
 			+ "하루|아침|오후|저녁|밤|봄|여름|가을|겨울|감성|풍경|주말|광역시|특별시|특별자치도|시|도|군|구|비\\s*오는\\s*날|의|에서|를|을)");
 
 	Optional<Destination> resolve(String prompt) {
@@ -49,6 +50,12 @@ public class TravelDestinations {
 		String region;
 		if (!regions.isEmpty()) {
 			region = String.join(" · ", regions);
+			// A gallery city can have other named landmarks in the tourism directory.
+			// Keep the actual named stop when no bundled photo covers it.
+			if (regions.size() == 1 && matches.isEmpty() && !simpleTopic(TRAVEL.matcher(prompt).replaceAll(""), region)) {
+				matches = catalog.localHint(region).map(hint -> named(prompt, terms, hint, catalog.localCandidates(hint))).orElseGet(List::of);
+				choices.addAll(matches.stream().limit(4).toList());
+			}
 			for (int i = 0; i < 12; i++) {
 				for (String city : regions) {
 					var cityStops = gallery.all().stream().filter(p -> p.city().equals(city)).toList();
@@ -60,13 +67,22 @@ public class TravelDestinations {
 			if (hint.isEmpty()) return Optional.empty();
 			region = hint.get().area();
 			var local = catalog.localCandidates(hint.get());
-			matches = LocalPlaceNames.mentioned(prompt, local, name -> region);
+			matches = named(prompt, terms, hint.get(), local);
 			choices.addAll(matches.stream().limit(4).toList());
 			choices.addAll(local.stream().filter(place -> !choices.contains(place)).limit(12 - choices.size()).toList());
 		}
 		if (choices.size() < 3) return Optional.empty();
-		if (matches.isEmpty() && !TRAVEL.matcher(prompt).find() && regions.size() < 2
-				&& !SIMPLE.matcher(prompt.replace(region, "")).replaceAll("").isBlank()) return Optional.empty();
+		if (matches.isEmpty() && regions.size() < 2 && !simpleTopic(prompt, region) && !TRAVEL.matcher(prompt).find())
+			return Optional.empty();
 		return Optional.of(new Destination(region, List.copyOf(choices), matches.stream().limit(4).toList()));
+	}
+
+	private static boolean simpleTopic(String prompt, String region) {
+		return SIMPLE.matcher(prompt.replace(region, "")).replaceAll("").isBlank();
+	}
+
+	private List<String> named(String prompt, List<String> terms, CityPromotionCatalog.SearchHint hint, List<String> local) {
+		var matches = LocalPlaceNames.mentioned(prompt, local, name -> hint.area());
+		return matches.isEmpty() ? LocalPlaceNames.mentioned(prompt, catalog.localStreetNames(hint, terms), name -> hint.area()) : matches;
 	}
 }

@@ -25,6 +25,7 @@ final class LocalPlaceNames {
 			String stem = word.replaceFirst("(?<=..)(에서의|에서|으로|의|부터|까지|처럼|에는|와|과|로|에|를|을|은|는|도|만|강)$", "")
 					.replaceFirst("(?<=..)(여행지?|야경|산책|관광|홍보|영상|쇼츠|투어|특별자치도|특별시|광역시|시|군|구)$", "");
 			names.add(stem);
+			if (stem.equals("제주도") || stem.equals("강원도")) names.add(stem.substring(0, 2));
 		}
 		return List.copyOf(names);
 	}
@@ -65,6 +66,9 @@ final class LocalPlaceNames {
 		result.add(full);
 		if (!name.equals(full)) result.add(name);
 		if (!local.equals(name)) result.add(local);
+		if (local.endsWith("산국립공원") && local.length() >= 7) result.add(local.substring(0, local.length() - 4));
+		if ((local.endsWith("로거리") || local.endsWith("길거리")) && local.length() >= 5)
+			result.add(local.substring(0, local.length() - 2));
 		if (local.endsWith("해수욕장")) result.add(local.substring(0, local.length() - 4));
 		// 안목 on its own usually means judgement, not the beach in Gangneung.
 		if (local.endsWith("해변") && local.length() >= 4 && !local.equals("안목해변"))

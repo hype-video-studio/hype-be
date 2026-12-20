@@ -171,19 +171,53 @@ public class CityPromotionCatalog {
 	}
 
 	private Optional<SearchHint> localLandmark(List<String> words) {
-		// A landmark such as 도담삼봉 can stand alone. Only accept a unique locality.
-		var names = words.stream().filter(word -> word.length() >= 3 && word.length() <= 80).toList();
+		// A landmark such as 도담삼봉 can stand alone. A single national park
+		// may span several districts. Never infer a region across unrelated hits.
+		var names = new HashSet<String>();
+		for (var word : words) {
+			if (word.length() < 3 || word.length() > 80) continue;
+			names.add(word);
+			if (word.endsWith("산")) names.add(word + "국립공원");
+		}
 		if (names.isEmpty()) return Optional.empty();
+		record Location(String code, String province, String district, String name) {}
 		var matches = db.sql("""
-				SELECT DISTINCT region_code, SUBSTRING_INDEX(SUBSTRING_INDEX(TRIM(address), ' ', 2), ' ', -1) AS district
+				SELECT DISTINCT region_code, SUBSTRING_INDEX(TRIM(address), ' ', 1) AS province,
+				       SUBSTRING_INDEX(SUBSTRING_INDEX(TRIM(address), ' ', 2), ' ', -1) AS district,
+				       REPLACE(TRIM(SUBSTRING_INDEX(SUBSTRING_INDEX(title, ' [', 1), '(', 1)), ' ', '') AS place_name
 				FROM tourism_places WHERE image_license = 'Type1' AND address LIKE '% %'
 				  AND REPLACE(TRIM(SUBSTRING_INDEX(SUBSTRING_INDEX(title, ' [', 1), '(', 1)), ' ', '') IN (:names)
-				LIMIT 2
-				""").param("names", names).query((row, index) -> {
-					var district = row.getString("district");
-					return new SearchHint(DISTRICT_SUFFIX.matcher(district).replaceFirst(""), List.of(), row.getString("region_code"), district);
-				}).list();
-		return matches.size() == 1 ? Optional.of(matches.getFirst()) : Optional.empty();
+				""").param("names", names).query((row, index) -> new Location(row.getString("region_code"),
+						row.getString("province"), row.getString("district"), row.getString("place_name"))).list();
+		if (matches.isEmpty()) return Optional.empty();
+		var first = matches.getFirst();
+		if (first.code() == null || !matches.stream().allMatch(loc -> first.code().equals(loc.code()))) return Optional.empty();
+		if (matches.stream().allMatch(loc -> first.district().equals(loc.district()))) {
+			return Optional.of(new SearchHint(DISTRICT_SUFFIX.matcher(first.district()).replaceFirst(""), List.of(),
+					first.code(), first.district()));
+		}
+		if (first.name().endsWith("국립공원") && matches.stream().allMatch(loc -> first.name().equals(loc.name()))) {
+			return Optional.of(new SearchHint(REGION_SUFFIX.matcher(first.province()).replaceFirst(""), List.of(), first.code(), ""));
+		}
+		return Optional.empty();
+	}
+
+	// Match an explicitly requested street by name only. This does not authorize
+	// its image or add other unlicensed images to local suggestions.
+	List<String> localStreetNames(SearchHint area, List<String> words) {
+		var names = new HashSet<String>();
+		for (var word : words) {
+			if (word.length() < 3 || word.length() > 80 || !(word.endsWith("로") || word.endsWith("길"))) continue;
+			names.add(word + "거리");
+			names.add(area.area() + word + "거리");
+		}
+		if (names.isEmpty()) return List.of();
+		return db.sql("""
+				SELECT DISTINCT title FROM tourism_places WHERE region_code = :region
+				  AND (:district = '' OR SUBSTRING_INDEX(SUBSTRING_INDEX(TRIM(address), ' ', 2), ' ', -1) = :district)
+				  AND REPLACE(TRIM(title), ' ', '') IN (:names) AND CHAR_LENGTH(title) <= 80
+				""").param("region", area.code()).param("district", area.district())
+				.param("names", names).query(String.class).list();
 	}
 
 	List<String> localCandidates(SearchHint area) {

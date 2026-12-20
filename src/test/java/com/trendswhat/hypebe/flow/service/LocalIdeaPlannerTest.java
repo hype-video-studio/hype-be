@@ -16,6 +16,7 @@ class LocalIdeaPlannerTest {
 	@Test void requiresADestinationRatherThanFillingAnUnrelatedTopicWithGenericScenes() {
 		for (var topic : List.of("주말에 집에서 화분을 돌보는 조용한 아침", "비 오는 날 집에서 즐기는 따뜻한 차 한 잔",
 				"내 반려견의 하루", "서울에서 집에서 화분을 돌보는 아침", "자동차 경주", "경주마 훈련",
+				"자동차 경주 홍보 영상", "서울 주식시장 분석", "부산 부동산 시장 전망", "제주 감귤로 만드는 차",
 				"전주곡 연주", "서울우유 만들기", "부산물 처리", "모르는 경우도 있어", "안목을 높이는 방법",
 				"아무 여행 영상", "여행지 추천", "가족과 산책", "주말 여행", "가".repeat(2000))) {
 			assertThrows(TravelDestinations.Required.class, () -> planner.plan(topic), topic);
@@ -25,7 +26,9 @@ class LocalIdeaPlannerTest {
 	@Test void acceptsNamedDestinationsIncludingGalleryAliasesAndMixedThemes() {
 		for (var input : List.of("경주, 바다에서 월정교까지", "강릉 안목해변, 파도 앞 커피 한 잔", "부산 흰여울길의 오후",
 				"제주 성산일출봉의 첫 햇살", "전주 한옥마을, 처마 아래 하룻밤", "경주여행", "서울 야경",
-				"제주도", "광안리에서", "부산광역시 관광", "월정교", "해운대", "첨성대", "경복궁")) {
+				"제주도", "광안리에서", "부산광역시 관광", "월정교", "해운대", "첨성대", "경복궁",
+				"제주도에서 2박 3일", "부산에서 1박 2일", "서울 3일 일정", "경주로 떠나요", "강릉에서 보내는 하루",
+				"제주 서핑", "제주도에서 캠핑", "경주 홍보 영상")) {
 			var ideas = planner.plan(input);
 			assertEquals(3, ideas.ideas().size(), input);
 			assertTrue(ideas.ideas().stream().noneMatch(i -> i.treatment().placeholders()), input);
@@ -91,6 +94,28 @@ class LocalIdeaPlannerTest {
 		var beach = planner.plan("강릉 안목해변에서 경포대로").ideas().getFirst();
 		assertEquals(List.of("안목해변", "강릉 경포대"), beach.itinerary().subList(0, 2));
 		assertEquals("우도", planner.plan("제주 우도 여행").ideas().getFirst().itinerary().getFirst());
+	}
+
+	@Test void looksUpNamedLandmarksMissingFromAGalleryCityWithoutInventingAPhoto() {
+		var city = mock(CityPromotionCatalog.class);
+		var hint = new CityPromotionCatalog.SearchHint("경주", List.of(), "47", "경주시");
+		when(city.localHint("경주")).thenReturn(java.util.Optional.of(hint));
+		when(city.localCandidates(hint)).thenReturn(List.of("경주 황리단길", "경주 대릉원 일원"));
+		var planner = new LocalIdeaPlanner(places, new TravelDestinations(places, city));
+		for (var idea : planner.plan("경주 황리단길").ideas()) {
+			assertEquals("경주 황리단길", idea.itinerary().getFirst());
+			assertTrue(idea.treatment().choices().containsAll(idea.itinerary()));
+			assertFalse(idea.treatment().photos().containsKey("경주 황리단길"));
+			assertTrue(idea.treatment().photos().containsKey("월정교"));
+		}
+	}
+
+	@Test void recognizesParkAndStreetNamesWhenTheDirectoryUsesLongerNames() {
+		var parks = List.of("설악산국립공원", "설악산 국립공원", "설악산 권금성");
+		assertEquals(List.of("설악산국립공원"), LocalPlaceNames.mentioned("가을 설악산 등산", parks, name -> "강원"));
+		var streets = List.of("대구 동성로거리", "대구 근대골목");
+		assertEquals(List.of("대구 동성로거리"), LocalPlaceNames.mentioned("대구 동성로", streets, name -> "대구"));
+		assertTrue(LocalPlaceNames.mentioned("대구 경기 결과", streets, name -> "대구").isEmpty());
 	}
 
 	@Test void prioritizesNamedPlacesOutsideTheGalleryBeforeReducingTheChoices() {
