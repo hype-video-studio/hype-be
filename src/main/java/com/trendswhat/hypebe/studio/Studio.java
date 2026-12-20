@@ -346,11 +346,11 @@ final class Studio {
 		// Completed projects keep a copy of the original movie, including its recorded audio.
 		// Replacing a shot therefore does not need to reconstruct the other shots from their covers.
 		boolean canGenerateShots() {
-			if (script == null || selection == null || savedScript == null || renderId != null
+			if (script == null || selection == null || savedScript == null
 					|| script.cuts().isEmpty() || script.cuts().size() > MAX_CUTS || script.cuts().stream().anyMatch(c -> c.photo() == null))
 				return false;
 			if (status == Status.COMPLETE) return true;
-			return publishedRenderId == null && (scriptEditable() || canCopyStoryboard());
+			return renderId == null && publishedRenderId == null && (scriptEditable() || canCopyStoryboard());
 		}
 
 		boolean scriptEditable() {

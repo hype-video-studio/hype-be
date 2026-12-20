@@ -66,6 +66,7 @@ class WanVideoJobsTest {
 		});
 		var first = jobs.start(source, 8L, request);
 		assertNull(first.elapsedMillis());
+		assertNull(first.projectId());
 		try {
 			assertTrue(entered.await(5, TimeUnit.SECONDS));
 			assertTrue(first.shotTimes().isEmpty());
@@ -77,6 +78,8 @@ class WanVideoJobsTest {
 		} finally { release.countDown(); }
 		var result = done();
 		assertEquals("COMPLETE", result.phase());
+		assertEquals(source, result.projectId());
+		assertEquals(first.id(), result.id());
 		assertEquals(2, result.enhanced());
 		assertTrue(result.stabilizationRequested());
 		assertTrue(result.shotTimes().getFirst().stabilized());
@@ -84,6 +87,7 @@ class WanVideoJobsTest {
 		assertEquals(List.of(0, 2), result.shotTimes().stream().map(WanVideoJobs.ShotTime::index).toList());
 		long sum = result.shotTimes().stream().mapToLong(shot -> shot.generationMillis() + shot.finishingMillis()).sum();
 		assertTrue(result.elapsedMillis() >= sum);
+		when(copies.eligible(source, 8L).generationRevision()).thenReturn("newly-published");
 		assertEquals(result, jobs.start(source, 8L, request));
 		assertThrows(UnsupportedOperationException.class, () -> result.shotTimes().clear());
 	}
@@ -94,6 +98,7 @@ class WanVideoJobsTest {
 		jobs.start(source, 8L, request);
 		var result = done();
 		assertEquals("PARTIAL", result.phase());
+		assertEquals(source, result.projectId());
 		assertEquals(1, result.finished());
 		assertEquals(1, result.shotTimes().size());
 		assertTrue(result.shotTimes().getFirst().enhanced());

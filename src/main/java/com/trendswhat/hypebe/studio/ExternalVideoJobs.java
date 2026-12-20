@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -36,14 +37,19 @@ class ExternalVideoJobs {
 	}
 
 	record Status(UUID id, Phase phase, long version, int finished, String ticket, String error,
-			String model, List<Cut> cuts, int usdMillis, String approval) {}
+			String model, List<Cut> cuts, int usdMillis, String approval,
+			@JsonInclude(JsonInclude.Include.NON_NULL) UUID projectId) {}
 	record Menu(Quote quote, Status latest) {}
 	record Job(UUID id, UUID source, Snapshot snapshot, Phase phase, long version, int position,
-			String ticket, String error) {
+			String ticket, String error, UUID projectId) {
+		Job(UUID id, UUID source, Snapshot snapshot, Phase phase, long version, int position, String ticket, String error) {
+			this(id, source, snapshot, phase, version, position, ticket, error, null);
+		}
+
 		Status view() {
 			var approved = snapshot.consent();
 			return new Status(id, phase, version, position, ticket, error, approved.model().name(), snapshot.chosen(),
-					approved.usdMillis(), approved.revision());
+					approved.usdMillis(), approved.revision(), projectId);
 		}
 
 		void verify(long requested, String approval, int price, boolean confirmed) {
@@ -71,7 +77,8 @@ class ExternalVideoJobs {
 
 	private Job latest(UUID source, long owner) {
 		return db.sql("""
-				SELECT v.*, TIMESTAMPDIFF(SECOND, v.touched_at, CURRENT_TIMESTAMP(6)) > 240 AS stale
+				SELECT v.*, TIMESTAMPDIFF(SECOND, v.touched_at, CURRENT_TIMESTAMP(6)) > 240 AS stale,
+				       EXISTS (SELECT 1 FROM studio_video_version r WHERE r.flow_id = v.source_id AND r.id = v.id) AS attached
 				FROM studio_external_video v JOIN flow f ON v.source_id = f.id
 				WHERE v.source_id = ? AND f.user_id = ? AND f.deleted_at IS NULL
 				ORDER BY v.sequence_id DESC LIMIT 1
@@ -80,7 +87,8 @@ class ExternalVideoJobs {
 					if (rs.getBoolean("stale")) phase = phase.afterInterruption();
 					return new Job(UUID.fromString(rs.getString("id")), source,
 							json.readValue(rs.getString("snapshot"), Snapshot.class), phase,
-							rs.getLong("revision"), rs.getInt("position_idx"), rs.getString("ticket"), rs.getString("error_code"));
+							rs.getLong("revision"), rs.getInt("position_idx"), rs.getString("ticket"), rs.getString("error_code"),
+							phase == Phase.COMPLETE && rs.getBoolean("attached") ? source : null);
 				}).optional().orElse(null);
 	}
 
@@ -91,7 +99,7 @@ class ExternalVideoJobs {
 	}
 
 	Menu menu(UUID source, long owner) {
-		var original = projects.find(source, owner).orElseThrow(this::missing);
+		var original = renditions.source(projects.find(source, owner).orElseThrow(this::missing));
 		var previous = latest(source, owner);
 		return new Menu(quote(original, files, previous == null ? null : previous.id()),
 				previous == null ? null : previous.view());
@@ -106,7 +114,7 @@ class ExternalVideoJobs {
 				WHERE f.id = ? AND f.user_id = ? AND f.deleted_at IS NULL FOR UPDATE
 				""").params(source.toString(), owner).query(String.class).optional();
 		if (locked.isEmpty()) throw missing();
-		var original = projects.find(source, owner).orElseThrow(this::missing);
+		var original = renditions.source(projects.find(source, owner).orElseThrow(this::missing));
 		var previous = latest(source, owner);
 		if (previous != null) {
 			if (previous.snapshot().consent().equals(consent)) return previous.view();
@@ -140,12 +148,10 @@ class ExternalVideoJobs {
 	}
 
 	@Transactional(rollbackFor = IOException.class)
-	void publish(Job job, long owner, Path ready, Path target) throws IOException {
+	void publish(Job job, long owner, Path ready) throws IOException {
 		var snapshot = job.snapshot();
-		var tier = snapshot.consent().model();
-		var original = new LocalRenditions.Original(job.source(), snapshot.prompt(), snapshot.selection(), snapshot.script(), snapshot.audioUpload());
-		String label = tier.label + (job.position() < snapshot.chosen().size() ? " 일부" : "");
+		var original = new LocalRenditions.Original(job.source(), snapshot.selection(), snapshot.script(), snapshot.audioUpload());
+		renditions.publish(job.id(), owner, original, ready);
 		move(job, owner, Phase.COMPLETE, job.position(), null, null);
-		renditions.publish(job.id(), owner, original, label, ready, target);
 	}
 }

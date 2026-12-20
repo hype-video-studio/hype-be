@@ -1,11 +1,20 @@
 package com.trendswhat.hypebe.studio;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -13,7 +22,7 @@ import static org.mockito.Mockito.*;
 class LocalRenditionsTest {
 	private final StudioFiles files = mock(StudioFiles.class);
 	private final StudioRepository projects = mock(StudioRepository.class);
-	private final LocalRenditions renditions = new LocalRenditions(null, null, files, projects);
+	private final LocalRenditions renditions = new LocalRenditions(null, null, files, projects, null);
 	private final UUID flow = UUID.randomUUID();
 	private final UUID target = UUID.randomUUID();
 	private final Studio.Selection choice = new Studio.Selection(Studio.IdeaKind.kind1, "제주", "산책", Studio.AudioMode.SILENT);
@@ -24,7 +33,8 @@ class LocalRenditionsTest {
 
 	private Studio.Job complete(UUID active, UUID published) {
 		return new Studio.Job(flow, "제주", Studio.Status.COMPLETE, choice, story,
-				List.of(mock(Studio.Asset.class)), null, null, null, "script", null, "local", "{}",
+				List.of(new Studio.Asset("model", Studio.AssetStatus.READY, "asset", null, null, null, 0, 0)),
+				null, null, null, "script", null, "local", "{}",
 				active, published, List.of());
 	}
 
@@ -33,7 +43,7 @@ class LocalRenditionsTest {
 		var previous = complete(null, UUID.randomUUID());
 		assertTrue(current.canGenerateShots());
 		assertTrue(complete(null, null).canGenerateShots());
-		assertFalse(complete(UUID.randomUUID(), previous.publishedRenderId()).canGenerateShots());
+		assertTrue(complete(UUID.randomUUID(), previous.publishedRenderId()).canGenerateShots());
 		assertEquals(current.scriptRevision(), previous.scriptRevision());
 		assertNotEquals(current.generationRevision(), previous.generationRevision());
 		assertEquals(current.generationRevision(), current.view(null, null, null, true, true).generationRevision());
@@ -42,7 +52,9 @@ class LocalRenditionsTest {
 		assertThrows(ResponseStatusException.class, () -> request.verify(current));
 	}
 
-	@Test void chooseThePublishedFileIncludingOlderUnversionedMovies() throws Exception {
+	@Test void chooseThePublishedFileIncludingOlderUnversionedMovies(@TempDir Path work) throws Exception {
+		var timeline = work.resolve("timeline");
+		when(files.renditionTimeline(target)).thenReturn(timeline);
 		for (boolean legacy : List.of(true, false)) {
 			var version = UUID.randomUUID();
 			var job = complete(null, version);
@@ -50,16 +62,94 @@ class LocalRenditionsTest {
 					new Studio.Version(version, legacy, choice, story, List.of(), null, List.of())));
 			renditions.stageFiles(job, target);
 			verify(files).stageRendition(job, target, legacy ? null : version);
+			assertEquals(legacy ? "legacy" : version.toString(), Files.readString(timeline));
 		}
 	}
 
-	@Test void missingVersionsAndMismatchedInputsAreNeverSubstituted() {
+	@Test void linksPreviewMasterAndMissingInputsWithoutChangingTheOriginal(@TempDir Path storage) throws Exception {
+		var media = new StudioFiles();
+		ReflectionTestUtils.setField(media, "root", storage);
+		var initial = media.video(flow);
+		var stage = media.video(target);
+		Files.createDirectories(initial.getParent());
+		Files.createDirectories(stage.getParent());
+		Files.writeString(initial, "preview");
+		Files.writeString(StudioFiles.localMaster(initial), "baseline master");
+		// Identical preview bytes can correspond to different full-resolution renders.
+		var ready = Files.writeString(stage.resolveSibling("ready.mp4"), "preview");
+		Files.writeString(stage.resolveSibling(StudioFiles.localMaster(ready).getFileName()), "derived master");
+		Files.writeString(media.photo(target, 0, photo), "photo");
+		String upload = UUID.randomUUID().toString();
+		Files.writeString(media.audio(target, upload), "upload");
+
+		var linked = new ArrayList<Path>();
+		media.linkRendition(flow, target, ready, story, upload, linked);
+		var version = media.video(flow, target);
+		assertTrue(Files.isSameFile(ready, version));
+		assertEquals("baseline master", Files.readString(StudioFiles.localMaster(initial)));
+		assertEquals("derived master", Files.readString(StudioFiles.localMaster(version)));
+		assertEquals("photo", Files.readString(media.photo(flow, 0, photo)));
+		assertEquals("upload", Files.readString(media.audio(flow, upload)));
+		assertEquals(4, linked.size());
+
+		StudioFiles.clear(stage.getParent());
+		assertEquals("preview", Files.readString(version));
+		assertEquals("preview", Files.readString(initial));
+		assertEquals("derived master", Files.readString(StudioFiles.localMaster(version)));
+	}
+
+	@Test void retainsTheLegacyDefaultAndRollsBackOnlyNewFiles(@TempDir Path storage) throws Exception {
+		var db = mock(JdbcClient.class);
+		var sql = mock(JdbcClient.StatementSpec.class, RETURNS_SELF);
+		@SuppressWarnings("unchecked")
+		JdbcClient.MappedQuerySpec<String> locked = mock(JdbcClient.MappedQuerySpec.class);
+		when(db.sql(anyString())).thenReturn(sql);
+		when(sql.query(String.class)).thenReturn(locked);
+		when(locked.optional()).thenReturn(Optional.of(flow.toString()));
+		var media = new StudioFiles();
+		ReflectionTestUtils.setField(media, "root", storage);
+		var initial = media.video(flow);
+		var stage = media.video(target);
+		Files.createDirectories(initial.getParent());
+		Files.createDirectories(stage.getParent());
+		Files.writeString(initial, "initial");
+		var ready = Files.writeString(stage.resolveSibling("ready.mp4"), "ready");
+		Files.writeString(media.photo(target, 0, photo), "photo");
+		Files.writeString(media.renditionTimeline(target), "legacy");
+		var timelines = mock(StudioTimelineRepository.class);
+		var job = complete(null, null);
+		when(projects.find(flow, 42L)).thenReturn(Optional.of(job));
+		var service = new LocalRenditions(db, JsonMapper.builder().build(), media, projects, timelines);
+
+		TransactionSynchronizationManager.initSynchronization();
+		try {
+			service.publish(target, 42L, new LocalRenditions.Original(job), ready);
+			verify(sql).param("legacy", true);
+			verify(sql).param("legacy", false);
+			verify(db, never()).sql(contains("SET status = 'COMPLETE'"));
+			verify(timelines).snapshot(flow, "legacy", target);
+			assertEquals("initial", Files.readString(initial));
+			assertEquals("ready", Files.readString(media.video(flow, target)));
+			for (var synchronization : TransactionSynchronizationManager.getSynchronizations())
+				synchronization.afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK);
+			assertFalse(Files.exists(media.video(flow, target)));
+			assertTrue(Files.isRegularFile(ready));
+			assertEquals("initial", Files.readString(initial));
+		} finally {
+			TransactionSynchronizationManager.clearSynchronization();
+		}
+	}
+
+	@Test void useThePublishedSnapshotEvenIfTheLastAttemptUsedDifferentInputs() {
 		var version = UUID.randomUUID();
 		var job = complete(null, version);
-		assertThrows(ResponseStatusException.class, () -> renditions.stageFiles(job, target));
+		assertThrows(ResponseStatusException.class, () -> renditions.source(job));
 		when(projects.findVersion(flow, version)).thenReturn(Optional.of(
 				new Studio.Version(version, false, choice, story, List.of(), "changed", List.of())));
-		assertThrows(ResponseStatusException.class, () -> renditions.stageFiles(job, target));
+		var source = renditions.source(job);
+		assertEquals("changed", source.audioUpload());
+		assertEquals(List.of(), source.assets());
+		assertEquals(job.generationRevision(), source.generationRevision());
 		verifyNoInteractions(files);
 	}
 }

@@ -188,15 +188,12 @@ class ExternalVideoService {
 			var music = snapshot.audioUpload() == null ? null : files.audio(job.id(), snapshot.audioUpload());
 			try {
 				movie.compose(job.id(), shots, music, snapshot.consent().model().grid,
-						(ready, target) -> jobs.publish(active, owner, ready, target));
+						(ready, target) -> jobs.publish(active, owner, ready));
 			} catch (IOException | InterruptedException | RuntimeException failed) {
 				if (failed instanceof InterruptedException) Thread.currentThread().interrupt();
 				return jobs.move(active, owner, Phase.ASSEMBLE, job.position(), null, "RENDER_FAILED").view();
 			}
-			for (var cut : snapshot.chosen()) {
-				try { Files.deleteIfExists(clip(job, cut.index())); } catch (IOException ignored) {}
-				try { Files.deleteIfExists(incoming(job, cut.index())); } catch (IOException ignored) {}
-			}
+			clearStaging(active);
 			return jobs.load(job.source(), job.id(), owner).view();
 		} finally { slots.release(); }
 	}

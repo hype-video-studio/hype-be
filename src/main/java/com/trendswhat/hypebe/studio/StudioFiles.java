@@ -72,7 +72,9 @@ class StudioFiles {
 
 	// A different preview, including a later version, must never pick up the old master.
 	static Path localMaster(Path preview) throws IOException {
-		return preview.resolveSibling("local-fhd-" + fingerprint(preview) + ".mp4");
+		String name = preview.getFileName().toString();
+		String version = name.matches("video-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\\.mp4") ? name.substring(6, 42) + "-" : "";
+		return preview.resolveSibling("local-fhd-" + version + fingerprint(preview) + ".mp4");
 	}
 
 	void stageRendition(Studio.Job job, UUID id, UUID render) throws IOException {
@@ -85,6 +87,38 @@ class StudioFiles {
 			if (Files.isRegularFile(master, java.nio.file.LinkOption.NOFOLLOW_LINKS))
 				Files.createLink(originalMaster(id), master);
 		}
+	}
+
+	Path renditionTimeline(UUID id) {
+		return video(id).resolveSibling(".rendition-timeline");
+	}
+
+	void linkRendition(UUID flow, UUID id, Path ready, Studio.Script script, String upload, List<Path> linked)
+			throws IOException {
+		for (var cut : script.cuts()) {
+			linkRenditionAsset(cachedPhoto(id, cut.photo()), cachedPhoto(flow, cut.photo()), linked);
+		}
+		if (upload != null) linkRenditionAsset(audio(id, upload), audio(flow, upload), linked);
+
+		var target = video(flow, id);
+		var masterName = localMaster(ready).getFileName();
+		var master = video(id).resolveSibling(masterName);
+		Files.createLink(target, ready);
+		linked.add(target);
+		if (Files.isRegularFile(master, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+			linkRenditionAsset(master, localMaster(target), linked);
+	}
+
+	private static void linkRenditionAsset(Path staged, Path target, List<Path> linked) throws IOException {
+		var noFollow = java.nio.file.LinkOption.NOFOLLOW_LINKS;
+		if (!Files.isRegularFile(staged, noFollow)) throw new IOException("Missing rendition asset");
+		if (Files.exists(target, noFollow)) {
+			if (!Files.isRegularFile(target, noFollow) || Files.mismatch(staged, target) != -1)
+				throw new IOException("Conflicting rendition asset");
+			return;
+		}
+		Files.createLink(target, staged);
+		linked.add(target);
 	}
 
 	void copyStoryboard(Studio.Job job, UUID id) throws IOException {

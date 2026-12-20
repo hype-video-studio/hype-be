@@ -12,6 +12,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import jakarta.annotation.PreDestroy;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -75,7 +76,8 @@ class WanVideoJobs {
 	}
 	record Status(UUID id, UUID requestId, WanVideoModel.Profile profile, String phase, int finished,
 			List<Integer> cuts, long started, boolean active, boolean enhancementRequested, int enhanced,
-			Long elapsedMillis, List<ShotTime> shotTimes, boolean stabilizationRequested, Integer areaTop) {}
+			Long elapsedMillis, List<ShotTime> shotTimes, boolean stabilizationRequested, Integer areaTop,
+			@JsonInclude(JsonInclude.Include.NON_NULL) UUID projectId) {}
 	private record Source(UUID id, long owner) {}
 	private static final class Task {
 		final Source source;
@@ -109,7 +111,8 @@ class WanVideoJobs {
 		Status view(boolean active) {
 			String stage = active && cancelled.get() ? "STOPPING" : phase;
 			return new Status(id, request, profile, stage, shotTimes.size(), cuts, started, active, enhancementRequested,
-					enhanced(), elapsedMillis, List.copyOf(shotTimes), stabilizationRequested, areaTop);
+					enhanced(), elapsedMillis, List.copyOf(shotTimes), stabilizationRequested, areaTop,
+					"COMPLETE".equals(stage) || "PARTIAL".equals(stage) ? source.id() : null);
 		}
 	}
 
@@ -138,12 +141,13 @@ class WanVideoJobs {
 
 	Status start(UUID source, long owner, Selection selection) {
 		var project = new Source(source, owner);
-		selection.verify(copies.eligible(source, owner));
+		var original = copies.eligible(source, owner);
 		synchronized (this) {
 			var previous = recent.get(project);
 			if (previous != null && previous.request.equals(selection.requestId())) return previous.view(previous == current);
 			if (current != null) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
 		}
+		selection.verify(original);
 		var machine = model.inspect();
 		if (!machine.profiles().contains(selection.profile()) ||
 				(Boolean.TRUE.equals(selection.enhance()) && !machine.enhancement()) ||
@@ -153,6 +157,8 @@ class WanVideoJobs {
 		}
 		Task task = new Task(project, selection);
 		synchronized (this) {
+			var previous = recent.get(project);
+			if (previous != null && previous.request.equals(selection.requestId())) return previous.view(previous == current);
 			if (current != null) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
 			current = task;
 			recent.remove(project);
@@ -317,7 +323,7 @@ class WanVideoJobs {
 			var label = task.profile.model + (ready.size() < task.cuts.size() ? " 일부" : "");
 			movie.compose(task.id, shots, audio,
 					task.enhanced() > 0 || task.areaTop != null ? EditorResolution.FHD : EditorResolution.HD,
-					(staged, target) -> copies.publish(task.id, task.source.owner(), new LocalRenditions.Original(job), label, staged, target));
+					(staged, target) -> copies.publish(task.id, task.source.owner(), new LocalRenditions.Original(job), staged));
 		} finally { slots.release(); }
 	}
 }

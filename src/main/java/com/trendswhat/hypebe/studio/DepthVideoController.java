@@ -38,7 +38,7 @@ class DepthVideoController {
 
 	record Plan(String revision, List<Scene> cuts, String csrf) {}
 	record Scene(int index, String title, int seconds, boolean upload, boolean available) {}
-	record Result(UUID id) {}
+	record Result(UUID id, UUID projectId) {}
 	record Grid(int index, byte[] map) {}
 	record Request(String revision, DepthCamera.Path path, int strength, List<Grid> grids) {
 		void verify(Studio.Job job, boolean preview) {
@@ -104,11 +104,11 @@ class DepthVideoController {
 							camera(target, job, body, grid).stream(out, (cut.endSecond() - cut.startSecond()) * 24, false);
 						}
 					});
-					copies.publish(target, owner, original, "입체 영상", ready, file);
+					copies.publish(target, owner, original, ready);
 				} else {
 					var shots = renderSome(body, job, target, work);
 					movie.compose(target, shots, audio,
-							(ready, video) -> copies.publish(target, owner, original, "입체 영상", ready, video));
+							(ready, video) -> copies.publish(target, owner, original, ready));
 				}
 			} finally { clean(work); }
 		});
@@ -130,7 +130,7 @@ class DepthVideoController {
 			var audio = job.audioUpload() == null ? null : files.audio(target, job.audioUpload());
 			var original = new LocalRenditions.Original(job);
 			movie.compose(target, shots, audio, EditorResolution.FHD,
-					(ready, video) -> copies.publish(target, owner, original, "세로 구도", ready, video));
+					(ready, video) -> copies.publish(target, owner, original, ready));
 		});
 	}
 
@@ -147,7 +147,7 @@ class DepthVideoController {
 			var job = copies.stage(id, owner, target, revision);
 			staged = true;
 			action.compose(target, job, file);
-			return new Result(target);
+			return new Result(target, id);
 		} catch (IOException error) {
 			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "Check source files", error);
 		} catch (InterruptedException error) {

@@ -3,8 +3,7 @@ package com.trendswhat.hypebe.studio;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.util.Objects;
+import java.util.ArrayList;
 import java.util.UUID;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -17,7 +16,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.ObjectMapper;
 
-/** Private staged inputs are only exposed as a project once the final movie is validated. */
+/** Publishes an isolated local render as a selectable version of its source project. */
 @Service
 @ConditionalOnProperty(name = "studio.script.provider", havingValue = "local")
 class LocalRenditions {
@@ -25,79 +24,127 @@ class LocalRenditions {
 	private final ObjectMapper json;
 	private final StudioFiles files;
 	private final StudioRepository projects;
+	private final StudioTimelineRepository timelines;
 
-	LocalRenditions(JdbcClient db, ObjectMapper json, StudioFiles files, StudioRepository projects) {
+	LocalRenditions(JdbcClient db, ObjectMapper json, StudioFiles files, StudioRepository projects,
+			StudioTimelineRepository timelines) {
 		this.db = db;
 		this.json = json;
 		this.files = files;
 		this.projects = projects;
+		this.timelines = timelines;
 	}
 
-	record Original(UUID source, String prompt, Studio.Selection selection, Studio.Script script, String audioUpload) {
-		Original(Studio.Job job) { this(job.id(), job.prompt(), job.selection(), job.script(), job.audioUpload()); }
+	record Original(UUID source, Studio.Selection selection, Studio.Script script, String audioUpload) {
+		Original(Studio.Job job) { this(job.id(), job.selection(), job.script(), job.audioUpload()); }
+	}
+
+	// The published snapshot can differ from the last worker attempt or the initial storyboard.
+	Studio.Job source(Studio.Job job) {
+		if (job.publishedRenderId() == null) return job;
+		var version = published(job);
+		return new Studio.Job(job.id(), job.prompt(), job.status(), version.selection(), version.script(), version.assets(),
+				job.errorCode(), job.leaseToken(), version.audioUpload(), job.savedScript(), job.savedAssets(),
+				job.scriptProvider(), job.savedSelection(), job.renderId(), job.publishedRenderId(), job.replacedSegments());
+	}
+
+	private Studio.Version published(Studio.Job job) {
+		return projects.findVersion(job.id(), job.publishedRenderId()).orElseThrow(LocalRenditions::conflict);
 	}
 
 	Studio.Job eligible(UUID source, long owner) {
-		var job = projects.find(source, owner).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
-		if (!job.canGenerateShots())
-			throw new ResponseStatusException(HttpStatus.CONFLICT);
+		var job = source(find(source, owner));
+		if (!job.canGenerateShots()) throw conflict();
 		return job;
 	}
 
-	@Transactional(rollbackFor = IOException.class)
-	Studio.Job stage(UUID source, long owner, UUID id, String revision) throws IOException {
+	private Studio.Job find(UUID source, long owner) {
+		return projects.find(source, owner).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+	}
+
+	private void lock(UUID source, long owner) {
 		var locked = db.sql("""
 				SELECT f.id FROM flow f JOIN flow_studio s ON f.id = s.flow_id
 				WHERE f.id = ? AND f.user_id = ? AND f.deleted_at IS NULL FOR UPDATE
 				""").params(source.toString(), owner).query(String.class).optional();
 		if (locked.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+	}
+
+	@Transactional(rollbackFor = IOException.class)
+	Studio.Job stage(UUID source, long owner, UUID id, String revision) throws IOException {
+		lock(source, owner);
 		var job = eligible(source, owner);
-		if (!job.generationRevision().equals(revision)) throw new ResponseStatusException(HttpStatus.CONFLICT);
+		if (!job.generationRevision().equals(revision)) throw conflict();
 		stageFiles(job, id);
 		return job;
 	}
 
-	// Both approval transactions lock the project first. A legacy version has its own
-	// database id but still points to video.mp4 rather than video-{id}.mp4.
+	// Both approval transactions hold the source lock. Resolve the selected preview
+	// under that lock and retain its timeline key with the staged inputs.
 	void stageFiles(Studio.Job job, UUID id) throws IOException {
-		UUID render = null;
-		if (job.publishedRenderId() != null) {
-			var version = projects.findVersion(job.id(), job.publishedRenderId())
-					.orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT));
-			if (!Objects.equals(version.script(), job.script()) || !Objects.equals(version.selection(), job.selection())
-					|| !Objects.equals(version.audioUpload(), job.audioUpload()))
-				throw new ResponseStatusException(HttpStatus.CONFLICT);
-			if (!version.legacy()) render = version.id();
-		}
+		Studio.Version base = job.publishedRenderId() == null ? null : published(job);
+		var render = base == null || base.legacy() ? null : base.id();
 		files.stageRendition(job, id, render);
+		if (job.status() == Studio.Status.COMPLETE) {
+			Files.writeString(files.renditionTimeline(id), base == null ? "legacy" : StudioTimeline.sourceKey(base));
+		}
 	}
 
 	@Transactional(rollbackFor = IOException.class)
-	void publish(UUID id, long owner, Original original, String label, Path ready, Path target) throws IOException {
-		String displayName = original.script().title();
-		String suffix = " · " + label;
-		int limit = 100 - suffix.length();
-		if (displayName.length() > limit)
-			displayName = displayName.substring(0, Character.isHighSurrogate(displayName.charAt(limit - 1)) ? limit - 1 : limit);
-		int inserted = db.sql("""
-				INSERT INTO flow (id, user_id, created_at, display_name, prompt, ideas)
-				SELECT ?, user_id, CURRENT_TIMESTAMP(6), ?, ?, ideas FROM flow
-				WHERE id = ? AND user_id = ? AND deleted_at IS NULL
-				""").params(id.toString(), displayName + suffix, original.prompt(), original.source().toString(), owner).update();
-		if (inserted != 1) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
-		// Replacing cuts in a finished movie copies its sound. A fresh render has no automatic score.
+	void publish(UUID id, long owner, Original original, Path ready) throws IOException {
+		var flow = original.source();
+		lock(flow, owner);
+		var current = find(flow, owner);
+		if (!source(current).canGenerateShots()) throw conflict();
+
+		// First promotion of a completed, unversioned movie keeps its existing path and state.
+		var selected = current.publishedRenderId();
+		boolean firstMovie = selected == null && current.status() != Studio.Status.COMPLETE;
+		if (selected == null && !firstMovie) {
+			if (!Files.isRegularFile(files.video(flow))) throw new IOException("Missing original");
+			selected = UUID.randomUUID();
+			insert(flow, selected, true, current.savedSelection(), current.savedScript(),
+					json.writeValueAsString(current.assets()), current.audioUpload());
+		}
+
 		var selection = Files.isRegularFile(files.originalFootage(id)) ? original.selection() : original.selection().withoutScore();
-		db.sql("""
-				INSERT INTO flow_studio(flow_id, status, selection, script, assets, audio_upload, script_provider, changed_at)
-				VALUES (:id, 'COMPLETE', :selection, :script, JSON_ARRAY(), :audio, 'local', CURRENT_TIMESTAMP(6))
-				""").param("id", id.toString()).param("selection", json.writeValueAsString(selection))
-				.param("script", json.writeValueAsString(original.script())).param("audio", original.audioUpload()).update();
-		Files.move(ready, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+		var linked = new ArrayList<Path>();
 		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-			@Override public void afterCommit() {
-				try { Files.deleteIfExists(files.originalFootage(id)); } catch (IOException ignored) {}
-				try { Files.deleteIfExists(files.originalMaster(id)); } catch (IOException ignored) {}
+			@Override public void afterCompletion(int status) {
+				if (status != STATUS_ROLLED_BACK) return;
+				for (var file : linked.reversed()) {
+					try { Files.deleteIfExists(file); } catch (IOException ignored) {}
+				}
 			}
 		});
+		files.linkRendition(flow, id, ready, original.script(), original.audioUpload(), linked);
+		insert(flow, id, false, json.writeValueAsString(selection), json.writeValueAsString(original.script()),
+				"[]", original.audioUpload());
+
+		var stagedTimeline = files.renditionTimeline(id);
+		if (Files.isRegularFile(stagedTimeline)) {
+			timelines.snapshot(flow, Files.readString(stagedTimeline), id);
+		}
+
+		if (firstMovie) {
+			db.sql("""
+					UPDATE flow_studio SET status = 'COMPLETE', published_render_id = ?, error_code = NULL,
+					    changed_at = CURRENT_TIMESTAMP(6)
+					WHERE flow_id = ?
+					""").params(id.toString(), flow.toString()).update();
+		} else if (current.publishedRenderId() == null) {
+			db.sql("UPDATE flow_studio SET published_render_id = ? WHERE flow_id = ?")
+					.params(selected.toString(), flow.toString()).update();
+		}
 	}
+
+	private void insert(UUID flow, UUID version, boolean legacy, String selection, String script, String assets, String upload) {
+		db.sql("""
+				INSERT INTO studio_video_version (flow_id, id, legacy, selection, script, assets, audio_upload)
+				VALUES (:flow, :id, :legacy, :selection, :script, :assets, :audio)
+				""").param("flow", flow.toString()).param("id", version.toString()).param("legacy", legacy)
+				.param("selection", selection).param("script", script).param("assets", assets).param("audio", upload).update();
+	}
+
+	private static ResponseStatusException conflict() { return new ResponseStatusException(HttpStatus.CONFLICT); }
 }
