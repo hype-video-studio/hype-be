@@ -27,6 +27,8 @@ final class Studio {
 	static final int MIN_CUTS = 3;
 	static final int MAX_CUTS = 8;
 
+	static final String LOCAL_OPENAI = "local-openai";
+
 	enum Status { SCRIPT_PENDING, SCRIPT_FAILED, REVIEW, VIDEO_PENDING, VIDEO_FAILED, VIDEO_UNCERTAIN, COMPLETE }
 
 	enum IdeaKind { story, education, trend, kind1, kind2, kind3 }
@@ -53,7 +55,7 @@ final class Studio {
 			direction = direction == null || direction.isBlank() ? null : direction.strip();
 		}
 
-		// Local music is attached explicitly in the editor, independently of a planned score.
+		// Muting and copying the script never schedule a new score.
 		Selection withoutScore() {
 			return audioMode == AudioMode.SILENT ? this : new Selection(kind, title, hook, AudioMode.SILENT, itinerary, direction);
 		}
@@ -233,10 +235,13 @@ final class Studio {
 		}
 	}
 
+	record Creation(boolean openAiScript, boolean instrumental, boolean vocal, String scriptSource) {}
+
 	record View(String prompt, Status status, Selection selection, Script script, String scriptRevision,
 			String videoRevision, boolean scriptEditable, VideoPlan videoPlan,
 			int readyAssets, int totalAssets, boolean uploadedAudio, boolean audioRecoverable, String errorCode,
-			Renders renders, boolean localPhotoVideo, boolean localMode, boolean canCopyStoryboard, boolean canGenerateShots, String generationRevision) {}
+			Renders renders, boolean localPhotoVideo, boolean localMode, boolean canCopyStoryboard, boolean canGenerateShots, String generationRevision,
+			@JsonInclude(JsonInclude.Include.NON_NULL) Creation creation) {}
 
 	record Renders(UUID published, UUID attempt, List<Integer> replacedSegments,
 			List<VersionView> versions, RedoPlan plan) {}
@@ -319,6 +324,10 @@ final class Studio {
 			return savedScript == null ? null : digest(savedScript.getBytes(StandardCharsets.UTF_8));
 		}
 
+		boolean localPipeline() {
+			return "local".equals(scriptProvider) || LOCAL_OPENAI.equals(scriptProvider);
+		}
+
 		boolean usesGeneratedMusic() {
 			return selection != null && audioUpload == null && selection.audioMode() != AudioMode.SILENT;
 		}
@@ -370,10 +379,14 @@ final class Studio {
 		}
 
 		View view(VideoPlan videoPlan, String videoRevision, Renders renders, boolean localPhotoVideo, boolean localMode) {
+			return view(videoPlan, videoRevision, renders, localPhotoVideo, localMode, null);
+		}
+
+		View view(VideoPlan videoPlan, String videoRevision, Renders renders, boolean localPhotoVideo, boolean localMode, Creation creation) {
 			return new View(prompt, status, selection, script, scriptRevision(), videoRevision, scriptEditable(), videoPlan,
 					(int) assets.stream().filter(asset -> asset.status() == AssetStatus.READY).count(),
 					assets.size(), audioUpload != null, audioRecoverable(), errorCode, renders, localPhotoVideo, localMode, localMode && canCopyStoryboard(),
-					localMode && canGenerateShots(), localMode && canGenerateShots() ? generationRevision() : null);
+					localMode && canGenerateShots(), localMode && canGenerateShots() ? generationRevision() : null, creation);
 		}
 	}
 

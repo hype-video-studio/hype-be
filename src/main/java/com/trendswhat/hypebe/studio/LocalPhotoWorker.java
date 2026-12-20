@@ -13,9 +13,10 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-/** Only jobs explicitly queued by the local editor. Never submit a script, video or music request. */
+/** A provider draft is only requested for an explicit OpenAI selection in this queue. */
 @Component
 @ConditionalOnProperty(name = "studio.local-photos.enabled", havingValue = "true")
+@ConditionalOnProperty(name = "studio.script.provider", havingValue = "local")
 class LocalPhotoWorker {
 	private static final Logger log = LoggerFactory.getLogger(LocalPhotoWorker.class);
 	private final StudioRepository jobs;
@@ -23,9 +24,13 @@ class LocalPhotoWorker {
 	private final PlacePhotos places;
 	private final StudioFiles files;
 	private final StudioReferences references;
+	private final StudioProviders providers;
+	private final LocalArtwork artwork;
 
 	LocalPhotoWorker(StudioRepository jobs, TravelDestinations destinations, PlacePhotos places,
-			StudioFiles files, StudioReferences references) {
+			StudioFiles files, StudioReferences references, StudioProviders providers, LocalArtwork artwork) {
+		this.providers = providers;
+		this.artwork = artwork;
 		this.jobs = jobs;
 		this.destinations = destinations;
 		this.places = places;
@@ -40,7 +45,22 @@ class LocalPhotoWorker {
 	}
 
 	void prepare(Studio.Job job) {
-		if (!"local".equals(job.scriptProvider()) || job.status() != Studio.Status.SCRIPT_PENDING || job.script() == null) return;
+		if (!job.localPipeline() || job.status() != Studio.Status.SCRIPT_PENDING) return;
+		if (job.script() == null) {
+			if (!Studio.LOCAL_OPENAI.equals(job.scriptProvider())) return;
+			var draft = StudioDrafts.prepare(job, providers, jobs, references, destinations, "PHOTO_LOOKUP");
+			if (draft == null) return;
+			try {
+				var prepared = artwork.complete(job.id(), draft);
+				boolean missing = prepared.cuts().stream().anyMatch(cut -> cut.photo() == null);
+				jobs.finish(job, missing ? Studio.Status.SCRIPT_PENDING : Studio.Status.REVIEW,
+						prepared, missing ? "PHOTO_LOOKUP" : null, 0);
+			} catch (java.io.IOException | RuntimeException failed) {
+				// The verified draft is durable. Photo retries must not call the writer again.
+				jobs.finish(job, Studio.Status.REVIEW, null, "PHOTO_LOOKUP_FAILED", 0);
+			}
+			return;
+		}
 		// A previous process may have lost its lease between a paid submission and the next checkpoint.
 		if ("IMAGE_SUBMITTING".equals(job.errorCode())) {
 			jobs.finish(job, Studio.Status.REVIEW, null, "IMAGE_RESPONSE_UNCERTAIN", 0);

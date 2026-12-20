@@ -49,7 +49,7 @@ class StudioRepository {
 		var locked = db.sql("""
 				SELECT ideas FROM flow WHERE id = :id AND user_id = :owner AND deleted_at IS NULL FOR UPDATE
 				""").param("id", id.toString()).param("owner", owner)
-				.query((row, n) -> matchesCard(selection, row.getString("ideas"))).optional();
+				.query((row, n) -> matchesCard(selection, row.getString("ideas"), provider)).optional();
 		if (locked.isEmpty()) return ScriptRequest.MISSING;
 		if (!locked.get()) throw new ResponseStatusException(HttpStatus.CONFLICT);
 		var status = find(id, owner).orElseThrow().status();
@@ -59,20 +59,19 @@ class StudioRepository {
 				INSERT INTO flow_studio (flow_id, status, selection, script_provider)
 				VALUES (:id, 'SCRIPT_PENDING', :selection, :provider)
 				ON DUPLICATE KEY UPDATE selection = :selection, script_provider = :provider, status = 'SCRIPT_PENDING',
-				    provider_draft = NULL,
+				    provider_draft = NULL, script = NULL,
 				    next_run = CURRENT_TIMESTAMP(6), error_code = NULL, lease_until = NULL, lease_token = NULL
 				""").param("id", id.toString()).param("provider", provider)
 				.param("selection", json.writeValueAsString(selection)).update();
 		return ScriptRequest.QUEUED;
 	}
 
-	// Local scripts themselves are free. Reserve a daily request only if a verified
-	// storyboard needs a first, non-cached image generation. Preserve the existing owner limit.
+	// Reserve a separate daily slot before the first uncached image generation for a storyboard.
 	@Transactional
 	boolean reserveLocalImages(Studio.Job job) {
 		var owner = db.sql("""
 				SELECT f.user_id FROM flow f JOIN flow_studio s ON f.id = s.flow_id
-				WHERE s.flow_id = :id AND f.deleted_at IS NULL AND s.script_provider = 'local'
+				WHERE s.flow_id = :id AND f.deleted_at IS NULL AND s.script_provider IN ('local', 'local-openai')
 				  AND s.status = 'SCRIPT_PENDING' AND s.error_code = 'PHOTO_LOOKUP'
 				  AND s.lease_token = :token AND s.lease_until >= CURRENT_TIMESTAMP(6) FOR UPDATE
 				""").param("id", job.id().toString()).param("token", job.leaseToken()).query(Long.class).optional();
@@ -93,8 +92,15 @@ class StudioRepository {
 
 	// Recheck under the same row lock as the usage counter and queue insert.
 	boolean matchesCard(Studio.Selection selection, String ideas) {
+		return matchesCard(selection, ideas, null);
+	}
+
+	boolean matchesCard(Studio.Selection selection, String ideas, String provider) {
 		if (selection == null || ideas == null) return false;
 		var card = selection.savedCard(json.readValue(ideas, FlowIdeas.class).ideas());
+		if (Studio.LOCAL_OPENAI.equals(provider)) {
+			return LocalStoryboards.approvedRoute(card, selection.itinerary()).equals(selection.itinerary());
+		}
 		return card.itinerary().equals(selection.itinerary());
 	}
 
@@ -172,7 +178,7 @@ class StudioRepository {
 				  AND s.selection = CAST(:oldSelection AS JSON)
 				""").param("id", job.id().toString()).param("owner", owner)
 				.param("lease", job.leaseToken())
-				.param("phase", status == Studio.Status.VIDEO_PENDING && "local".equals(job.scriptProvider())
+				.param("phase", status == Studio.Status.VIDEO_PENDING && job.localPipeline()
 						&& assets.isEmpty() ? "LOCAL_COMPOSE" : null)
 				.param("previous", job.savedScript()).param("oldAssets", job.savedAssets())
 				.param("oldSelection", job.savedSelection())
@@ -226,7 +232,7 @@ class StudioRepository {
 				  AND s.script = CAST(:previous AS JSON) AND s.assets <=> CAST(:assets AS JSON)
 				""").param("script", json.writeValueAsString(script)).param("previous", job.savedScript())
 				.param("assets", job.savedAssets()).param("next", next.name())
-				.param("phase", next == Studio.Status.SCRIPT_PENDING && "local".equals(job.scriptProvider()) ? "PHOTO_LOOKUP" : null)
+				.param("phase", next == Studio.Status.SCRIPT_PENDING && job.localPipeline() ? "PHOTO_LOOKUP" : null)
 				.param("id", job.id().toString()).param("owner", owner).param("status", job.status().name()).update() == 1;
 	}
 
@@ -246,37 +252,40 @@ class StudioRepository {
 		return db.sql("""
 				SELECT f.user_id FROM flow_studio s JOIN flow f ON f.id = s.flow_id
 				WHERE s.flow_id = :id AND f.deleted_at IS NULL AND s.status = 'VIDEO_PENDING'
-				  AND s.error_code = 'LOCAL_COMPOSE' AND s.script_provider = 'local'
+				  AND s.error_code = 'LOCAL_COMPOSE' AND s.script_provider IN ('local', 'local-openai')
 				  AND s.lease_token = :lease AND s.lease_until >= CURRENT_TIMESTAMP(6)
 				""").param("id", job.id().toString()).param("lease", job.leaseToken()).query(Long.class).optional();
 	}
+
+	private static final String QUEUE_FILTER = """
+			((:queue = 'provider' AND COALESCE(s.script_provider, '') NOT IN ('local', 'local-openai'))
+			 OR (s.status = :queue AND s.script_provider IN ('local', 'local-openai') AND
+				((s.status = 'SCRIPT_PENDING' AND s.script_provider = 'local-openai' AND s.script IS NULL
+				  AND (s.error_code IS NULL OR s.error_code = 'SCRIPT_SUBMITTING'))
+				 OR (s.status = 'SCRIPT_PENDING' AND s.script IS NOT NULL AND s.error_code IN ('PHOTO_LOOKUP', 'IMAGE_SUBMITTING'))
+				 OR (s.status = 'VIDEO_PENDING' AND s.script IS NOT NULL AND s.error_code = 'LOCAL_COMPOSE'))))
+			""";
 
 	private Optional<Studio.Job> claim(Studio.Status localStatus) {
 		var queue = localStatus == null ? "provider" : localStatus.name();
 		var id = db.sql("""
 				SELECT s.flow_id FROM flow_studio s JOIN flow f ON f.id = s.flow_id
 				WHERE f.deleted_at IS NULL AND s.status IN ('SCRIPT_PENDING', 'VIDEO_PENDING')
-				  AND ((:queue = 'provider' AND COALESCE(s.script_provider, '') <> 'local')
-				    OR (s.script_provider = 'local' AND s.status = :queue AND s.script IS NOT NULL AND
-				      ((s.status = 'SCRIPT_PENDING' AND s.error_code IN ('PHOTO_LOOKUP', 'IMAGE_SUBMITTING'))
-				        OR (s.status = 'VIDEO_PENDING' AND s.error_code = 'LOCAL_COMPOSE'))))
+				  AND %s
 				  AND s.next_run <= CURRENT_TIMESTAMP(6)
 				  AND (s.lease_until IS NULL OR s.lease_until < CURRENT_TIMESTAMP(6))
 				ORDER BY s.next_run, s.flow_id LIMIT 1
-				""").param("queue", queue).query(String.class).optional();
+				""".formatted(QUEUE_FILTER)).param("queue", queue).query(String.class).optional();
 		if (id.isEmpty()) return Optional.empty();
 		var token = UUID.randomUUID().toString();
 		if (db.sql("""
 				UPDATE flow_studio s JOIN flow f ON f.id = s.flow_id
 				SET s.lease_token = :token, s.lease_until = DATE_ADD(CURRENT_TIMESTAMP(6), INTERVAL 10 MINUTE)
 				WHERE s.flow_id = :id AND f.deleted_at IS NULL AND s.status IN ('SCRIPT_PENDING', 'VIDEO_PENDING')
-				  AND ((:queue = 'provider' AND COALESCE(s.script_provider, '') <> 'local')
-				    OR (s.script_provider = 'local' AND s.status = :queue AND s.script IS NOT NULL AND
-				      ((s.status = 'SCRIPT_PENDING' AND s.error_code IN ('PHOTO_LOOKUP', 'IMAGE_SUBMITTING'))
-				        OR (s.status = 'VIDEO_PENDING' AND s.error_code = 'LOCAL_COMPOSE'))))
+				  AND %s
 				  AND s.next_run <= CURRENT_TIMESTAMP(6)
 				  AND (s.lease_until IS NULL OR s.lease_until < CURRENT_TIMESTAMP(6))
-				""").param("queue", queue).param("token", token).param("id", id.get()).update() == 0) return Optional.empty();
+				""".formatted(QUEUE_FILTER)).param("queue", queue).param("token", token).param("id", id.get()).update() == 0) return Optional.empty();
 		return db.sql("""
 				SELECT f.id, f.prompt, s.* FROM flow_studio s JOIN flow f ON f.id = s.flow_id
 				WHERE s.flow_id = :id AND s.lease_token = :token AND f.deleted_at IS NULL
@@ -317,7 +326,7 @@ class StudioRepository {
 
 	boolean beginScriptSubmission(Studio.Job job) {
 		var approved = db.sql("SELECT ideas FROM flow WHERE id = ? AND deleted_at IS NULL")
-				.param(job.id().toString()).query((row, n) -> matchesCard(job.selection(), row.getString("ideas"))).optional();
+				.param(job.id().toString()).query((row, n) -> matchesCard(job.selection(), row.getString("ideas"), job.scriptProvider())).optional();
 		if (!approved.orElse(false)) throw new ResponseStatusException(HttpStatus.CONFLICT);
 		return db.sql("""
 				UPDATE flow_studio s JOIN flow f ON f.id = s.flow_id

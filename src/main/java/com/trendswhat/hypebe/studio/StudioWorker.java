@@ -3,10 +3,8 @@ package com.trendswhat.hypebe.studio;
 import java.io.IOException;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 
-import com.trendswhat.hypebe.flow.service.TravelBrief;
 import com.trendswhat.hypebe.flow.service.TravelDestinations;
 
 import org.slf4j.Logger;
@@ -50,22 +48,8 @@ class StudioWorker {
 	private void write(Studio.Job job) {
 		var script = job.script();
 		if (script == null) {
-			if ("SCRIPT_SUBMITTING".equals(job.errorCode())) {
-				jobs.finish(job, SCRIPT_FAILED, null, "SCRIPT_RESPONSE_UNCERTAIN", 0);
-				return;
-			}
-			try {
-				destinations.require(job.prompt());
-				TravelBrief.checkDirection(job.selection().direction());
-				if (!jobs.beginScriptSubmission(job)) return;
-				script = writeDraft(job);
-				ProviderMedia.check(destinations, job.prompt(), script);
-				if (!jobs.checkpointScript(job, script)) return;
-			} catch (RuntimeException ex) {
-				log.warn("Script generation failed for flow {} ({})", job.id(), ex.getClass().getSimpleName());
-				jobs.finish(job, SCRIPT_FAILED, null, "SCRIPT_FAILED", 0);
-				return;
-			}
+			script = StudioDrafts.prepare(job, providers, jobs, references, destinations, null);
+			if (script == null) return;
 		}
 		try {
 			if (job.script() != null) ProviderMedia.check(destinations, job.prompt(), script);
@@ -75,38 +59,6 @@ class StudioWorker {
 			log.warn("Photo lookup failed for flow {} ({})", job.id(), ex.getClass().getSimpleName());
 			jobs.finish(job, REVIEW, null, "PHOTO_LOOKUP_FAILED", 0);
 		}
-	}
-
-	private Studio.Script writeDraft(Studio.Job job) {
-		var writer = providers.script(job.scriptProvider());
-		if (writer == null || !writer.available()) throw new IllegalStateException("Script provider unavailable");
-		var sourcePhotos = new HashMap<String, Studio.Photo>();
-		var draft = writer.generate(job.prompt(), job.selection(), () -> {
-			var inputs = references.storyboardPhotos(job.id(), job.selection().itinerary());
-			for (var input : inputs) sourcePhotos.put(input.place(), input.photo());
-			return inputs;
-		});
-		if (draft == null || draft.cuts() == null || draft.cuts().size() < Studio.MIN_CUTS || draft.cuts().size() > Studio.MAX_CUTS) {
-			throw new IllegalArgumentException("Expected three to eight scenes");
-		}
-		var cuts = new ArrayList<Studio.Cut>();
-		var durations = SegmentPlanner.durations(draft.cuts());
-		int start = 0;
-		for (var proposed : draft.cuts()) {
-			int index = cuts.size();
-			int end = start + durations.get(index);
-			var place = text(proposed.place(), 100);
-			cuts.add(new Studio.Cut(text(proposed.title(), 60), place, text(proposed.scene(), 350),
-					text(proposed.motion(), 550), job.selection().audioMode() == Studio.AudioMode.VOCAL ? optionalText(proposed.lyric(), 100) : null,
-					sourcePhotos.remove(place), start, end, index > 0 && Boolean.TRUE.equals(proposed.continuePrevious()), optionalText(proposed.placeEnglish(), 90)));
-			start = end;
-		}
-		var destination = draft.destination();
-		var name = destination == null ? null : optionalText(destination.name(), 36);
-		var titleCard = name == null ? null : new Studio.Destination(name, optionalText(destination.english(), 60));
-		return new Studio.Script(text(draft.title(), 100),
-				job.selection().audioMode() != Studio.AudioMode.SILENT ? optionalText(draft.musicStyle(), 180) : null,
-				cuts, titleCard);
 	}
 
 	private void render(Studio.Job job) {
@@ -255,17 +207,5 @@ class StudioWorker {
 
 	private void fail(Studio.Job job, Studio.Asset asset, String reason) {
 		jobs.finish(job, VIDEO_FAILED, job.script(), asset.segment() == null ? "MUSIC_FAILED" : reason, 0);
-	}
-
-	private static String optionalText(String value, int max) {
-		return value == null || value.isBlank() ? null : text(value, max);
-	}
-
-	private static String text(String value, int max) {
-		if (value == null || value.isBlank()) throw new IllegalArgumentException("Missing script text");
-		var stripped = value.strip();
-		if (stripped.length() <= max) return stripped;
-		int end = Character.isHighSurrogate(stripped.charAt(max - 1)) ? max - 1 : max;
-		return stripped.substring(0, end).stripTrailing();
 	}
 }

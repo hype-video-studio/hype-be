@@ -78,25 +78,46 @@ class StudioController {
 		return studioView(load(id, users.idForSubject(user.getSubject())));
 	}
 
+	ResponseEntity<Studio.View> script(UUID id, OidcUser user, Studio.Selection selection) {
+		return script(id, user, selection, null);
+	}
+
+	private boolean openAiAvailable() {
+		if (local == null || !local.lookupEnabled()) return false;
+		var writer = providers.script("openai");
+		return writer != null && writer.available();
+	}
+
 	@PostMapping(value = "/script", consumes = MediaType.APPLICATION_JSON_VALUE)
 	ResponseEntity<Studio.View> script(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user,
-			@Valid @RequestBody Studio.Selection selection) {
+			@Valid @RequestBody Studio.Selection selection, @RequestParam(required = false) String writer) {
+		if (writer != null && (local == null || !List.of("openai", "local").contains(writer)))
+			throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
 		var owner = users.idForSubject(user.getSubject());
 		var job = load(id, owner);
 		if (job.status() == null || job.status() == SCRIPT_FAILED) {
 			TravelBrief.checkDirection(selection.direction());
 			destinations.require(job.prompt());
 			if (local != null) {
-				local.create(job, owner, selection);
-				return ResponseEntity.ok(studioView(load(id, owner)));
+				// An old tab without a writer choice must not start a new paid script or score.
+				if (writer == null) selection = selection.withoutScore();
+				if (selection.audioMode() == Studio.AudioMode.VOCAL
+						|| (selection.audioMode() == Studio.AudioMode.INSTRUMENTAL && !local.instrumentalAvailable()))
+					throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+				if (!"openai".equals(writer)) {
+					local.create(job, owner, selection);
+					return ResponseEntity.ok(studioView(load(id, owner)));
+				}
+				if (!openAiAvailable()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
 			}
 			var flow = flows.findByIdAndOwner(id, owner).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
 			var selected = selection.savedCard(flow.ideas());
+			var route = local == null ? selected.itinerary() : LocalStoryboards.approvedRoute(selected, selection.itinerary());
 			var verifiedSelection = new Studio.Selection(selection.kind(), selected.title(), selected.hook(),
-					selection.audioMode(), selected.itinerary(), selection.direction());
-			var writer = providers.script();
-			if (writer == null || !writer.available()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
-			switch (jobs.requestScript(id, owner, verifiedSelection, writer.id())) {
+					selection.audioMode(), route, selection.direction());
+			var generator = local == null ? providers.script() : providers.script("openai");
+			if (generator == null || !generator.available()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+			switch (jobs.requestScript(id, owner, verifiedSelection, local == null ? generator.id() : Studio.LOCAL_OPENAI)) {
 				case LIMIT_REACHED -> throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
 				case MISSING -> throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 				default -> {
@@ -192,7 +213,12 @@ class StudioController {
 		if (local != null) {
 			if (job.renderId() != null || job.publishedRenderId() != null)
 				throw new ResponseStatusException(HttpStatus.CONFLICT);
-			if ("local".equals(job.scriptProvider())) {
+			if (job.usesGeneratedMusic()) {
+				destinations.require(job.prompt());
+				if (job.selection().audioMode() != Studio.AudioMode.INSTRUMENTAL || !local.instrumentalAvailable())
+					throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+			}
+			if (job.localPipeline()) {
 				if (!jobs.requestVideo(job, owner, List.of())) throw new ResponseStatusException(HttpStatus.CONFLICT);
 				return ResponseEntity.accepted().body(studioView(load(id, owner)));
 			}
@@ -383,7 +409,7 @@ class StudioController {
 
 	private boolean replaceAudio(Studio.Job job, long owner, String upload, boolean mute) {
 		var selection = job.selection();
-		if (mute || local != null) selection = selection.withoutScore();
+		if (mute) selection = selection.withoutScore();
 		var assets = job.assets().stream()
 				.filter(asset -> asset.segment() != null || (!mute && upload == null)).toList();
 		var status = job.status() == VIDEO_UNCERTAIN ? VIDEO_FAILED : job.status();
@@ -695,7 +721,8 @@ class StudioController {
 				versions.stream().map(Studio.Version::view).toList(), plan);
 	}
 
-	private Studio.View studioView(Studio.Job job) {
+	private Studio.View studioView(Studio.Job raw) {
+		var job = local != null && raw.publishedRenderId() != null ? local.source(raw) : raw;
 		var submitted = videoAssetsForPlan(job);
 		var media = submitted.isEmpty() ? providers.video() : providers.video(submitted.getFirst().provider());
 		var track = job.audioAsset();
@@ -731,7 +758,10 @@ class StudioController {
 				job.scriptRevision(), job.selection().audioMode(), job.audioUpload(), plan == null ? null : plan.provider(), newAudio,
 				plan == null ? "" : plan.segments(), plan == null ? "" : plan.plannedSubmissions(),
 				plan == null ? "" : plan.newWork())).getBytes(StandardCharsets.UTF_8));
-		return job.view(plan, revision, renders(job), local != null || (media != null && media.canUseLocalPhotos()), local != null);
+		var creation = local == null ? null : new Studio.Creation(openAiAvailable(), local.instrumentalAvailable(), false,
+				Studio.LOCAL_OPENAI.equals(job.scriptProvider()) ? "openai" : job.localPipeline() ? "local" : null);
+		return job.view(plan, revision, renders(job), local != null || (media != null && media.canUseLocalPhotos()),
+				local != null, creation);
 	}
 
 	private List<Studio.Asset> videoAssetsForPlan(Studio.Job job) {

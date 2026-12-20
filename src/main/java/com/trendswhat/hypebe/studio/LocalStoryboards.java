@@ -23,9 +23,13 @@ class LocalStoryboards {
 	private final StudioTranscodeSlots slots;
 	private final LocalProjects projects;
 	private final FlowRepository flows;
+	private final LocalRenditions renditions;
+	private final LocalMusic music;
 
 	LocalStoryboards(LocalArtwork artwork, LocalMovie movie, StudioFiles files, StudioTranscodeSlots slots,
-			LocalProjects projects, FlowRepository flows) {
+			LocalProjects projects, FlowRepository flows, LocalRenditions renditions, LocalMusic music) {
+		this.renditions = renditions;
+		this.music = music;
 		this.artwork = artwork;
 		this.movie = movie;
 		this.files = files;
@@ -34,21 +38,30 @@ class LocalStoryboards {
 		this.flows = flows;
 	}
 
+	Studio.Job source(Studio.Job job) { return renditions.source(job); }
+
+	boolean instrumentalAvailable() { return music.installed(); }
+
 	void create(Studio.Job job, long owner, Studio.Selection input) {
 		var flow = flows.findByIdAndOwner(job.id(), owner).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
 		var selected = input.savedCard(flow.ideas());
 		var route = verifiedRoute(selected, input.itinerary());
 		var revised = forRoute(selected, route);
-		var selection = new Studio.Selection(input.kind(), revised.title(), revised.hook(), Studio.AudioMode.SILENT, route, input.direction());
+		var selection = new Studio.Selection(input.kind(), revised.title(), revised.hook(), input.audioMode(), route, input.direction());
 		var script = resolve(job.id(), draft(revised, selection));
 		projects.draft(job, owner, flow, selection, script);
 	}
 
-	static List<String> verifiedRoute(FlowIdeas.Idea idea, List<String> request) {
+	static List<String> approvedRoute(FlowIdeas.Idea idea, List<String> request) {
 		var allowed = idea.treatment() == null ? idea.itinerary() : idea.treatment().choices();
 		var route = request.isEmpty() ? idea.itinerary() : request;
 		if (!allowed.containsAll(route) || route.size() != idea.itinerary().size() || route.stream().distinct().count() != route.size())
 			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
+		return route;
+	}
+
+	static List<String> verifiedRoute(FlowIdeas.Idea idea, List<String> request) {
+		var route = approvedRoute(idea, request);
 		if (route.size() < Studio.MIN_CUTS && !hasSequence(idea, route))
 			return List.of("첫 장면", "여행의 시작", "가장 기억나는 순간", "마지막 풍경");
 		return route;

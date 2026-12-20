@@ -27,7 +27,7 @@ class LocalPhotoWorkerTest {
 	private final StudioFiles files = spy(new StudioFiles());
 	private final ReferenceImageGenerator images = mock(ReferenceImageGenerator.class);
 	private final StudioReferences references = new StudioReferences(photos, files, new ObjectMapper(), images);
-	private final LocalPhotoWorker worker = new LocalPhotoWorker(jobs, destinations, photos, files, references);
+	private final LocalPhotoWorker worker = new LocalPhotoWorker(jobs, destinations, photos, files, references, mock(StudioProviders.class), mock(LocalArtwork.class));
 	private final Studio.Photo actual = new Studio.Photo("https://tong.visitkorea.or.kr/test.jpg", null, "한국관광공사", "공공누리 제1유형");
 
 	@BeforeEach
