@@ -14,8 +14,8 @@ import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
-import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.json.JsonMapper;
@@ -39,7 +39,8 @@ class OpenAiIdeaPlannerTest {
 	private final AtomicReference<List<FlowIdeas.Idea>> saved = new AtomicReference<>();
 
 	OpenAiIdeaPlannerTest() throws IOException {
-		when(model.getOptions()).thenReturn(ChatOptions.builder().build());
+		when(model.getOptions()).thenReturn(OpenAiChatOptions.builder()
+				.model("gpt-6.2-astra").reasoningEffort("medium").build());
 		var chat = new OpenAiTravelChat(ChatClient.builder(model), "test", "https://api.openai.com/v1");
 		planner = new OpenAiIdeaPlanner(chat, destinations, gallery, usage, json);
 		var generator = new TourismIdeaGenerator(null, json, catalog, Optional.of(planner), destinations, usage, null);
@@ -89,6 +90,23 @@ class OpenAiIdeaPlannerTest {
 		verify(model, times(6)).call(request.capture());
 		verify(usage, times(6)).reserve(owner);
 		verify(flows, times(6)).saveIdeas(eq(id), eq(owner), any());
+		for (var plan : request.getAllValues()) {
+			var options = assertInstanceOf(OpenAiChatOptions.class, plan.getOptions());
+			assertEquals("gpt-6-luna", options.getModel());
+			assertEquals("none", options.getReasoningEffort());
+			assertEquals("low", options.getVerbosity());
+			assertEquals(false, options.getStore());
+			assertEquals(0, options.getMaxRetries());
+			var ideas = json.readTree(options.getOutputSchema()).path("properties").path("ideas");
+			int count = plan == request.getAllValues().getFirst() ? 3 : 1;
+			assertEquals(count, ideas.path("minItems").asInt());
+			assertEquals(count, ideas.path("maxItems").asInt());
+			var stops = ideas.path("items").path("properties").path("stops");
+			assertEquals(1, stops.path("minItems").asInt());
+			assertEquals(1, stops.path("maxItems").asInt());
+			assertEquals(1, stops.path("items").path("maximum").asInt());
+		}
+		assertEquals("gpt-6.2-astra", model.getOptions().getModel());
 		var initial = request.getAllValues().getFirst().getUserMessage().getText();
 		assertTrue(initial.contains("월정교") && initial.contains("야경") && initial.contains("\"numberOfIdeas\":3"));
 		assertFalse(initial.contains("개인 메모"));

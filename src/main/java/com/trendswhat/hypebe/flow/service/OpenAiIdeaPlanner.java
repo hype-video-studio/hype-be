@@ -12,6 +12,7 @@ import java.util.stream.IntStream;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -23,6 +24,20 @@ import tools.jackson.databind.json.JsonMapper;
 @ConditionalOnProperty(name = "studio.script.provider", havingValue = "local")
 class OpenAiIdeaPlanner {
 	private static final Logger log = LoggerFactory.getLogger(OpenAiIdeaPlanner.class);
+	// Use a short-form model for initial and additional pitches only. Script generation keeps its own defaults.
+	private static final String IDEA_MODEL = "gpt-6-luna";
+	private static final String PITCH_SCHEMA = """
+			{"type":"object","additionalProperties":false,"required":["ideas"],"properties":{
+			"ideas":{"type":"array","minItems":%1$d,"maxItems":%1$d,"items":{
+			 "type":"object","additionalProperties":false,
+			 "required":["topic","title","hook","style","transition","reason","stops","lyrics"],
+			 "properties":{"topic":{"type":"string"},"title":{"type":"string"},"hook":{"type":"string"},
+			 "style":{"type":"string"},"transition":{"type":"string"},"reason":{"type":"string"},
+			 "stops":{"type":"array","minItems":%2$d,"maxItems":%2$d,"items":{"type":"integer","minimum":1,"maximum":%3$d}},
+			 "lyrics":{"type":"object","additionalProperties":false,"required":["title","genre","lines"],
+			 "properties":{"title":{"type":"string"},"genre":{"type":"string"},
+			 "lines":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"string"}}}}}}}}}
+			""";
 	private final OpenAiTravelChat chat;
 	private final TravelDestinations destinations;
 	private final LocalPlaces gallery;
@@ -74,7 +89,11 @@ class OpenAiIdeaPlanner {
 		usage.reserve(owner);
 		boolean received = false;
 		try {
-			var reply = chat.client().prompt().system("""
+			var content = chat.client().prompt()
+					.options(OpenAiChatOptions.builder().model(IDEA_MODEL)
+							.reasoningEffort("none").verbosity("low").store(false).maxRetries(0)
+							.outputSchema(PITCH_SCHEMA.formatted(requested, evidence.placesPerFilm(), evidence.places().size())))
+					.system("""
 					You plan 30-second vertical Korean travel films. Write exactly numberOfIdeas original Korean pitches.
 					Only use the verified places, requested landmarks and travel themes in the evidence.
 					Make the subject, opening image and progression different from one another and from every entry in avoid.
@@ -83,14 +102,17 @@ class OpenAiIdeaPlanner {
 					For each pitch, stops is an ordered list of exactly placesPerFilm different integer place numbers.
 					Include requiredInOrder as an ordered subsequence and at least one number from each requiredGroups array.
 					Use the numbers listed in places, starting at 1. Do not invent names, events, dates, prices or opening times.
-					Keep the writing natural and specific to the actual setting. Do not repeat generic questions.
-					topic is a short angle (up to 16 characters), title a concrete headline (up to 35), hook a visible
-					opening shot or spoken line (up to 60), style a short visual motif (up to 14), transition one
-					achievable way to connect shots (up to 60), reason a short explanation of this approach (up to 70).
-					For lyrics give a title, genre, and exactly three short original Korean lines as copy samples.
+					Use natural Korean. Anchor every hook in a distinct visible detail of the named place.
+					Do not reuse a scene or paraphrase one opening. No filler, generic questions or staged props.
+					Use compact JSON. No indentation. Use different angles and sentence structures across pitches.
+					topic is a short angle (up to 12 characters), title a concrete headline (up to 22), hook a visible
+					opening shot or spoken line (up to 34), style a short visual motif (up to 14), transition one
+					achievable way to connect shots (up to 34), reason a short explanation of this approach (up to 36).
+					For lyrics give a short title, genre, and exactly three original Korean lines (each 5-12 characters) as copy samples.
 					Return only the structured result, in Korean except for field names.
-					""").user(payload).call().entity(Reply.class);
+					""").user(payload).call().content();
 			received = true;
+			var reply = json.readValue(content, Reply.class);
 			if (reply == null || reply.ideas() == null || reply.ideas().size() != requested) throw new IllegalArgumentException();
 			var cards = new ArrayList<>(existing);
 			var titles = new HashSet<String>();
