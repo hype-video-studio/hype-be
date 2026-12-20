@@ -41,6 +41,17 @@ class LocalStoryboardCopyTest {
 		assertFalse(job("urn:hype:reference:UPLOAD:test", true).canCopyStoryboard());
 	}
 
+	@Test void aPhotoStoryboardCopyTracksThePublishedVersionAndRejectsAStaleTab() {
+		var job = job("urn:hype:card:1", null);
+		var published = new Studio.Job(job.id(), job.prompt(), Studio.Status.COMPLETE, job.selection(),
+				job.script(), List.of(), null, null, job.audioUpload(), job.savedScript(), null, "local-openai", "{}",
+				null, UUID.randomUUID(), List.of());
+		assertTrue(job.canCopyStoryboard(job.scriptRevision()));
+		assertTrue(published.canCopyStoryboard(published.generationRevision()));
+		assertFalse(published.canCopyStoryboard(job.scriptRevision()));
+		assertFalse(published.canCopyStoryboard(null));
+	}
+
 	@Test void copiesOnlySelectedInputsAndRemovesTheCopyOnRollback(@TempDir Path root) throws Exception {
 		var source = job("urn:hype:card:2", null);
 		var files = new StudioFiles();

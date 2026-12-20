@@ -26,8 +26,11 @@ class LocalProjects {
 	private final StudioVisualRepository visuals;
 	private final JdbcClient db;
 	private final JsonMapper json;
+	private final LocalRenditions renditions;
 
-	LocalProjects(FlowRepository flows, StudioVisualRepository visuals, JdbcClient db, JsonMapper json, StudioRepository jobs, StudioFiles files) {
+	LocalProjects(FlowRepository flows, StudioVisualRepository visuals, JdbcClient db, JsonMapper json, StudioRepository jobs,
+			StudioFiles files, LocalRenditions renditions) {
+		this.renditions = renditions;
 		this.files = files;
 		this.jobs = jobs;
 		this.flows = flows;
@@ -59,8 +62,9 @@ class LocalProjects {
 				WHERE f.id = ? AND f.user_id = ? AND f.deleted_at IS NULL FOR UPDATE
 				""").params(original, owner).query(String.class).optional();
 		if (locked.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
-		var job = jobs.find(source, owner).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
-		if (!job.canCopyStoryboard() || !revision.equals(job.scriptRevision())) throw new ResponseStatusException(HttpStatus.CONFLICT);
+		var job = renditions.source(jobs.find(source, owner)
+				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND)));
+		if (!job.canCopyStoryboard(revision)) throw new ResponseStatusException(HttpStatus.CONFLICT);
 		var id = UUID.randomUUID();
 		db.sql("""
 				INSERT INTO flow(id, user_id, created_at, display_name, prompt, ideas)
@@ -68,8 +72,9 @@ class LocalProjects {
 				""").params(id.toString(), name, original).update();
 		db.sql("""
 				INSERT INTO flow_studio(flow_id, status, selection, script, audio_upload, script_provider, changed_at)
-				SELECT ?, 'REVIEW', ?, script, audio_upload, 'local', CURRENT_TIMESTAMP(6) FROM flow_studio WHERE flow_id = ?
-				""").params(id.toString(), json.writeValueAsString(job.selection().withoutScore()), original).update();
+				VALUES (?, 'REVIEW', ?, ?, ?, 'local', CURRENT_TIMESTAMP(6))
+				""").params(id.toString(), json.writeValueAsString(job.selection().withoutScore()),
+						json.writeValueAsString(job.script()), job.audioUpload()).update();
 		try {
 			files.copyStoryboard(job, id);
 		} catch (java.nio.file.NoSuchFileException missing) {

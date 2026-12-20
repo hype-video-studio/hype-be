@@ -127,6 +127,8 @@ class LocalRenditions {
 		// First promotion of a completed, unversioned movie keeps its existing path and state.
 		var selected = current.publishedRenderId();
 		boolean firstMovie = selected == null && current.status() != Studio.Status.COMPLETE;
+		// A slow first render must not finalize a storyboard edited in another tab after approval.
+		if (firstMovie && !original.equals(new Original(current))) throw conflict();
 		if (selected == null && !firstMovie) {
 			if (!Files.isRegularFile(files.video(flow))) throw new IOException("Missing original");
 			selected = UUID.randomUUID();

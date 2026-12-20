@@ -140,6 +140,26 @@ class LocalRenditionsTest {
 		}
 	}
 
+	@Test void aSlowFirstRenderCannotOverwriteANewerDraft(@TempDir Path root) {
+		var db = mock(JdbcClient.class);
+		var query = mock(JdbcClient.StatementSpec.class, RETURNS_SELF);
+		@SuppressWarnings("unchecked")
+		JdbcClient.MappedQuerySpec<String> lock = mock(JdbcClient.MappedQuerySpec.class);
+		when(db.sql(anyString())).thenReturn(query);
+		when(query.query(String.class)).thenReturn(lock);
+		when(lock.optional()).thenReturn(Optional.of(flow.toString()));
+		var changed = new Studio.Script("다른 탭에서 수정한 제목", null, story.cuts());
+		var current = new Studio.Job(flow, "제주", Studio.Status.REVIEW, choice, changed, List.of(),
+				null, null, null, "changed", null, "local", "{}");
+		when(projects.find(flow, 42L)).thenReturn(Optional.of(current));
+		var service = new LocalRenditions(db, JsonMapper.builder().build(), files, projects, null, mock(LocalMusic.class));
+		var original = new LocalRenditions.Original(flow, choice, story, null);
+		assertEquals(409, assertThrows(ResponseStatusException.class,
+				() -> service.publish(target, 42L, original, root.resolve("ready.mp4"))).getStatusCode().value());
+		verifyNoInteractions(files);
+		verify(query, never()).update();
+	}
+
 	@Test void useThePublishedSnapshotEvenIfTheLastAttemptUsedDifferentInputs() {
 		var version = UUID.randomUUID();
 		var job = complete(null, version);

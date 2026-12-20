@@ -336,14 +336,19 @@ final class Studio {
 			return assets.stream().filter(asset -> asset.segment() == null).findFirst().orElse(null);
 		}
 
-		// Rebuild only photo-based projects. Video imports, samples and published versions have
-		// motion, timing or sound that cannot be reconstructed from a still image.
+		// A copy reopens the source photos and script, never the rendered motion or imported media.
 		boolean canCopyStoryboard() {
-			return (status == Status.COMPLETE || status == Status.VIDEO_FAILED) && renderId == null && publishedRenderId == null
+			return (status == Status.COMPLETE || status == Status.VIDEO_FAILED) && renderId == null
+					&& (publishedRenderId == null || (localPipeline() && status == Status.COMPLETE))
 					&& script != null && selection != null && script.titleCaptions() == null && !script.hasSourceSound()
 					&& script.cuts().size() >= MIN_CUTS && script.cuts().size() <= MAX_CUTS
 					&& (assets.isEmpty() || status == Status.VIDEO_FAILED)
 					&& script.cuts().stream().allMatch(c -> c.photo() != null && !c.photo().url().startsWith("urn:hype:sample:"));
+		}
+
+		boolean canCopyStoryboard(String revision) {
+			var expected = publishedRenderId == null ? scriptRevision() : generationRevision();
+			return revision != null && revision.equals(expected) && canCopyStoryboard();
 		}
 
 		// A saved default may change without a script edit. Bind a new generation to both.
