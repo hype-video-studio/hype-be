@@ -121,6 +121,32 @@ class OpenAiScriptGeneratorTest {
 	}
 
 	@Test
+	void sendsOnlyTheOrderedLightingPlanAndSkipsAnUntimedReferenceForTimedShots() {
+		var model = mock(ChatModel.class);
+		var json = new ObjectMapper();
+		var stops = List.of("월정교");
+		var result = new Studio.Draft("경주", "", List.of(at("월정교")));
+		when(model.getOptions()).thenReturn(ChatOptions.builder().build());
+		when(model.call(any(Prompt.class))).thenReturn(
+				new ChatResponse(List.of(new Generation(new AssistantMessage(json.writeValueAsString(result))))));
+		var writer = new OpenAiScriptGenerator(new OpenAiTravelChat(ChatClient.builder(model), "test-key", "https://api.openai.com/v1"),
+				json, mock(CityPromotionCatalog.class), destinations());
+		var selected = new Studio.Selection(Studio.IdeaKind.kind1, "다리", "교각", Studio.AudioMode.SILENT, stops,
+				"두 번째 컷은 오후에 천천히. 개인 메모");
+		var photo = new Studio.Photo("https://tong.visitkorea.or.kr/day.jpg", null, "Gallery", "CC0");
+		writer.generate("월정교 아침부터 밤까지, 비공개 문구", selected,
+				() -> List.of(new ScriptGenerator.PhotoInput("월정교", photo, new byte[] { 1 })));
+		var sent = ArgumentCaptor.forClass(Prompt.class);
+		verify(model).call(sent.capture());
+		var user = sent.getValue().getUserMessage();
+		assertTrue(user.getMedia().isEmpty());
+		assertTrue(user.getText().contains(json.writeValueAsString(List.of("아침", "낮", "일몰", "밤"))));
+		assertTrue(user.getText().contains("\"2\":\"오후\""));
+		assertFalse(user.getText().contains("개인 메모") || user.getText().contains("비공개 문구"));
+		assertTrue(sent.getValue().getSystemMessage().getText().contains("lighting.byCut"));
+	}
+
+	@Test
 	void blocksOffTopicNotesUnverifiedStopsAndNonPublicImagesBeforeCallingChat() {
 		var builder = mock(ChatClient.Builder.class);
 		var chat = mock(ChatClient.class);

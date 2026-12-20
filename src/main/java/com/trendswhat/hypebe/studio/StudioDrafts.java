@@ -2,6 +2,7 @@ package com.trendswhat.hypebe.studio;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 
 import com.trendswhat.hypebe.flow.service.TravelBrief;
 import com.trendswhat.hypebe.flow.service.TravelDestinations;
@@ -39,10 +40,14 @@ final class StudioDrafts {
 
 	private static Studio.Script writeDraft(Studio.Job job, ScriptGenerator writer, StudioReferences references) {
 		if (writer == null || !writer.available()) throw new IllegalStateException("Script provider unavailable");
-		var sourcePhotos = new HashMap<String, Studio.Photo>();
+		var schedule = ShotSchedule.from(job.prompt(), job.selection());
+		var sourcePhotos = new HashMap<String, ScriptGenerator.PhotoInput>();
 		var draft = writer.generate(job.prompt(), job.selection(), () -> {
+			// Resolve scheduled photos after the writer specifies each shot. An untimed snapshot could
+			// otherwise delay the request, override the intended light or be reused across a time change.
+			if (schedule.timed()) return List.of();
 			var inputs = references.storyboardPhotos(job.id(), job.selection().itinerary());
-			for (var input : inputs) sourcePhotos.put(input.place(), input.photo());
+			for (var input : inputs) sourcePhotos.put(input.place(), input);
 			return inputs;
 		});
 		if (draft == null || draft.cuts() == null || draft.cuts().size() < Studio.MIN_CUTS || draft.cuts().size() > Studio.MAX_CUTS) {
@@ -55,9 +60,24 @@ final class StudioDrafts {
 			int index = cuts.size();
 			int end = start + durations.get(index);
 			var place = text(proposed.place(), 100);
-			cuts.add(new Studio.Cut(text(proposed.title(), 60), place, text(proposed.scene(), 350),
-					text(proposed.motion(), 550), job.selection().audioMode() == Studio.AudioMode.VOCAL ? optionalText(proposed.lyric(), 100) : null,
-					sourcePhotos.remove(place), start, end, index > 0 && Boolean.TRUE.equals(proposed.continuePrevious()), optionalText(proposed.placeEnglish(), 90)));
+			var title = text(proposed.title(), 60);
+			var scene = text(proposed.scene(), 350);
+			var motion = text(proposed.motion(), 550);
+			var sceneLight = ShotLight.in(scene);
+			var motionLight = ShotLight.in(motion);
+			var light = sceneLight.specified() ? sceneLight : motionLight;
+			if (!light.specified()) light = schedule.fallback(index, draft.cuts().size());
+			if (!light.specified()) light = ShotLight.in(title);
+			if (light.specified() && !sceneLight.specified()) scene = text(light.label() + " · " + scene, 350);
+			if (light.specified() && !motionLight.specified()) motion = text(light.promptCue() + " " + motion, 550);
+			var input = sourcePhotos.get(place);
+			Studio.Photo photo = null;
+			if (input != null && light.matchesReference(input)) photo = sourcePhotos.remove(place).photo();
+			boolean continues = index > 0 && Boolean.TRUE.equals(proposed.continuePrevious())
+					&& light.compatibleWith(ShotLight.forCut(cuts.getLast()));
+			cuts.add(new Studio.Cut(title, place, scene, motion,
+					job.selection().audioMode() == Studio.AudioMode.VOCAL ? optionalText(proposed.lyric(), 100) : null,
+					photo, start, end, continues, optionalText(proposed.placeEnglish(), 90)));
 			start = end;
 		}
 		var destination = draft.destination();

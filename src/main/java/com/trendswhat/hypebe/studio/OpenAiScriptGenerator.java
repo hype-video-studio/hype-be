@@ -52,23 +52,26 @@ class OpenAiScriptGenerator implements ScriptGenerator {
 		var itinerary = selection.itinerary().isEmpty()
 				? cityPromotions.placesFor(topic, selection.kind().name()) : selection.itinerary();
 		var stops = itinerary.stream().map(destinations::place).toList();
+		var lighting = ShotSchedule.from(topic, selection);
 		var photos = stops.isEmpty() ? List.<PhotoInput>of() : referencePhotos.get();
 		if (photos.stream().anyMatch(input -> !stops.contains(input.place()) || !ProviderMedia.publicPhoto(input.photo())))
 			throw new TravelDestinations.Required();
-		var draft = requestDraft(brief, selection, stops, photos, false);
+		// A general gallery photo must not dictate the time of a scheduled shot.
+		if (lighting.timed()) photos = List.of();
+		var draft = requestDraft(brief, selection, stops, photos, lighting, false);
 		if (stops.isEmpty() || coversRoute(draft, stops)) return draft;
-		draft = requestDraft(brief, selection, stops, photos, true);
+		draft = requestDraft(brief, selection, stops, photos, lighting, true);
 		if (!coversRoute(draft, stops)) throw new IllegalArgumentException("The city overview missed verified places");
 		return draft;
 	}
 
 	private Studio.Draft requestDraft(TravelBrief brief, Studio.Selection selection, List<String> stops, List<PhotoInput> photos,
-			boolean retry) {
+			ShotSchedule lighting, boolean retry) {
 		// Titles, hooks and notes from legacy queues are not trusted instructions.
 		var card = Map.of("kind", selection.kind(), "audioMode", selection.audioMode(),
 				"landmarks", brief.mentioned(selection.title() + " " + selection.hook()),
 				"treatment", TravelBrief.cues(selection.title() + " " + selection.hook()),
-				"direction", TravelBrief.cues(selection.direction()));
+				"direction", TravelBrief.cues(selection.direction()), "lighting", lighting);
 		var input = new StringBuilder("Topic:\n").append(json.writeValueAsString(brief))
 				.append("\nSelected idea:\n").append(json.writeValueAsString(card));
 		if (!stops.isEmpty()) {
@@ -98,6 +101,14 @@ class OpenAiScriptGenerator implements ScriptGenerator {
 						If the selected idea has a direction, apply its creative notes to framing, mood and motion.
 						Keep the verified travel subject, itinerary, actual photo contents, timing and selected audio mode.
 
+						Follow lighting.sequence in its given order, even if it goes backwards in time. A single phase applies
+						to every shot. Spread multiple phases across the cuts, including the first and the last phase.
+						lighting.byCut overrides the sequence for that shot (one-based positions, "last" for the final cut).
+						For a timed story write the matching Korean time of day in each scene and matching light in its English
+						motion. Match visible sky, shadows, reflections and practical lights to that phase. A time change always
+						starts a new shot with continuePrevious false. If no time is specified, respect the attached photo's
+						visible lighting and do not invent a sunrise or night view inconsistent with it.
+
 						Open with a recognizable view, build through contrasting angles or details, and end with a deliberate closing shot.
 						Think in visible subjects and framing, not slogans or generic travel descriptions. Vary scale and movement
 						between cuts while keeping the geography and light coherent. Never introduce unverified scenery or facts.
@@ -114,12 +125,14 @@ class OpenAiScriptGenerator implements ScriptGenerator {
 						landmark and framing. Set continuePrevious only when the shot must continue the preceding camera or subject motion.
 
 						When a stop has an attached reference photo, write its title, scene and motion only from visibly depicted subjects.
-						If the itinerary contains one or two stops, use four distinct shots in the listed order. Vary framing,
+						If the itinerary contains one or two stops, use four distinct shots in the listed order, or as many as
+						the lighting sequence and explicit shot positions require (up to eight shots). Vary framing,
 						narration and details within each photo. Use continuePrevious for shots that share a single flowing camera move.
 						For longer routes use one cut per pictured stop unless a continuous movement needs two cuts of the same photo.
 						Mark that second cut continuePrevious. Preserve the pictured viewing angle for a vertical crop.
 						Known attractions, architectural details and landscapes outside the pictured scene cannot appear in that cut.
-						If a stop has no attached reference, describe the landmark at a general scale without promising a specific view.
+						Without a reference photo, give a recognizable but plausible shot of the named place, its light,
+						a clear framing and a single camera movement. Do not invent an unseen landmark or event.
 
 						For VOCAL, give an English musicStyle and one short original Korean lyric per cut.
 						For INSTRUMENTAL, give an English musicStyle with empty lyrics. For SILENT, leave musicStyle and lyrics empty.

@@ -4,6 +4,7 @@ import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.TreeMap;
 import java.util.regex.Pattern;
 
 /** The provider receives catalog names and fixed production cues, never the submitted brief. */
@@ -25,13 +26,80 @@ public record TravelBrief(String area, List<String> landmarks, List<String> them
 			+ "write(?:me)?(?:a|some)?(?:code|poem|program|essay|python)|translate(?:this|the)|solvethis");
 	private static final Pattern SEPARATORS = Pattern.compile("[^\\p{L}\\p{N}]");
 	private static final List<String> THEMES = List.of("오늘", "내일", "주말", "이번 달", "다음 달", "봄", "여름", "가을", "겨울",
-			"축제", "전시", "행사", "공연", "야경", "일출", "일몰", "노을", "아침", "밤", "당일치기", "가족", "어린이", "커플",
+			"축제", "전시", "행사", "공연", "당일치기", "가족", "어린이", "커플",
 			"산책", "드라이브", "등산", "서핑", "캠핑", "기차", "맛집", "카페", "전통시장", "역사", "문화", "체험", "한옥",
 			"바다", "산책로", "단풍", "벚꽃", "골목", "박물관", "미술관", "숲", "해안", "바닷길", "조용한", "감성", "활기찬");
 	private static final Pattern DATES = Pattern.compile("(?<!\\d)(?:20[0-9]{2}\\s*년|(?:1[0-2]|[1-9])\\s*월|[1-9]\\s*박\\s*\\d{1,2}\\s*일)");
 	private record Cue(String label, Pattern pattern) {
 		Cue(String label, String expression) { this(label, Pattern.compile(expression)); }
 	}
+	// Keep the order the user gave, including a return to the first time of day.
+	// Only these fixed labels may leave the studio. Place names and camera height
+	// ("일출봉", "아침고요수목원", "낮은 시점") are not lighting instructions.
+	private static final List<Cue> LIGHTS = List.of(
+			new Cue("새벽", "새벽|동틀\\s*무렵|동트기\\s*전|여명|(?<![a-z])(?:pre[ -]?dawn|dawn|daybreak)(?![a-z])"),
+			new Cue("일출", "(?:일출|해돋이)(?!\\s*(?:봉|공원|해변))|(?<![가-힣])해가?\\s*(?:떠오[르른]|뜨는)|"
+					+ "(?<![a-z])sunrise(?![a-z]|\\s+(?:peak|park))"),
+			new Cue("아침", "아침(?!\\s*고요\\s*수목원)|오전|(?<![a-z])morning(?![a-z])"),
+			new Cue("낮", "한낮|대낮|낮(?![은게아추춰췄출춘았고지다더음])|정오|주간(?!지)|"
+					+ "(?<![a-z])(?:midday|noon|daytime|daylight|day(?![ -](?:trip|tour|pass|visit|journey|itinerary|\\d)))(?![a-z])"),
+			new Cue("오후", "오후|(?<![a-z])afternoon(?![a-z])"),
+			new Cue("일몰", "일몰(?!\\s*(?:봉|공원))|석양|노을|해\\s*질\\s*무렵|(?<![가-힣])해가?\\s*지는|"
+					+ "(?<![a-z])(?:sunset|sundown|golden[ -]hour)(?![a-z])"),
+			new Cue("해질녘", "해\\s*질\\s*녘|(?<![가-힣])해가?\\s*진\\s*(?:직후|뒤)|해거름|땅거미|황혼|저녁|블루\\s*아워|"
+					+ "(?<![a-z])(?:twilight|dusk|evening|blue[ -]hour)(?![a-z])"),
+			new Cue("밤", "야경|야간|(?<!하룻|알)밤(?!나무|송이|톨|고구마|하늘공원)|한밤중|자정|심야|별이\\s*뜬|"
+					+ "(?<![a-z])(?:night(?:time|fall|scape)?|midnight|moonlit|after[ -]dark)(?![a-z])"));
+
+	// Recognize wall-clock instructions, but never clip timing such as 0:06 or a duration in hours.
+	private static final Pattern CLOCK = Pattern.compile(
+			"(?:(?:(오전|오후)\\s*(1[0-2]|0?[1-9])|(?<!\\d)(0\\d|1[3-9]|2[0-3]))\\s*시(?!간|점|대|즌|청))"
+			+ "|(?<![\\d:])(1[0-2]|0?[1-9])(?::[0-5]\\d)?\\s*([ap]m)(?![a-z])");
+
+	private static String phase(int hour) {
+		if (hour < 4 || hour >= 20) return "밤";
+		if (hour < 6) return "새벽";
+		if (hour < 12) return "아침";
+		if (hour < 13) return "낮";
+		if (hour < 18) return "오후";
+		return "해질녘";
+	}
+
+	public static List<String> lightSequence(String text) {
+		if (text == null || text.isBlank()) return List.of();
+		var normalized = Normalizer.normalize(text, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT).replace('_', ' ');
+		var matches = new TreeMap<Integer, String>();
+		for (var light : LIGHTS) {
+			var matcher = light.pattern().matcher(normalized);
+			while (matcher.find()) matches.put(matcher.start(), light.label());
+		}
+		var clock = CLOCK.matcher(normalized);
+		while (clock.find()) {
+			int hour;
+			if (clock.group(3) != null) hour = Integer.parseInt(clock.group(3));
+			else {
+				boolean korean = clock.group(1) != null;
+				boolean pm = korean ? "오후".equals(clock.group(1)) : "pm".equals(clock.group(5));
+				hour = Integer.parseInt(clock.group(korean ? 2 : 4)) % 12 + (pm ? 12 : 0);
+			}
+			matches.put(clock.start(), phase(hour));
+		}
+		var labels = new ArrayList<String>();
+		for (var label : matches.values()) {
+			if (labels.isEmpty() || !labels.getLast().equals(label)) labels.add(label);
+			if (labels.size() == 8) break;
+		}
+		return List.copyOf(labels);
+	}
+
+	private static String lightCue(String label) {
+		return switch (label) {
+			case "밤" -> "야경";
+			case "일몰" -> "해 질 무렵";
+			default -> label;
+		};
+	}
+
 	private static final List<Cue> CUES = List.of(
 			new Cue("첫 장면", "첫|시작|오프닝|opening"), new Cue("두 번째 장면", "두번째|2번|2컷|2장면"),
 			new Cue("세 번째 장면", "세번째|3번|3컷|3장면"), new Cue("마지막 장면", "마지막|엔딩|마무리|ending"),
@@ -40,9 +108,7 @@ public record TravelBrief(String area, List<String> landmarks, List<String> them
 			new Cue("확대", "확대|줌인|다가|zoomin|pushin"), new Cue("축소", "축소|줌아웃|멀어|zoomout|pullback"),
 			new Cue("고정 구도", "고정|멈춰|static|locked"), new Cue("수평 이동", "가로로|좌우|패닝|horizontal|pan(?:left|right)"),
 			new Cue("눈높이", "눈높이|eyelevel"), new Cue("항공 시점", "항공|드론|aerial"),
-			new Cue("따뜻한 색감", "따뜻|따스|warm"), new Cue("차분한 분위기", "차분|고요|잔잔|calm"),
-			new Cue("해 질 무렵", "석양|노을|일몰|sunset"), new Cue("야경", "야경|밤|night"),
-			new Cue("일출", "해돋이|일출|sunrise"));
+			new Cue("따뜻한 색감", "따뜻|따스|warm"), new Cue("차분한 분위기", "차분|고요|잔잔|calm"));
 
 	public static boolean allowed(String text) {
 		if (text == null || text.isBlank()) return true;
@@ -61,7 +127,8 @@ public record TravelBrief(String area, List<String> landmarks, List<String> them
 
 	static TravelBrief from(TravelDestinations.Destination destination, String text) {
 		var labels = new ArrayList<>(java.util.stream.Stream.concat(
-				destination.themes().stream().map(theme -> theme.label), THEMES.stream().filter(text::contains))
+				lightSequence(text).stream().map(s -> s.equals("밤") ? "야경" : s),
+				java.util.stream.Stream.concat(destination.themes().stream().map(theme -> theme.label), THEMES.stream().filter(text::contains)))
 				.distinct().limit(8).toList());
 		DATES.matcher(text).results().limit(2).map(match -> match.group().replaceAll("\\s", "")).forEach(labels::add);
 		return new TravelBrief(destination.name(), destination.anchors(), List.copyOf(labels),
@@ -77,6 +144,7 @@ public record TravelBrief(String area, List<String> landmarks, List<String> them
 	public static List<String> cues(String text) {
 		if (text == null || text.isBlank()) return List.of();
 		var compact = SEPARATORS.matcher(Normalizer.normalize(text, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT)).replaceAll("");
-		return CUES.stream().filter(c -> c.pattern().matcher(compact).find()).map(Cue::label).limit(8).toList();
+		return java.util.stream.Stream.concat(lightSequence(text).stream().map(TravelBrief::lightCue),
+				CUES.stream().filter(c -> c.pattern().matcher(compact).find()).map(Cue::label)).distinct().limit(8).toList();
 	}
 }
