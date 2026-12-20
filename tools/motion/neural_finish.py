@@ -1,4 +1,5 @@
 """Optional Hype motion finishing pass. Input and output are one private in-memory shot."""
+from functools import lru_cache
 import hashlib
 import importlib.util
 import io
@@ -63,6 +64,67 @@ def times(source_frames, frames):
         yield first, remainder / (frames - 1)
 
 
+def motion_samples(count, output_count, load, interpolate):
+    """Sample monotonically. A restored image can be shared by many output frames."""
+    cached = lru_cache(maxsize=2)(load)
+    for index, fraction in times(count, output_count):
+        if fraction <= .01:
+            image = cached(index)
+        elif fraction >= .99:
+            image = cached(index + 1)
+        else:
+            image = interpolate(cached(index), cached(index + 1), fraction)
+        yield (index + fraction) / (count - 1), image
+
+
+def keep_source(guide, corrected, amount):
+    """Constrain the enlarged frame to match its source when scaled back down."""
+    import cv2 as cv
+
+    small = cv.resize(corrected, guide.shape[1::-1], interpolation=cv.INTER_AREA)
+    lost = cv.subtract(guide, small, dtype=cv.CV_32F)
+    recovery = cv.resize(lost, corrected.shape[1::-1], interpolation=cv.INTER_CUBIC)
+    return cv.addWeighted(corrected, 1., recovery, amount, 0., dtype=cv.CV_8U)
+
+
+def softness(frames):
+    """Choose one strength per shot. Compare edge energy at two blur radii."""
+    import cv2 as cv
+    import numpy as np
+
+    values = []
+    for i in np.linspace(0, len(frames) - 1, 5, dtype=int):
+        y = cv.cvtColor(frames[i], cv.COLOR_RGB2GRAY)
+        narrow = cv.GaussianBlur(y, (5, 5), .77)
+        broad = cv.GaussianBlur(narrow, (7, 7), 1.25)
+        energy = cv.norm(y, broad)
+        if energy > 0:
+            values.append(cv.norm(y, narrow) / energy)
+    if not values:
+        return 0.
+    return float(np.clip((.55 - np.median(values)) / .10, 0., 1.))
+
+
+def finish_detail(guide, base, correction, soft):
+    """Limit false texture, recover edge contrast, then check against the source."""
+    import cv2 as cv
+    import numpy as np
+
+    if guide.shape[1] == 720:
+        # HD retains more source detail and is interpolated after this pass.
+        change = np.clip(correction, -18., 18.)
+        result = cv.addWeighted(base, 1., change, .18 + .36 * soft, 0., dtype=cv.CV_8U)
+        return keep_source(guide, result, .87 - .15 * soft)
+
+    # 480p needs extra local contrast. Limit the boost on sharp edges.
+    amount, recovery = .36 + .25 * soft, .70 - .51 * soft
+    blur = cv.GaussianBlur(base, (0, 0), 1.76)
+    contrast = np.clip(cv.subtract(base, blur, dtype=cv.CV_32F), -18., 18.)
+    change = cv.addWeighted(np.clip(correction, -38., 38.), amount, contrast, .1 + .11 * soft, 0.)
+    result = cv.add(base, change, dtype=cv.CV_8U)
+    return keep_source(guide, result, recovery)
+
+
 def h264_options(seconds):
     # Keep the entire packet, including a two-second VBV buffer, below 50 MB.
     # Short, detailed shots can use the same peak rate as the FHD master.
@@ -111,26 +173,52 @@ def render(clip, count, seconds, device, monitor, lock=None):
     height = max(out_height, round(1080 * h / w / 2) * 2)
     top, left = (height - out_height) // 2, (width - 1080) // 2
 
-    def resize(rgb, interpolation):
-        image = cv.resize(rgb, (width, height), interpolation=interpolation)
-        return image[top:top + out_height, left:left + 1080]
-
-    def gpu(index):
-        return torch.from_numpy(frames[index]).permute(2, 0, 1)[None].cuda().float().div_(255)
+    def gpu(array):
+        return torch.from_numpy(array).permute(2, 0, 1)[None].cuda().float().div_(255)
 
     def cpu(tensor):
         return tensor[0].float().clamp(0, 1).mul_(255).round_().byte().permute(1, 2, 0).contiguous().cpu().numpy()
 
-    def interpolate(index, fraction):
-        x = gpu(index)
-        if fraction <= .01:
-            return x
-        y = gpu(index + 1)
-        if fraction >= .99:
-            return y
-        pair = nn.pad(torch.cat((x, y), dim=1), (0, -w % 64, 0, -h % 64), mode="replicate")
+    # Restore each selected HD frame once, then use that texture to estimate
+    # motion at FHD. Keep the lower-memory interpolation path for small inputs.
+    restore_first = w == 720
+    soft = softness(frames) if min(h, w) >= 480 else None
+    previous = None
+
+    def restore(raw):
+        nonlocal previous
+        guide = cpu(raw)
+        base = cv.resize(guide, (width, height), interpolation=cv.INTER_LANCZOS4)
+        padded = nn.pad(raw, (12, 12, 12, 12), mode="reflect")
+        restored = detail(padded.half())[:, :, 24:-24, 24:-24]
+        method = cv.INTER_AREA if w * 2 >= width else cv.INTER_LANCZOS4
+        enlarged = cv.resize(cpu(restored), (width, height), interpolation=method)
+        correction = cv.subtract(enlarged, base, dtype=cv.CV_32F)
+        # Smooth only the neural correction, and only on stationary edges.
+        if previous is not None:
+            last, old = previous
+            change = cv.cvtColor(cv.absdiff(last, base), cv.COLOR_RGB2GRAY)
+            delta = cv.boxFilter(change, cv.CV_32F, (5, 5))
+            weight = np.maximum(0., 1. - delta / 7.) * .49
+            correction = cv.blendLinear(correction, old, 1. - weight, weight)
+        previous = base, correction
+        # Reproject before the center crop so pixels stay aligned at every aspect ratio.
+        if soft is None:
+            full = cv.addWeighted(base, 1., correction, .67, 0., dtype=cv.CV_8U)
+        else:
+            full = finish_detail(guide, base, correction, soft)
+        return full[top:top + out_height, left:left + 1080]
+
+    def load(index):
+        check()
+        raw = gpu(frames[index])
+        return gpu(restore(raw)) if restore_first else raw
+
+    def interpolate(x, y, fraction):
+        ih, iw = x.shape[-2:]
+        pair = nn.pad(torch.cat((x, y), dim=1), (0, -iw % 64, 0, -ih % 64), mode="replicate")
         result = motion(pair, timestep=fraction, scale_list=[16, 8, 4, 2, 1])[2][-1]
-        return result[:, :, :h, :w].clamp_(0, 1)
+        return result[:, :, :ih, :iw].clamp_(0, 1)
 
     output = io.BytesIO()
     with torch.inference_mode(), av.open(output, "w", format="mp4") as dest:
@@ -140,26 +228,11 @@ def render(clip, count, seconds, device, monitor, lock=None):
         # H.264 value 1 denotes BT.709 for these three properties. Mark TV range as well.
         context = stream.codec_context
         context.colorspace = context.color_primaries = context.color_trc = context.color_range = 1
-        previous = None
-        for i, fraction in times(count, seconds * 24):
+        for at, raw in motion_samples(count, seconds * 24, load, interpolate):
             check()
-            raw = interpolate(i, fraction)
-            base = resize(cpu(raw), cv.INTER_LANCZOS4)
-            padded = nn.pad(raw, (12, 12, 12, 12), mode="reflect")
-            restored = detail(padded.half())[:, :, 24:-24, 24:-24]
-            enlarged = resize(cpu(restored), cv.INTER_AREA if w * 2 >= width else cv.INTER_LANCZOS4)
-            correction = cv.subtract(enlarged, base, dtype=cv.CV_32F)
-            # Smooth only the neural correction, and only on stationary edges.
-            if previous is not None:
-                last, old = previous
-                change = cv.cvtColor(cv.absdiff(last, base), cv.COLOR_RGB2GRAY)
-                delta = cv.boxFilter(change, cv.CV_32F, (5, 5))
-                weight = np.maximum(0., 1. - delta / 7.) * .49
-                correction = cv.blendLinear(correction, old, 1. - weight, weight)
-            previous = base, correction
-            image = cv.addWeighted(base, 1., correction, .67, 0., dtype=cv.CV_8U)
+            image = cpu(raw) if restore_first else restore(raw)
             if camera is not None:
-                image = camera.apply(image, (i + fraction) / (count - 1))
+                image = camera.apply(image, at)
             # Convert the RGB values using the same matrix advertised in the bitstream.
             frame = av.VideoFrame.from_ndarray(image, format="rgb24")
             for packet in stream.encode(frame.reformat(format="yuv420p", dst_colorspace="ITU709")):

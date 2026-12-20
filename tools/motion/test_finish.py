@@ -9,8 +9,72 @@ from unittest.mock import Mock, patch
 import neural_finish as finish
 import wan
 
+try:
+    import cv2 as cv
+    import numpy as np
+except ImportError:
+    cv = None
+
 
 class FinishTests(unittest.TestCase):
+    def test_monotone_sampling_reuses_restored_frames_and_retains_endpoints(self):
+        def load(i):
+            self.assertTrue(0 <= i < count)
+            loads.append(i)
+            return float(i)
+
+        def interpolate(left, right, weight):
+            self.assertEqual(right, left + 1)
+            self.assertTrue(.01 < weight < .99)
+            return left + weight
+
+        for count in (29, 45, 49, 65, 81):
+            for seconds in (1, 2, 3, 5, 12, 30):
+                with self.subTest(source=count, seconds=seconds):
+                    loads = []
+                    n = seconds * 24
+                    pairs = list(finish.motion_samples(count, n, load, interpolate))
+                    self.assertEqual(len(pairs), n)
+                    self.assertEqual(pairs[0], (0., 0.))
+                    self.assertEqual(pairs[-1], (1., count - 1))
+                    self.assertEqual(loads, sorted(set(loads)))
+                    if n >= count:
+                        self.assertEqual(len(loads), count)
+                    for i, (at, value) in enumerate(pairs):
+                        self.assertAlmostEqual(at, i / (n - 1))
+                        self.assertAlmostEqual(value, at * (count - 1), delta=.010001)
+
+    @unittest.skipIf(cv is None, "Uses OpenCV from the local video runner")
+    def test_one_focus_estimate_ignores_uniform_frames_and_a_single_outlier(self):
+        gray = np.full((80, 128, 3), 133, dtype=np.uint8)
+        lines = gray.copy()
+        lines[:, ::5] = 8
+        blurred = cv.GaussianBlur(lines, (7, 7), 1.69)
+        self.assertEqual(finish.softness([gray] * 5), 0.)
+        crisp = finish.softness([lines] * 5)
+        soft = finish.softness([blurred, gray, blurred, lines, blurred])
+        self.assertEqual(soft, finish.softness([blurred] * 5))
+        self.assertGreater(soft, crisp)
+        self.assertTrue(0. <= crisp < soft <= 1.)
+
+    @unittest.skipIf(cv is None, "Uses OpenCV from the local video runner")
+    def test_back_projection_bounds_texture_and_preserves_positive_and_negative_error(self):
+        for width, height, scale in [(720, 64, 1.5), (480, 130, 2.25), (848, 64, 1.275)]:
+            with self.subTest(width=width):
+                guide = np.full((height, width, 3), (51, 130, 201), dtype=np.uint8)
+                dims = round(width * scale), round(height * scale)
+                base = cv.resize(guide, dims, interpolation=cv.INTER_LANCZOS4)
+                shifted = base + np.array([22, 0, -22], dtype=np.int16)
+                recovered = finish.keep_source(guide, shifted.astype('uint8'), 1.)
+                np.testing.assert_allclose(recovered, base, atol=1)
+                detail = np.full_like(base, (200., 0., -200.), dtype=np.float32)
+                bounded = finish.finish_detail(guide, base, detail, 1.)
+                self.assertEqual(bounded.dtype, np.uint8)
+                self.assertEqual(bounded.shape, base.shape)
+                self.assertLessEqual(cv.norm(bounded, base, cv.NORM_INF), 4 if width == 720 else 21)
+                self.assertGreater(int(bounded[0, 0, 0]), 51)
+                self.assertLess(int(bounded[0, 0, 2]), 201)
+
     def test_short_shots_can_use_master_bitrate_within_the_clip_limit(self):
         self.assertEqual(finish.h264_options(3)["maxrate"], "26000k")
         for length in range(1, 31):
