@@ -1,11 +1,23 @@
 package com.trendswhat.hypebe.flow.service;
 
 import java.util.List;
+import java.util.Map;
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 public record FlowIdeas(List<Idea> ideas) {
 	public enum Kind { kind1, kind2, kind3 }
+	public record Shot(String scene, String motion) {}
 	public record Treatment(String style, String transition, String reason, List<String> choices,
-			java.util.Map<String, Long> photos, boolean placeholders) {}
+			Map<String, Long> photos, boolean placeholders,
+			@JsonInclude(JsonInclude.Include.NON_EMPTY) Map<String, Shot> shots) {
+		public Treatment(String style, String transition, String reason, List<String> choices,
+				Map<String, Long> photos, boolean placeholders) {
+			this(style, transition, reason, choices, photos, placeholders, Map.of());
+		}
+		public Treatment {
+			shots = shots == null ? Map.of() : Map.copyOf(shots);
+		}
+	}
 	public record Idea(Kind kind, String topic, String title, String hook, Lyrics lyrics, List<String> itinerary,
 			@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
 			Treatment treatment) {

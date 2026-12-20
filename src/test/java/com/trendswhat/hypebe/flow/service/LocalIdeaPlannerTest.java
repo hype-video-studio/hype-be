@@ -3,6 +3,7 @@ package com.trendswhat.hypebe.flow.service;
 import java.io.IOException;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.ObjectMapper;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -11,6 +12,54 @@ class LocalIdeaPlannerTest {
 	private final LocalIdeaPlanner planner = new LocalIdeaPlanner(places, mock(CityPromotionCatalog.class));
 
 	LocalIdeaPlannerTest() throws IOException {}
+
+	@Test void everydayStoriesStayOnTopicAcrossAllThreeChoices() {
+		for (String subject : List.of("비 오는 날 집에서 즐기는 따뜻한 차 한 잔", "창가에서 내리는 핸드드립 커피", "내 반려견의 하루", "새 키보드 조립")) {
+			var ideas = planner.plan(subject).ideas();
+			assertEquals(3, ideas.stream().map(FlowIdeas.Idea::title).distinct().count());
+			assertEquals(3, ideas.stream().map(FlowIdeas.Idea::hook).distinct().count());
+			for (var idea : ideas) {
+				assertTrue(idea.treatment().placeholders());
+				assertTrue(idea.treatment().photos().isEmpty());
+				assertEquals(4, idea.itinerary().stream().distinct().count());
+				assertTrue(idea.treatment().choices().containsAll(idea.itinerary()));
+				assertFalse(idea.toString().matches(".*(어디일까요|여행자|첫 여행|관광지|첫 번째 정거장|가까이 본 풍경|걷는 사람의 시선).*"));
+				if (subject.contains("차 한 잔")) {
+					assertTrue(idea.title().contains("차"));
+					assertTrue(idea.itinerary().stream().anyMatch(s -> s.contains("찻") || s.contains("차")));
+					assertTrue(idea.toString().contains("빗"));
+				}
+			}
+		}
+	}
+
+	@Test void aVehicleIsNotABeverageAndLongTitlesKeepTheSubject() {
+		var vehicle = planner.plan("주차장에서 자동차 정비하는 방법");
+		assertFalse(vehicle.toString().contains("찻잔"));
+		for (var i : planner.plan("🎨".repeat(900) + " 그림 그리기").ideas()) {
+			assertTrue(i.title().length() <= 100);
+			assertTrue(i.title().contains("그림"));
+			assertTrue(i.itinerary().stream().allMatch(stop -> stop.length() <= 60));
+		}
+	}
+
+	@Test void sceneGuidanceSurvivesStorageWithoutChangingOlderTravelChoices() {
+		var mapper = new ObjectMapper();
+		var tea = planner.plan("집에서 홍차를 우리는 오후");
+		var stored = mapper.readValue(mapper.writeValueAsString(tea), FlowIdeas.class);
+		assertEquals(tea, stored);
+		for (var card : stored.ideas()) {
+			assertEquals(12, card.treatment().shots().size());
+			assertTrue(card.treatment().shots().keySet().containsAll(card.treatment().choices()));
+			assertEquals(4, card.itinerary().stream().map(card.treatment().shots()::get).map(FlowIdeas.Shot::scene).distinct().count());
+			assertEquals(4, card.itinerary().stream().map(card.treatment().shots()::get).map(FlowIdeas.Shot::motion).distinct().count());
+		}
+		var travel = planner.plan("강릉 안목해변에서 커피 한 잔");
+		var json = mapper.writeValueAsString(travel);
+		assertFalse(json.contains("\"shots\""));
+		assertTrue(travel.ideas().stream().allMatch(card -> card.treatment().photos().containsKey("안목해변")));
+		assertEquals(travel, mapper.readValue(json, FlowIdeas.class));
+	}
 
 	@Test void galleryHasNoMissingPlaceOrPhoto() throws IOException {
 		for (var place : places.all()) {

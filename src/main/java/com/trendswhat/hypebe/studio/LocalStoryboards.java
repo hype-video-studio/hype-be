@@ -86,15 +86,20 @@ class LocalStoryboards {
 		for (int i = 0; i < route.size(); i++) {
 			String place = route.get(i);
 			boolean last = i == route.size() - 1;
-			String scene = switch (style) {
+			var shot = treatment == null ? null : treatment.shots().get(place);
+			String scene = shot != null ? shot.scene() : switch (style) {
 				case "걷는 사람의 시선" -> i == 0 ? "눈높이에서 시작해 시선이 향하는 방향을 보여 주세요."
-						: last ? "발걸음을 멈추고 돌아본 풍경으로 마무리해요." : "앞 장면의 선이나 색이 이어지는 부분을 찾아요.";
+						: last ? "발걸음을 멈추고 돌아본 풍경으로 마무리해요."
+						: i == 1 ? "앞 장면의 선이나 색이 이어지는 부분을 찾아요." : "시선이 멈춘 곳에서 가장 작은 디테일을 잡아요.";
 				case "빛과 여운" -> i == 0 ? "빛이 닿는 부분을 중심으로 시작해요."
-						: last ? "가장 오래 기억하고 싶은 색에서 멈춰요." : "그림자와 빛의 경계가 잘 드러나는 구도를 골라요.";
+						: last ? "가장 오래 기억하고 싶은 색에서 멈춰요."
+						: i == 1 ? "그림자와 빛의 경계가 잘 드러나는 구도를 골라요." : "배경을 어둡게 두고 반사된 빛을 가까이 담아요.";
 				default -> i == 0 ? "먼저 눈길이 가는 한 가지를 골라요."
-						: last ? "장소의 전체 모습을 한눈에 보여 주세요." : "주변을 넓게 보여 주고 다음 장소와 닮은 모양을 찾아요.";
+						: last ? "장소의 전체 모습을 한눈에 보여 주세요."
+						: i == 1 ? "표면의 질감과 무늬가 보이도록 가까이 잡아요." : "주변을 넓게 보여 주고 다음 장소와 닮은 모양을 찾아요.";
 			};
-			var motion = i == 0 ? idea.hook() : last ? "마지막 2초 동안 여백을 남겨요."
+			var motion = shot != null ? shot.motion() : i == 0 ? idea.hook() : last ? "마지막 2초 동안 여백을 남겨요."
+					: i == 1 ? "첫 장면의 중심을 따라가다 화면을 잠시 고정해요."
 					: treatment == null ? "천천히 확대하며 다음 장면으로 연결해요." : treatment.transition();
 			String lyric = null;
 			if (selection.audioMode() == Studio.AudioMode.VOCAL && idea.lyrics() != null)
@@ -103,7 +108,7 @@ class LocalStoryboards {
 					marks.get(i), marks.get(i + 1), false));
 		}
 		return new Studio.Script(limit(idea.title(), 100), selection.audioMode() == Studio.AudioMode.SILENT ? null
-				: "여행 필름 연주곡 · 96 BPM", List.copyOf(cuts));
+				: "기본 연주곡 · 96 BPM", List.copyOf(cuts));
 	}
 
 	private static String limit(String value, int max) {

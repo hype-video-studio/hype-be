@@ -56,7 +56,7 @@ class LocalArtwork {
 			g.fillRect(0, 0, 720, 1280);
 			g.setColor(new Color(0xD7E5F4));
 			g.setFont(typeface().deriveFont(27f));
-			g.drawString("HYPE    /    TRAVEL FILM", 56, 106);
+			g.drawString("HYPE    /    STORYBOARD", 56, 106);
 			g.drawLine(56, 143, 664, 143);
 			g.setFont(typeface().deriveFont(29f));
 			g.drawString("SCENE    0" + (index + 1), 56, 445);
@@ -111,7 +111,7 @@ class LocalArtwork {
 
 	private Studio.Photo card(UUID id, String label, int index) throws IOException {
 		var bytes = titleCard(label, index);
-		return write(id, new Studio.Photo("urn:hype:card:" + Studio.digest(bytes), null, "Hype", "장소 타이틀 카드"), bytes);
+		return write(id, new Studio.Photo("urn:hype:card:" + Studio.digest(bytes), null, "Hype", "장면 카드"), bytes);
 	}
 
 	Studio.Script complete(UUID id, Studio.Script script) throws IOException {

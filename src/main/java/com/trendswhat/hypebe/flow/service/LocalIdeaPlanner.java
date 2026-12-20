@@ -81,13 +81,7 @@ class LocalIdeaPlanner {
 				choices.addAll(local.stream().filter(place -> !choices.contains(place)).limit(12 - choices.size()).toList());
 			}
 		}
-		boolean generic = choices.size() < 4;
-		if (generic) {
-			region = shortSubject(prompt);
-			choices.clear();
-			choices.addAll(List.of("첫인상", "가까이 본 풍경", "멀리서 본 풍경", "기억하고 싶은 순간", "출발하는 길", "첫 번째 정거장",
-					"발길이 머문 곳", "돌아오는 길", "아침의 색", "한낮의 빛", "해 질 무렵", "마지막 불빛"));
-		}
+		if (choices.size() < 4) return LocalScenePlans.plan(prompt);
 		if (titles.isEmpty()) titles = List.of(region + ", 한눈에 담기", region + ", 걸음의 속도로", region + ", 마지막 빛까지");
 		var stops = List.copyOf(choices);
 		var anchors = matches.stream().filter(choices::contains).limit(4).toList();
@@ -120,7 +114,7 @@ class LocalIdeaPlanner {
 				default -> List.of("낮은 빛이 번지고", "머물던 마음도 흘러", last + "에 남은 우리");
 			};
 			var title = titles.get(style);
-			if ((!anchors.isEmpty() || SEASIDE.matcher(prompt).find()) && !generic) {
+			if (!anchors.isEmpty() || SEASIDE.matcher(prompt).find()) {
 				title = switch (style) {
 					case 0 -> first + ", 더 가까이";
 					case 1 -> first + "에서 " + last + "까지";
@@ -129,7 +123,7 @@ class LocalIdeaPlanner {
 				if (title.length() > 100) title = titles.get(style);
 			}
 			ideas.add(new Idea(Kind.values()[kind], audience, title, hook, new Lyrics(title, MUSIC.get(style), lines),
-					route, new Treatment(STYLES.get(style), TRANSITIONS.get(style), REASONS.get(style), stops, photos, generic)));
+					route, new Treatment(STYLES.get(style), TRANSITIONS.get(style), REASONS.get(style), stops, photos, false)));
 		}
 		return new FlowIdeas(ideas);
 	}
@@ -155,10 +149,4 @@ class LocalIdeaPlanner {
 		return result.stream().limit(4).toList();
 	}
 
-	private static String shortSubject(String prompt) {
-		var subject = prompt.replaceAll("30\\s*초|홍보\\s*영상|여행\\s*영상|만들어\\s*(줘|주세요)", " ")
-				.replaceAll("\\s+", " ").strip();
-		if (subject.isBlank()) return "나의 여행";
-		return subject.substring(0, subject.offsetByCodePoints(0, Math.min(20, subject.codePointCount(0, subject.length()))));
-	}
 }

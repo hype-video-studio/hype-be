@@ -9,6 +9,34 @@ import org.springframework.web.server.ResponseStatusException;
 import static org.junit.jupiter.api.Assertions.*;
 
 class LocalStoryboardTest {
+	@Test void switchingASceneUsesTheSavedShotDescriptionAndMotionForThatChoice() {
+		var initial = List.of("창가", "찻잎", "찻빛", "찻잔");
+		var choices = List.of("창가", "찻잎", "찻빛", "찻잔", "물결");
+		var shots = Map.of("찻잎", new FlowIdeas.Shot("스푼으로 덜어요.", "손끝을 따라가요."),
+				"물결", new FlowIdeas.Shot("수면이 잔잔해져요.", "위에서 내려다봐요."));
+		var style = new FlowIdeas.Treatment("한 잔의 과정", "전환", "이유", choices, Map.of(), true, shots);
+		var idea = new FlowIdeas.Idea(FlowIdeas.Kind.kind1, "차 한 잔", "찻잔", "창가에서", null, initial, style);
+		var changed = LocalStoryboards.verifiedRoute(idea, List.of("창가", "물결", "찻빛", "찻잔"));
+		var selection = new Studio.Selection(Studio.IdeaKind.kind1, idea.title(), idea.hook(), Studio.AudioMode.INSTRUMENTAL, changed);
+		var script = LocalStoryboards.draft(LocalStoryboards.forRoute(idea, changed), selection);
+		assertEquals("수면이 잔잔해져요.", script.cuts().get(1).scene());
+		assertEquals("위에서 내려다봐요.", script.cuts().get(1).motion());
+		assertEquals("기본 연주곡 · 96 BPM", script.musicStyle());
+		assertEquals(initial, idea.itinerary());
+	}
+
+	@Test void consecutiveShotsHaveDifferentDirectionEvenInOlderPlans() {
+		for (var style : List.of("풍경의 크기", "걷는 사람의 시선", "빛과 여운")) {
+			var route = List.of("첫인상", "가까이 본 풍경", "멀리서 본 풍경", "기억하고 싶은 순간");
+			var idea = new FlowIdeas.Idea(FlowIdeas.Kind.kind1, "주제", "제목", "시작", null, route,
+					new FlowIdeas.Treatment(style, "연결", "이유", route, Map.of(), true));
+			var selection = new Studio.Selection(Studio.IdeaKind.kind1, idea.title(), idea.hook(), Studio.AudioMode.SILENT, route);
+			var cuts = LocalStoryboards.draft(idea, selection).cuts();
+			assertEquals(4, cuts.stream().map(Studio.Cut::scene).distinct().count());
+			assertEquals(4, cuts.stream().map(Studio.Cut::motion).distinct().count());
+		}
+	}
+
 	@Test void changingTheOpeningStopUpdatesTheStoryAndKeepsTheAuthorityOfTheOriginalCard() {
 		var original = List.of("바다", "숲", "언덕", "등대");
 		var idea = new FlowIdeas.Idea(FlowIdeas.Kind.kind1, "대상", "바다로", "바다에서",

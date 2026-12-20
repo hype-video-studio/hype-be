@@ -27,6 +27,12 @@ class LocalStoryboardCopyTest {
 
 	@Test void onlyPhotoBasedLocalRendersCanReopenAsAnEditableStoryboard() {
 		var original = job("urn:hype:card:1", null);
+		assertFalse(original.scriptEditable());
+		assertTrue(original.canGenerateShots());
+		var review = new Studio.Job(original.id(), original.prompt(), Studio.Status.REVIEW, original.selection(),
+				original.script(), List.of(), null, null, null, "{}", null, "local", "{}");
+		assertTrue(review.scriptEditable());
+		assertFalse(review.canCopyStoryboard());
 		assertTrue(original.canCopyStoryboard());
 		assertTrue(original.view(null, "1", null, true, true).canCopyStoryboard());
 		assertFalse(original.view(null, "1", null, true, false).canCopyStoryboard());
