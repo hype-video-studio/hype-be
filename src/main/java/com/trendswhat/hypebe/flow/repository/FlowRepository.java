@@ -111,6 +111,11 @@ public class FlowRepository {
 				}).optional();
 	}
 
+	public boolean hasStudio(UUID id) {
+		return db.sql("SELECT EXISTS (SELECT 1 FROM flow_studio WHERE flow_id = ?)")
+				.param(id.toString()).query(Boolean.class).single();
+	}
+
 	public void saveIdeas(UUID id, long ownerId, FlowIdeas result) {
 		db.sql("UPDATE flow SET ideas = ? WHERE id = ? AND user_id = ?")
 				.params(json.writeValueAsString(result), id.toString(), ownerId).update();

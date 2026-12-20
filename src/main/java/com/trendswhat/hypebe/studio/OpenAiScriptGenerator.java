@@ -114,8 +114,10 @@ class OpenAiScriptGenerator implements ScriptGenerator {
 						landmark and framing. Set continuePrevious only when the shot must continue the preceding camera or subject motion.
 
 						When a stop has an attached reference photo, write its title, scene and motion only from visibly depicted subjects.
-						Use one cut per pictured stop unless a continuous movement needs two cuts of the same photo. In that case mark the
-						second cut continuePrevious. Preserve the pictured viewing angle and use central features suitable for a vertical crop.
+						If the itinerary contains one or two stops, use four distinct shots in the listed order. Vary framing,
+						narration and details within each photo. Use continuePrevious for shots that share a single flowing camera move.
+						For longer routes use one cut per pictured stop unless a continuous movement needs two cuts of the same photo.
+						Mark that second cut continuePrevious. Preserve the pictured viewing angle for a vertical crop.
 						Known attractions, architectural details and landscapes outside the pictured scene cannot appear in that cut.
 						If a stop has no attached reference, describe the landmark at a general scale without promising a specific view.
 

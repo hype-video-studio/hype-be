@@ -39,7 +39,7 @@ public class TourismIdeaGenerator {
 			""";
 
 	private final OpenAiResponsesChatModel model;
-	private final Optional<LocalIdeaPlanner> local;
+	private final Optional<OpenAiIdeaPlanner> studioPlanner;
 	private final JdbcClient db;
 	private final JsonMapper json;
 	private final CityPromotionCatalog cityPromotions;
@@ -48,29 +48,29 @@ public class TourismIdeaGenerator {
 
 	@Autowired
 	TourismIdeaGenerator(JdbcClient db, JsonMapper json, CityPromotionCatalog cityPromotions, @Value("${OPENAI_API_KEY:disabled}") String key,
-			Optional<LocalIdeaPlanner> local, TravelDestinations destinations, IdeaUsage usage) {
-		this(db, json, cityPromotions, local, destinations, usage,
-				local.isPresent() || key.isBlank() || key.equals("disabled") ? null
+			Optional<OpenAiIdeaPlanner> studioPlanner, TravelDestinations destinations, IdeaUsage usage) {
+		this(db, json, cityPromotions, studioPlanner, destinations, usage,
+				studioPlanner.isPresent() || key.isBlank() || key.equals("disabled") ? null
 				: OpenAiResponsesChatModel.builder().options(OpenAiResponsesChatOptions.builder()
 						.apiKey(key).model(IDEA_MODEL)
 						.timeout(Duration.ofSeconds(90)).maxRetries(0).build()).build());
 	}
 
-	TourismIdeaGenerator(JdbcClient db, JsonMapper json, CityPromotionCatalog cityPromotions, Optional<LocalIdeaPlanner> local,
+	TourismIdeaGenerator(JdbcClient db, JsonMapper json, CityPromotionCatalog cityPromotions, Optional<OpenAiIdeaPlanner> studioPlanner,
 			TravelDestinations destinations, IdeaUsage usage, OpenAiResponsesChatModel model) {
 		this.usage = usage;
 		this.destinations = destinations;
 		this.db = db;
 		this.json = json;
 		this.cityPromotions = cityPromotions;
-		this.local = local;
+		this.studioPlanner = studioPlanner;
 		this.model = model;
 	}
 
 	record Search(String region, List<String> keywords) {}
 
 	public FlowIdeas generate(String prompt, long owner) {
-		if (local.isPresent()) return local.get().plan(prompt);
+		if (studioPlanner.isPresent()) return studioPlanner.get().plan(prompt, owner, List.of());
 		var brief = destinations.brief(prompt);
 		long started = System.nanoTime();
 		var cityIdeas = cityPromotions.ideasFor(prompt);
@@ -133,7 +133,7 @@ public class TourismIdeaGenerator {
 				  When using live search, keep each section to one short line.
 				""", json.writeValueAsString(context), options.build());
 		var cards = json.readValue(result, FlowIdeas.class);
-		if (cards.ideas().stream().anyMatch(idea -> idea.topic() == null || idea.topic().isBlank() || idea.lyrics() == null)) {
+		if (cards.ideas().size() != 3 || cards.ideas().stream().anyMatch(idea -> idea.topic() == null || idea.topic().isBlank() || idea.lyrics() == null)) {
 			throw new IllegalArgumentException("Generated cards must include a topic and lyrics");
 		}
 		log.info("Tourism ideas in {} ms (web search: {})", elapsedMillis(started), liveSearch);

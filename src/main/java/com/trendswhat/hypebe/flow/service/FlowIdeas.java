@@ -5,6 +5,7 @@ import java.util.Map;
 import com.fasterxml.jackson.annotation.JsonInclude;
 
 public record FlowIdeas(List<Idea> ideas) {
+	public static final int MAX_IDEAS = 8;
 	public enum Kind { kind1, kind2, kind3 }
 	public record Shot(String scene, String motion) {}
 	public record Treatment(String style, String transition, String reason, List<String> choices,
@@ -51,11 +52,14 @@ public record FlowIdeas(List<Idea> ideas) {
 
 	public FlowIdeas {
 		ideas = List.copyOf(ideas);
-		if (ideas.size() != 3 || ideas.stream().anyMatch(i -> i.kind() == null || i.title() == null
+		if (ideas.size() < 3 || ideas.size() > MAX_IDEAS || ideas.stream().anyMatch(i -> i.kind() == null || i.title() == null
 				|| i.title().isBlank() || i.hook() == null || i.hook().isBlank())
-				|| ideas.stream().map(Idea::kind).distinct().count() != 3) {
-			throw new IllegalArgumentException("Expected three distinct, complete idea cards");
+				|| ideas.stream().limit(3).map(Idea::kind).distinct().count() != 3) {
+			throw new IllegalArgumentException("Expected three initial idea cards and complete recommendations");
 		}
-		ideas = ideas.stream().sorted(java.util.Comparator.comparing(Idea::kind)).toList();
+		// Older rows and provider replies can list the original three in a different order.
+		// Appended cards always retain their insertion order, even when they reuse an icon.
+		ideas = java.util.stream.Stream.concat(ideas.stream().limit(3).sorted(java.util.Comparator.comparing(Idea::kind)),
+				ideas.stream().skip(3)).toList();
 	}
 }

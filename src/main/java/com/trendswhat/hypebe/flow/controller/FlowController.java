@@ -3,6 +3,7 @@ package com.trendswhat.hypebe.flow.controller;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.trendswhat.hypebe.flow.service.TravelDestinations;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -98,12 +99,23 @@ class FlowController {
 		return new DisplayFlow(flow.prompt(), flow.ideas(), notice);
 	}
 
-	@PostMapping(value = "/api/flows/{id}/ideas", consumes = MediaType.APPLICATION_JSON_VALUE)
+	@PostMapping(value = "/api/flows/{id}/ideas", params = "!more", consumes = MediaType.APPLICATION_JSON_VALUE)
 	ResponseEntity<FlowIdeas> ideas(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user) {
 		try {
 			return ResponseEntity.ok(ideas.getOrGenerate(id, users.idForSubject(user.getSubject())));
 		} catch (CannotAcquireLockException busy) {
 			return ResponseEntity.accepted().build();
+		}
+	}
+
+	record MoreIdeas(@Min(3) int knownCount, @NotBlank @Size(max = 2000) String previous) {}
+
+	@PostMapping(value = "/api/flows/{id}/ideas", params = "more=true", consumes = MediaType.APPLICATION_JSON_VALUE)
+	FlowIdeas more(@PathVariable UUID id, @Valid @RequestBody MoreIdeas request, @AuthenticationPrincipal OidcUser user) {
+		try {
+			return ideas.addRecommendation(id, users.idForSubject(user.getSubject()), request.knownCount(), request.previous());
+		} catch (CannotAcquireLockException busy) {
+			throw new ResponseStatusException(HttpStatus.CONFLICT);
 		}
 	}
 

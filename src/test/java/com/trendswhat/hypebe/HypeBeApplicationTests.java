@@ -197,6 +197,36 @@ class HypeBeApplicationTests {
 	}
 
 	@Test
+	void moreIdeasRequiresTheOwnerAndNeverBillsForAStaleListOrAnEighthCard() throws Exception {
+		var id = UUID.randomUUID();
+		var path = "/api/flows/" + id + "/ideas?more=true";
+		var cards = java.util.stream.IntStream.range(0, 8).mapToObj(i -> new FlowIdeas.Idea(
+				FlowIdeas.Kind.values()[i % 3], "경주", "경주 산책 " + i, "첫 장면 " + i, null)).toList();
+		when(users.idForSubject("owner")).thenReturn(42L);
+		when(users.idForSubject("other")).thenReturn(43L);
+		when(flows.lockForGeneration(id, 42L)).thenReturn(Optional.of(new FlowRepository.Flow("경주 여행", cards)));
+		var current = """
+				{"knownCount":8,"previous":"경주 여행"}
+				""";
+		mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content(current)).andExpect(status().isUnauthorized());
+		mvc.perform(post(path).session(signedIn("other")).contentType(MediaType.APPLICATION_JSON).content(current))
+				.andExpect(status().isNotFound());
+		mvc.perform(post(path).session(signedIn("owner")).contentType(MediaType.APPLICATION_JSON).content("{}"))
+				.andExpect(status().isBadRequest());
+		mvc.perform(post(path).session(signedIn("owner")).contentType(MediaType.TEXT_PLAIN).content(current))
+				.andExpect(status().isUnsupportedMediaType());
+		mvc.perform(post(path).session(signedIn("owner")).contentType(MediaType.APPLICATION_JSON)
+						.header(ORIGIN, "https://outside.example").content(current)).andExpect(status().isForbidden());
+		mvc.perform(post(path).session(signedIn("owner")).contentType(MediaType.APPLICATION_JSON).content(current))
+				.andExpect(status().isConflict());
+		mvc.perform(post(path).session(signedIn("owner")).contentType(MediaType.APPLICATION_JSON)
+						.content(current.replace("8", "7")))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.ideas.length()").value(8))
+				.andExpect(jsonPath("$.ideas[7].title").value("경주 산책 7"));
+		verifyNoInteractions(generator);
+	}
+
+	@Test
 	void waitsForAnotherGenerationWithoutStartingOne() throws Exception {
 		var id = UUID.randomUUID();
 		when(users.idForSubject("owner")).thenReturn(42L);
