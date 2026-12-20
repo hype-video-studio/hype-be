@@ -104,6 +104,28 @@ public class CityPromotionCatalog {
 		return local.size() == 1 ? Optional.of(local.getFirst()) : Optional.empty();
 	}
 
+	record EditorPlace(String name, String area) {}
+
+	// Look up names only. This must not download the image or contact a photo provider.
+	List<EditorPlace> searchForEditor(String query) {
+		var parts = query.split("\\s+", 2);
+		var area = parts.length == 2 ? parts[0] : "";
+		var match = parts[parts.length - 1].replaceAll("\\s+", "");
+		return db.sql("""
+				SELECT title, SUBSTRING_INDEX(TRIM(COALESCE(address, '')), ' ', 2) AS locality
+				FROM tourism_places
+				WHERE CHAR_LENGTH(title) BETWEEN 2 AND 100
+				  AND (LOCATE(:full, REPLACE(title, ' ', '')) > 0
+				    OR (:area <> '' AND LOCATE(:area, SUBSTRING_INDEX(TRIM(address), ' ', 2)) > 0
+				      AND LOCATE(:name, REPLACE(title, ' ', '')) > 0))
+				ORDER BY (REPLACE(title, ' ', '') = :full) DESC, (REPLACE(title, ' ', '') = :name) DESC,
+				    CHAR_LENGTH(title), content_id
+				LIMIT 32
+				""").param("full", query.replaceAll("\\s+", "")).param("area", area).param("name", match)
+				.query((row, index) -> new EditorPlace(row.getString("title").split(" \\[", 2)[0].strip(),
+						row.getString("locality"))).list();
+	}
+
 	Optional<String> registeredName(String value) {
 		return db.sql("""
 				SELECT title FROM tourism_places WHERE CHAR_LENGTH(title) BETWEEN 2 AND 160
