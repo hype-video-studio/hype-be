@@ -91,6 +91,9 @@ class OpenAiIdeaPlannerTest {
 		verify(usage, times(6)).reserve(owner);
 		verify(flows, times(6)).saveIdeas(eq(id), eq(owner), any());
 		for (var plan : request.getAllValues()) {
+			var payload = json.readTree(plan.getUserMessage().getText());
+			assertEquals(1, payload.path("lightSequence").size());
+			assertEquals("밤", payload.path("lightSequence").path(0).asText());
 			var options = assertInstanceOf(OpenAiChatOptions.class, plan.getOptions());
 			assertEquals("gpt-6-luna", options.getModel());
 			assertEquals("none", options.getReasoningEffort());
