@@ -1,56 +1,42 @@
 package com.trendswhat.hypebe.studio;
 
-import java.net.InetSocketAddress;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicInteger;
 
-import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.web.client.RestClient;
 import tools.jackson.databind.ObjectMapper;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.*;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.*;
 
 class AceStepMusicGeneratorTest {
 	@Test
-	void checksReadinessBeforeStartingAnExternalJob() throws Exception {
-		var health = new AtomicInteger(503);
-		var submissions = new AtomicInteger();
-		var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-		server.createContext("/health", request -> {
-			try (request) {
-				request.sendResponseHeaders(health.get(), -1);
-			}
-		});
-		server.createContext("/release_task", request -> {
-			try (request) {
-				submissions.incrementAndGet();
-				var body = """
-						{"code":200,"data":{"task_id":"c745c2a0-023e-4ed1-aaa1-a34f492c6c54"}}
-						""".getBytes(StandardCharsets.UTF_8);
-				request.getResponseHeaders().set("Content-Type", "application/json");
-				request.sendResponseHeaders(200, body.length);
-				request.getResponseBody().write(body);
-			}
-		});
-		server.start();
-		try {
-			var adapter = new AceStepMusicGenerator(new ObjectMapper(),
-					"http://127.0.0.1:" + server.getAddress().getPort(), "");
-			var script = new Studio.Script("풍경", "Soft music", List.of());
-			assertThrows(MediaGenerator.Rejected.class, () -> adapter.submit(script, Studio.AudioMode.VOCAL));
-			assertEquals(0, submissions.get());
+	void checksReadinessBeforeStartingAnExternalJob() {
+		var base = "https://music.example.invalid/";
+		var builder = RestClient.builder();
+		var server = MockRestServiceServer.bindTo(builder).build();
+		var adapter = new AceStepMusicGenerator(new ObjectMapper(), base, "");
+		ReflectionTestUtils.setField(adapter, "api", builder.build());
+		server.expect(requestTo(base + "health")).andExpect(method(HttpMethod.GET))
+				.andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
+		server.expect(requestTo(base + "health")).andExpect(method(HttpMethod.GET))
+				.andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
+		server.expect(requestTo(base + "health")).andExpect(method(HttpMethod.GET)).andRespond(withSuccess());
+		server.expect(requestTo(base + "release_task")).andExpect(method(HttpMethod.POST)).andRespond(withSuccess("""
+				{"code":200,"data":{"task_id":"c745c2a0-023e-4ed1-aaa1-a34f492c6c54"}}
+				""", MediaType.APPLICATION_JSON));
 
-			health.set(429);
-			assertThrows(MediaGenerator.QueueFull.class, () -> adapter.submit(script, Studio.AudioMode.VOCAL));
-			assertEquals(0, submissions.get());
-
-			health.set(200);
-			assertEquals("c745c2a0-023e-4ed1-aaa1-a34f492c6c54", adapter.submit(script, Studio.AudioMode.VOCAL));
-			assertEquals(1, submissions.get());
-		} finally {
-			server.stop(0);
-		}
+		var script = new Studio.Script("풍경", "Soft music", List.of());
+		assertThrows(MediaGenerator.Rejected.class, () -> adapter.submit(script, Studio.AudioMode.VOCAL));
+		assertThrows(MediaGenerator.QueueFull.class, () -> adapter.submit(script, Studio.AudioMode.VOCAL));
+		assertEquals("c745c2a0-023e-4ed1-aaa1-a34f492c6c54", adapter.submit(script, Studio.AudioMode.VOCAL));
+		server.verify();
 	}
 }
