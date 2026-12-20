@@ -21,8 +21,9 @@ class AreaProtocolTests(unittest.TestCase):
                 wan.enhance(dict(seconds=5, frames=65, length=4096, photoLength=1100, areaTop=top))
         with self.assertRaises(ValueError):
             wan.enhance(dict(seconds=5, frames=65, length=4096, areaTop=500))
-        with self.assertRaises(ValueError):
-            wan.enhance(dict(seconds=5, frames=49, length=4096, photoLength=1100, areaTop=0))
+        for frames in (29, 49):
+            with self.assertRaises(ValueError):
+                wan.enhance(dict(seconds=5, frames=frames, length=4096, photoLength=1100, areaTop=0))
 
     def test_strip_top_zero_is_distinct_from_full_frame(self):
         runner = Mock()

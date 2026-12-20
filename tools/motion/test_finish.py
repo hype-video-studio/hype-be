@@ -24,7 +24,7 @@ class FinishTests(unittest.TestCase):
                 finish.h264_options(length)
 
     def test_fractional_times_span_both_endpoints_even_for_a_long_or_short_cut(self):
-        for source in (49, 65, 81):
+        for source in (29, 49, 65, 81):
             for seconds in (1, 4, 8, 30):
                 samples = list(finish.times(source, seconds * 24))
                 self.assertEqual(len(samples), seconds * 24)

@@ -25,20 +25,36 @@ class StagedTests(unittest.TestCase):
             (plugin / "nodes.py").touch()
             return wan.profile(root, [root])
 
+    def test_high_resolution_conditioning_splits_only_space(self):
+        vae, frames = Mock(), object()
+        out = wan.TiledReference(vae).encode(frames)
+        self.assertIs(out, vae.encode_tiled.return_value)
+        vae.encode_tiled.assert_called_once_with(frames, tile_x=448, tile_y=448, overlap=96)
+        vae.encode.assert_not_called()
+
     def test_reuses_complete_cinema_bundle_in_a_compatible_installation(self):
-        self.assertEqual(self.probe()["profiles"], ["COMPACT", "STAGED"])
-        self.assertEqual(self.probe(missing=[wan.CLIP])["profiles"], ["STAGED"])
+        self.assertEqual(self.probe()["profiles"], ["COMPACT", "STAGED", "STAGED_HD"])
+        self.assertEqual(self.probe(missing=[wan.CLIP])["profiles"], ["STAGED", "STAGED_HD"])
         self.assertEqual(self.probe(missing=[wan.LORA.format("low")])["profiles"], ["COMPACT"])
         self.assertNotIn("STAGED", self.probe(supported=False)["installedProfiles"])
         self.assertEqual(self.probe(memory=24000, free=18600, ram=32000, available=17450, commit=24600)
-                         ["profiles"], ["COMPACT", "DETAIL", "CINEMA"])
+                         ["profiles"], ["COMPACT", "DETAIL", "CINEMA", "STAGED_HD"])
+
+    def test_short_hd_reuses_weights_and_fits_a_similar_pixel_budget(self):
+        width, height, frames, steps = wan.SAMPLING["STAGED_HD"]
+        self.assertEqual((width, height, frames, steps), (720, 1280, 29, 4))
+        self.assertEqual(frames % 4, 1)
+        self.assertLess(width * height * frames, 480 * 848 * 65 * 1.02)
+        self.assertNotIn("STAGED_HD", self.probe(supported=False)["installedProfiles"])
+        self.assertNotIn("STAGED_HD", self.probe(free=5999)["profiles"])
+        self.assertIn("STAGED_HD", self.probe(load=50)["installedProfiles"])
 
     def test_headroom_does_not_change_what_is_installed(self):
         for key, limit in [("load", -1), ("load", 50), ("free", 5999), ("available", 5999), ("commit", 8999)]:
             state = self.probe(missing=[wan.SMALL], **{key: limit})
             self.assertEqual(state["profiles"], [])
             self.assertEqual(state["problem"], "BUSY")
-            self.assertEqual(state["installedProfiles"], ["CINEMA", "STAGED"])
+            self.assertEqual(state["installedProfiles"], ["CINEMA", "STAGED", "STAGED_HD"])
         self.assertEqual(self.probe(available=5450)["profiles"], ["COMPACT"])
 
     def test_workers_receive_only_the_inputs_for_their_stage(self):

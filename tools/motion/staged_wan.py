@@ -160,7 +160,7 @@ def exchange(script, stage, device, data, blobs):
 
 def worker(runner):
     stage, device, data, lengths = json.loads(sys.stdin.buffer.readline(4_000_000))
-    if (stage not in STEPS or data["profile"] != "STAGED" or len(lengths) != (0, 1, 2, 1)[STEPS.index(stage)]):
+    if (stage not in STEPS or data["profile"] not in runner.STAGED_PROFILES or len(lengths) != (0, 1, 2, 1)[STEPS.index(stage)]):
         raise ValueError("Invalid stage")
     blobs = [read_exact(sys.stdin.buffer, n) for n in lengths]
     threading.Thread(target=runner.disconnect, daemon=True).start()
@@ -174,7 +174,7 @@ def worker(runner):
     if stage in ("COARSE", "REFINE"):
         limit_memory(check)
     previous = [torch.load(io.BytesIO(blob), map_location="cpu", weights_only=True) for blob in blobs]
-    result = runner.sample(core, "STAGED", data, stage=stage, previous=previous, check=check)
+    result = runner.sample(core, data["profile"], data, stage=stage, previous=previous, check=check)
     blob = result[1] if stage == "DECODE" else serialize(torch, result)
     runner.OUTPUT.write(("%d\n" % len(blob)).encode())
     runner.OUTPUT.write(blob)

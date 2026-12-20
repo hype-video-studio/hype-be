@@ -73,7 +73,7 @@ def h264_options(seconds):
 
 
 def render(clip, count, seconds, device, monitor, lock=None):
-    if not 1 <= seconds <= 30 or count not in (49, 65, 81) or not installed(verify=True):
+    if not 1 <= seconds <= 30 or count not in (29, 49, 65, 81) or not installed(verify=True):
         raise ValueError("Unsupported shot or incomplete local installation")
     import av
     import cv2 as cv
@@ -89,7 +89,9 @@ def render(clip, count, seconds, device, monitor, lock=None):
         raise RuntimeError("GPU unavailable")
     with av.open(io.BytesIO(clip), format="mp4") as source:
         video = source.streams.video[0]
-        if (video.width, video.height) not in ((288, 512), (384, 672), (480, 840), (480, 848), (480, 854), (848, 480)):
+        sizes = ((720, 1280),) if count == 29 else (
+            (288, 512), (384, 672), (480, 840), (480, 848), (480, 854), (848, 480))
+        if (video.width, video.height) not in sizes:
             raise ValueError("Unexpected resolution")
         frames = []
         for frame in source.decode(video):

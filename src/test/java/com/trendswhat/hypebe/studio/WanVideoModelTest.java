@@ -65,6 +65,20 @@ class WanVideoModelTest {
 		assertEquals("96", args.get(args.indexOf("-frames:v") + 1));
 	}
 
+	@Test void shortHdProfileKeepsTheSameEditorClockAndHasItsOwnFrameCount() {
+		var json = new ObjectMapper();
+		var state = Machine.fromProbe(json, json.readTree("""
+				{"profiles":["STAGED","STAGED_HD"],"installedProfiles":["CINEMA","STAGED","STAGED_HD"]}
+				"""));
+		assertEquals(List.of(Profile.STAGED, Profile.STAGED_HD), state.profiles());
+		assertEquals(29, Profile.STAGED_HD.frames);
+		assertTrue(Profile.STAGED_HD.model.contains("720p"));
+		var args = WanVideoJobs.timing(Profile.STAGED_HD.frames, 3, 4);
+		assertTrue(args.get(args.indexOf("-vf") + 1).contains("setpts=N*3/(28*TB)"));
+		assertEquals("72", args.get(args.indexOf("-frames:v") + 1));
+		assertEquals("shot-4.mp4", args.getLast());
+	}
+
 	@Test void staleDuplicateAndUnsupportedShotsAreRejected() {
 		var photo = new Studio.Photo("urn:hype:reference:UPLOAD:1", null, "photo", "private");
 		var card = new Studio.Photo("urn:hype:card:2", null, "card", "generated");

@@ -24,6 +24,17 @@ LOW = "Wan2.2-I2V-A14B-LowNoise-Q5_K_M.gguf"
 LORA = "wan2.2_i2v_lightx2v_4steps_lora_v1_{}_noise.safetensors"
 OUTPUT = sys.stdout.buffer
 
+# Width, height, generated samples (4n + 1), denoising steps.
+# With a fixed pixel budget, 29 full 720p samples cost about as much as 65 at 480p.
+SAMPLING = {
+    "COMPACT": (288, 512, 49, 16),
+    "DETAIL": (384, 672, 65, 22),
+    "CINEMA": (480, 848, 81, 4),
+    "STAGED": (480, 848, 65, 4),
+    "STAGED_HD": (720, 1280, 29, 4),
+}
+STAGED_PROFILES = ("STAGED", "STAGED_HD")
+
 
 def send(**fields):
     OUTPUT.write(json.dumps(fields, separators=(",", ":")).encode() + b"\n")
@@ -151,7 +162,7 @@ def profile(comfy, roots):
             candidate = staged_runner()
             if candidate.supports(comfy):
                 staged = candidate
-                installed.append("STAGED")
+                installed.extend(STAGED_PROFILES)
     options = []
     problem = None
     if not installed:
@@ -170,6 +181,8 @@ def profile(comfy, roots):
             options.append("CINEMA")
         elif staged and staged.room(info):
             options.append("STAGED")
+        if staged and staged.room(info):
+            options.append("STAGED_HD")
         if not options:
             problem = "BUSY" if staged else "HARDWARE"
     return dict(info, profiles=options, installedProfiles=installed, problem=problem)
@@ -247,8 +260,8 @@ def stationary_detail(cv, picture, samples):
     from PIL import Image, ImageOps
 
     h, w = samples[0].shape[:2]
-    # Stay within the existing large profile's interpolation budget.
-    size = (480, round(h * 240 / w) * 2)
+    # Keep the native 720p detail. Smaller profiles share the 480p interpolation budget.
+    size = (w, h) if w >= 720 else (480, round(h * 240 / w) * 2)
     photo = np.asarray(ImageOps.fit(picture.convert("RGB"), size, method=Image.Resampling.LANCZOS))
     ref = cv.resize(photo, (w, h), interpolation=cv.INTER_AREA)
     gray = cv.cvtColor(ref, cv.COLOR_RGB2GRAY)
@@ -380,21 +393,27 @@ def prompt_vectors(torch, gguf, positive, negative):
     return [clip.encode_from_tokens_scheduled(prompt) for prompt in prompts]
 
 
+class TiledReference:
+    """Keep the reference encoder within VRAM without changing video resolution."""
+
+    def __init__(self, vae):
+        self.vae = vae
+
+    def encode(self, pixels):
+        # Spatial tiles overlap by 96 px. Keep the causal sequence together.
+        return self.vae.encode_tiled(pixels, tile_x=448, tile_y=448, overlap=96)
+
+
 def sample(components, profile_id, request, *, stage=None, previous=None, check=None):
     import numpy as np
     from PIL import Image
     torch, nodes, gguf, memory, sampler, inpaint, i2v = components
-    cinema = profile_id in ("CINEMA", "STAGED")
-    if (profile_id == "STAGED") != bool(stage):
+    cinema = profile_id == "CINEMA" or profile_id in STAGED_PROFILES
+    if (profile_id in STAGED_PROFILES) != bool(stage):
         raise ValueError("Unexpected execution mode")
-    width, height, count, steps = {
-        "COMPACT": (288, 512, 49, 16),
-        "DETAIL": (384, 672, 65, 22),
-        "CINEMA": (480, 848, 81, 4),
-        "STAGED": (480, 848, 65, 4),
-    }[profile_id]
+    width, height, count, steps = SAMPLING[profile_id]
     picture = Image.open(io.BytesIO(base64.b64decode(request["image"], validate=True)))
-    area = picture.size == (1080, 612) and cinema
+    area = picture.size == (1080, 612) and profile_id in ("CINEMA", "STAGED")
     if area:
         # Trade height for width without increasing the token count.
         width, height = height, width
@@ -419,6 +438,8 @@ def sample(components, profile_id, request, *, stage=None, previous=None, check=
 
     def condition():
         vae = nodes.VAELoader().load_vae(VAE)[0]
+        if profile_id == "STAGED_HD":
+            vae = TiledReference(vae)
         method = i2v if cinema else inpaint
         result = method.execute(positive, negative, vae, width, height, count, 1,
                                 start_image=rgb, clip_vision_output=features)
@@ -517,11 +538,11 @@ def enhance(data):
     length, seconds, frames = data["length"], data["seconds"], data["frames"]
     size = data.get("photoLength", 0)
     top = data.get("areaTop")
-    if top is not None and (type(top) is not int or not 0 <= top <= 1308 or top % 2 or not size or frames == 49):
+    if top is not None and (type(top) is not int or not 0 <= top <= 1308 or top % 2 or not size or frames not in (65, 81)):
         raise ValueError("Invalid motion area")
     if type(size) is not int or not 0 <= size <= 8_000_000:
         raise ValueError("Invalid reference")
-    if not 1024 <= length <= 50_000_000 or not 1 <= seconds <= 30 or frames not in (49, 65, 81):
+    if not 1024 <= length <= 50_000_000 or not 1 <= seconds <= 30 or frames not in (29, 49, 65, 81):
         raise ValueError("Invalid shot")
     runner = staged_runner()
     clip = runner.read_exact(sys.stdin.buffer, length)
@@ -577,11 +598,11 @@ def run():
         return
     threading.Thread(target=disconnect, daemon=True).start()
     send(phase="START")
-    if data["profile"] == "STAGED":
+    if data["profile"] in STAGED_PROFILES:
         body = staged_runner().generate(sys.modules[__name__], data, stats["index"])
         if body is None:
             return
-        count = 65
+        count = SAMPLING[data["profile"]][2]
     else:
         core = engine(comfy, roots, stats["index"])
         count, body = sample(core, data["profile"], data)

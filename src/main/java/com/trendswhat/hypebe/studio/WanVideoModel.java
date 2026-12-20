@@ -35,7 +35,8 @@ class WanVideoModel implements Model<WanVideoModel.Request, WanVideoModel.Respon
 	private final ObjectMapper json;
 
 	enum Profile {
-		COMPACT(49, "Wan 2.1"), DETAIL(65, "Wan 2.1"), CINEMA(81, "Wan 2.2"), STAGED(65, "Wan 2.2");
+		COMPACT(49, "Wan 2.1"), DETAIL(65, "Wan 2.1"), CINEMA(81, "Wan 2.2"), STAGED(65, "Wan 2.2"),
+		STAGED_HD(29, "Wan 2.2 · 720p");
 		final int frames;
 		final String model;
 		Profile(int frames, String model) {

@@ -28,7 +28,9 @@ class MotionAreaTest {
 		for (int top : new int[]{0, 654, 1308}) {
 			new WanVideoJobs.Selection(id, "rev", Profile.STAGED, List.of(1), "wind", true, null, false, top).verify(original);
 		}
+		new WanVideoJobs.Selection(id, "rev", Profile.STAGED_HD, List.of(1), "wind", true, null, true, null).verify(original);
 		var areas = List.of(
+				new WanVideoJobs.Selection(id, "rev", Profile.STAGED_HD, List.of(1), "wind", true, null, false, 654),
 				new WanVideoJobs.Selection(id, "rev", Profile.STAGED, List.of(0, 1), "wind", true, null, false, 0),
 				new WanVideoJobs.Selection(id, "rev", Profile.COMPACT, List.of(1), "wind", true, null, false, 0),
 				new WanVideoJobs.Selection(id, "rev", Profile.CINEMA, List.of(0), "wind", false, null, false, 0),
