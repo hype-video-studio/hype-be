@@ -34,6 +34,19 @@ class CityPromotionCatalogTest {
 	}
 
 	@Test
+	void localTopicsKeepGwangjuSeparateFromGyeonggiAndUseTheNamedDistrict() {
+		var places = List.of(new CityPromotionCatalog.Area("41", "경기도", "광주시"),
+				new CityPromotionCatalog.Area("12", "전남광주통합특별시", "북구"),
+				new CityPromotionCatalog.Area("12", "전남광주통합특별시", "순천시"),
+				new CityPromotionCatalog.Area("43", "충청북도", "단양군"));
+		for (String prompt : List.of("광주 여행", "광주광역시 관광"))
+			assertEquals("12", CityPromotionCatalog.localArea(LocalPlaceNames.terms(prompt), places).orElseThrow().code());
+		assertEquals("광주시", CityPromotionCatalog.localArea(LocalPlaceNames.terms("경기도 광주시 여행"), places).orElseThrow().district());
+		assertEquals("순천시", CityPromotionCatalog.localArea(LocalPlaceNames.terms("순천만 갈대밭에 부는 바람"), places).orElseThrow().district());
+		assertEquals("단양군", CityPromotionCatalog.localArea(LocalPlaceNames.terms("단양강 물길 따라 도담삼봉까지"), places).orElseThrow().district());
+	}
+
+	@Test
 	void makesThreeCityWideRoutesWithDifferentVerifiedStopsWhenEnoughAreAvailable() {
 		var places = IntStream.rangeClosed(1, 12)
 				.mapToObj(id -> new CityPromotionCatalog.Place(id, "장소 " + id, "category " + id % 4, "district " + id % 3)).toList();

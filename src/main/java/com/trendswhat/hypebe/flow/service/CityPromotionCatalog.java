@@ -141,13 +141,36 @@ public class CityPromotionCatalog {
 	Optional<SearchHint> localHint(String prompt) {
 		var places = areas();
 		var words = LocalPlaceNames.terms(prompt);
+		var location = localArea(words, places);
+		if (location.isPresent()) return location;
+		return localLandmark(words);
+	}
+
+	static Optional<SearchHint> localArea(List<String> words, List<Area> places) {
+		// Prefer a named district within a province. In this snapshot the former Gwangju
+		// city districts share a region with Jeonnam, and Gyeonggi has its own 광주시.
+		for (int i = 0; i + 1 < words.size(); i++) {
+			var pair = resolve(words.get(i) + " " + words.get(i + 1), places);
+			if (pair.isPresent()) {
+				var local = pair.get();
+				return Optional.of(new SearchHint(local.label(), List.of(), local.code(), local.district()));
+			}
+		}
 		for (var word : words) {
+			if (word.equals("광주") || word.equals("광주광역시")) {
+				var city = places.stream().filter(a -> a.province().equals("전남광주통합특별시") && a.district().endsWith("구")).findFirst();
+				if (city.isPresent()) return Optional.of(new SearchHint("광주", List.of(), city.get().code(), ""));
+			}
 			var area = resolve(word, places);
 			if (area.isPresent()) {
 				var local = area.get();
 				return Optional.of(new SearchHint(local.label(), List.of(), local.code(), local.district()));
 			}
 		}
+		return Optional.empty();
+	}
+
+	private Optional<SearchHint> localLandmark(List<String> words) {
 		// A landmark such as 도담삼봉 can stand alone. Only accept a unique locality.
 		var names = words.stream().filter(word -> word.length() >= 3 && word.length() <= 80).toList();
 		if (names.isEmpty()) return Optional.empty();
@@ -167,9 +190,11 @@ public class CityPromotionCatalog {
 		return db.sql("""
 				SELECT title FROM tourism_places WHERE region_code = :region
 				  AND (:district = '' OR SUBSTRING_INDEX(SUBSTRING_INDEX(TRIM(address), ' ', 2), ' ', -1) = :district)
+				  AND (:cityOnly = FALSE OR SUBSTRING_INDEX(TRIM(address), ' ', 2) LIKE '%구')
 				  AND image_license = 'Type1' AND CHAR_LENGTH(title) BETWEEN 2 AND 80
 				ORDER BY content_id
-				""").param("region", area.code()).param("district", area.district()).query(String.class).list().stream()
+				""").param("region", area.code()).param("district", area.district())
+				.param("cityOnly", area.area().equals("광주") && area.district().isEmpty()).query(String.class).list().stream()
 				.map(title -> PARENS.matcher(title).replaceAll("").strip()).filter(title -> !title.isBlank())
 				.distinct().toList();
 	}

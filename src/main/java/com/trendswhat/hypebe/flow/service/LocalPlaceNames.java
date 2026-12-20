@@ -92,6 +92,7 @@ final class LocalPlaceNames {
 			case "송악산둘레길" -> result.add("송악산");
 			case "강릉 오죽헌·시립박물관" -> result.add("오죽헌");
 			case "정동진역" -> result.add("정동진");
+			case "순천만습지" -> result.add("순천만");
 			case "전북 전주 한옥마을" -> result.add("전주한옥마을");
 			case "오목대와 이목대" -> result.addAll(List.of("오목대", "이목대"));
 			case "한국도로공사 전주수목원" -> result.add("전주수목원");
