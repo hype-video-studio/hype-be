@@ -59,7 +59,10 @@ class ShotLightTest {
 		assertEquals(ShotLight.SUNSET, ShotLight.forCut(cut("노을", "다리", "static")));
 		assertFalse(ShotLight.compatible(first, next));
 		assertTrue(ShotLight.compatible(first, cut("낮", "낮의 난간", "slow zoom")));
-		assertTrue(ShotLight.compatible(first, cut("다리", "같은 풍경", "slow zoom")));
+		var unspecified = cut("다리", "같은 풍경", "slow zoom");
+		assertTrue(ShotLight.compatible(first, unspecified));
+		assertFalse(ShotLight.compatible(unspecified, next));
+		assertTrue(ShotLight.compatible(unspecified, unspecified));
 	}
 
 	@Test void lightingScheduleHonorsTopicCardAndPerCutOverridesWithoutLeakingTheNotes() {
@@ -76,6 +79,16 @@ class ShotLightTest {
 				selection.audioMode(), selection.itinerary(), "마지막 장면은 야경"));
 		assertSame(ShotLight.ANY, onlyLast.fallback(0, 4));
 		assertSame(ShotLight.NIGHT, onlyLast.fallback(3, 4));
+	}
+
+	@Test void keepsTheOverallDirectionWhenOneCutAlsoHasASpecificTime() {
+		var selected = new Studio.Selection(selection.kind(), "다리", "교각", selection.audioMode(),
+				selection.itinerary(), "아침부터 밤까지, 두 번째 컷은 오후 3시. 메모");
+		var schedule = ShotSchedule.from("월정교 야경", selected);
+		assertEquals(List.of("아침", "낮", "일몰", "밤"), schedule.sequence());
+		assertSame(ShotLight.AFTERNOON, schedule.fallback(1, 4));
+		assertSame(ShotLight.SUNSET, schedule.fallback(2, 4));
+		assertFalse(schedule.toString().contains("메모"));
 	}
 
 	@Test void decodesSmallSamplesAndRejectsMissingCorruptOrContradictoryPhotos(@TempDir Path dir) throws Exception {
@@ -139,6 +152,35 @@ class ShotLightTest {
 		}
 	}
 
+	@Test void explicitTimesCorrectConflictingDraftLightLocallyAndPreserveTheComposition() {
+		var script = prepare("월정교 야경, 두 번째 컷은 일몰", List.of("아침의 교각", "한낮의 난간", "오전 7시 전경"),
+				"Slow pan along the bridge at 10 AM.");
+		verifyNoInteractions(references);
+		assertEquals(List.of("밤의 교각", "일몰의 난간", "밤 전경"), script.cuts().stream().map(Studio.Cut::scene).toList());
+		assertEquals("Slow pan along the bridge at night.", script.cuts().getFirst().motion());
+		assertEquals("A skyline at sunset.", ShotLight.SUNSET.retime("A skyline at morning daylight.", true));
+		for (var cut : script.cuts()) {
+			assertFalse(cut.continuePrevious());
+			assertSame(ShotLight.in(cut.scene()), ShotLight.in(cut.motion()));
+		}
+	}
+
+	@Test void keepsAnUnevenButCorrectSequenceAndRepairsAnInvertedOneWithoutCallingAgain() {
+		var scenes = List.of("아침의 다리", "아침의 강물", "아침의 난간", "일몰의 다리");
+		var script = prepare("월정교 아침과 일몰", scenes);
+		assertEquals(scenes, script.cuts().stream().map(Studio.Cut::scene).toList());
+		var reversed = prepare("월정교 일몰에서 아침으로", scenes);
+		assertEquals(List.of(ShotLight.SUNSET, ShotLight.SUNSET, ShotLight.MORNING, ShotLight.MORNING),
+				reversed.cuts().stream().map(ShotLight::forCut).toList());
+	}
+
+	@Test void anUntimedConnectionCannotCarryAnUncheckedPhotoIntoAnExplicitNightShot() {
+		var script = prepare("월정교 마지막 컷은 밤", List.of("난간", "기와", "강물"));
+		assertTrue(script.cuts().get(1).continuePrevious());
+		assertFalse(script.cuts().getLast().continuePrevious());
+		assertSame(ShotLight.NIGHT, ShotLight.forCut(script.cuts().getLast()));
+	}
+
 	@Test void daylightReferenceIsNotAssignedToAWriterChosenNightShot(@TempDir Path dir) throws Exception {
 		var preview = Files.readAllBytes(picture(dir, "reference", 0x72bdff, 0x63a148));
 		when(references.storyboardPhotos(any(), any())).thenReturn(List.of(
@@ -152,6 +194,10 @@ class ShotLightTest {
 	}
 
 	private Studio.Script prepare(String topic, List<String> scenes) {
+		return prepare(topic, scenes, "slow camera");
+	}
+
+	private Studio.Script prepare(String topic, List<String> scenes, String motion) {
 		var providers = mock(StudioProviders.class);
 		var jobs = mock(StudioRepository.class);
 		var writer = mock(ScriptGenerator.class);
@@ -164,7 +210,7 @@ class ShotLightTest {
 		when(writer.generate(eq(topic), eq(selection), any())).thenAnswer(invocation -> {
 			invocation.<Supplier<List<ScriptGenerator.PhotoInput>>>getArgument(2).get();
 			var cuts = IntStream.range(0, scenes.size()).mapToObj(index ->
-					new Studio.DraftCut("장면", "월정교", scenes.get(index), "slow camera", null, 7, index > 0)).toList();
+					new Studio.DraftCut("장면", "월정교", scenes.get(index), motion, null, 7, index > 0)).toList();
 			return new Studio.Draft("다리", null, cuts);
 		});
 		var script = StudioDrafts.prepare(job, providers, jobs, references, mock(TravelDestinations.class), "PHOTO_LOOKUP");

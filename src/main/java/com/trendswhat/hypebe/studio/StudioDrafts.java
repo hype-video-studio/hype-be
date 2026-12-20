@@ -55,6 +55,7 @@ final class StudioDrafts {
 		}
 		var cuts = new ArrayList<Studio.Cut>();
 		var durations = SegmentPlanner.durations(draft.cuts());
+		var timing = schedule.withDraftTiming(draft.cuts());
 		int start = 0;
 		for (var proposed : draft.cuts()) {
 			int index = cuts.size();
@@ -65,16 +66,20 @@ final class StudioDrafts {
 			var motion = text(proposed.motion(), 550);
 			var sceneLight = ShotLight.in(scene);
 			var motionLight = ShotLight.in(motion);
-			var light = sceneLight.specified() ? sceneLight : motionLight;
-			if (!light.specified()) light = schedule.fallback(index, draft.cuts().size());
+			var light = timing.fallback(index, draft.cuts().size());
+			if (!light.specified()) light = sceneLight.specified() ? sceneLight : motionLight;
 			if (!light.specified()) light = ShotLight.in(title);
-			if (light.specified() && !sceneLight.specified()) scene = text(light.label() + " · " + scene, 350);
-			if (light.specified() && !motionLight.specified()) motion = text(light.promptCue() + " " + motion, 550);
+			if (light.specified() && light != sceneLight) {
+				scene = text(sceneLight.specified() ? light.retime(scene, false) : light.label() + " · " + scene, 350);
+			}
+			if (light.specified() && light != motionLight) {
+				motion = text(motionLight.specified() ? light.retime(motion, true) : light.promptCue() + " " + motion, 550);
+			}
 			var input = sourcePhotos.get(place);
 			Studio.Photo photo = null;
 			if (input != null && light.matchesReference(input)) photo = sourcePhotos.remove(place).photo();
 			boolean continues = index > 0 && Boolean.TRUE.equals(proposed.continuePrevious())
-					&& light.compatibleWith(ShotLight.forCut(cuts.getLast()));
+					&& light.canContinueFrom(ShotLight.forCut(cuts.getLast()));
 			cuts.add(new Studio.Cut(title, place, scene, motion,
 					job.selection().audioMode() == Studio.AudioMode.VOCAL ? optionalText(proposed.lyric(), 100) : null,
 					photo, start, end, continues, optionalText(proposed.placeEnglish(), 90)));

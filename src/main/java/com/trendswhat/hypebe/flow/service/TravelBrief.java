@@ -31,7 +31,7 @@ public record TravelBrief(String area, List<String> landmarks, List<String> them
 			"바다", "산책로", "단풍", "벚꽃", "골목", "박물관", "미술관", "숲", "해안", "바닷길", "조용한", "감성", "활기찬");
 	private static final Pattern DATES = Pattern.compile("(?<!\\d)(?:20[0-9]{2}\\s*년|(?:1[0-2]|[1-9])\\s*월|[1-9]\\s*박\\s*\\d{1,2}\\s*일)");
 	private record Cue(String label, Pattern pattern) {
-		Cue(String label, String expression) { this(label, Pattern.compile(expression)); }
+		Cue(String label, String expression) { this(label, Pattern.compile(expression, Pattern.CASE_INSENSITIVE)); }
 	}
 	// Keep the order the user gave, including a return to the first time of day.
 	// Only these fixed labels may leave the studio. Place names and camera height
@@ -54,7 +54,7 @@ public record TravelBrief(String area, List<String> landmarks, List<String> them
 	// Recognize wall-clock instructions, but never clip timing such as 0:06 or a duration in hours.
 	private static final Pattern CLOCK = Pattern.compile(
 			"(?:(?:(오전|오후)\\s*(1[0-2]|0?[1-9])|(?<!\\d)(0\\d|1[3-9]|2[0-3]))\\s*시(?!간|점|대|즌|청))"
-			+ "|(?<![\\d:])(1[0-2]|0?[1-9])(?::[0-5]\\d)?\\s*([ap]m)(?![a-z])");
+			+ "|(?<![\\d:])(1[0-2]|0?[1-9])(?::[0-5]\\d)?\\s*([ap]m)(?![a-z])", Pattern.CASE_INSENSITIVE);
 
 	private static String phase(int hour) {
 		if (hour < 4 || hour >= 20) return "밤";
@@ -65,13 +65,16 @@ public record TravelBrief(String area, List<String> landmarks, List<String> them
 		return "해질녘";
 	}
 
-	public static List<String> lightSequence(String text) {
+	/** Positions in the supplied text and fixed vocabulary only. A clock replaces its AM/PM cue. */
+	public record LightSpan(int start, int end, String label) {}
+
+	public static List<LightSpan> lightSpans(String text) {
 		if (text == null || text.isBlank()) return List.of();
-		var normalized = Normalizer.normalize(text, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT).replace('_', ' ');
-		var matches = new TreeMap<Integer, String>();
+		var normalized = text.replace('_', ' ');
+		var matches = new TreeMap<Integer, LightSpan>();
 		for (var light : LIGHTS) {
 			var matcher = light.pattern().matcher(normalized);
-			while (matcher.find()) matches.put(matcher.start(), light.label());
+			while (matcher.find()) matches.put(matcher.start(), new LightSpan(matcher.start(), matcher.end(), light.label()));
 		}
 		var clock = CLOCK.matcher(normalized);
 		while (clock.find()) {
@@ -79,13 +82,19 @@ public record TravelBrief(String area, List<String> landmarks, List<String> them
 			if (clock.group(3) != null) hour = Integer.parseInt(clock.group(3));
 			else {
 				boolean korean = clock.group(1) != null;
-				boolean pm = korean ? "오후".equals(clock.group(1)) : "pm".equals(clock.group(5));
+				boolean pm = korean ? "오후".equals(clock.group(1)) : "pm".equalsIgnoreCase(clock.group(5));
 				hour = Integer.parseInt(clock.group(korean ? 2 : 4)) % 12 + (pm ? 12 : 0);
 			}
-			matches.put(clock.start(), phase(hour));
+			matches.put(clock.start(), new LightSpan(clock.start(), clock.end(), phase(hour)));
 		}
+		return List.copyOf(matches.values());
+	}
+
+	public static List<String> lightSequence(String text) {
+		if (text == null || text.isBlank()) return List.of();
 		var labels = new ArrayList<String>();
-		for (var label : matches.values()) {
+		for (var match : lightSpans(Normalizer.normalize(text, Normalizer.Form.NFKC))) {
+			var label = match.label();
 			if (labels.isEmpty() || !labels.getLast().equals(label)) labels.add(label);
 			if (labels.size() == 8) break;
 		}

@@ -101,8 +101,9 @@ class OpenAiScriptGenerator implements ScriptGenerator {
 						If the selected idea has a direction, apply its creative notes to framing, mood and motion.
 						Keep the verified travel subject, itinerary, actual photo contents, timing and selected audio mode.
 
-						Follow lighting.sequence in its given order, even if it goes backwards in time. A single phase applies
-						to every shot. Spread multiple phases across the cuts, including the first and the last phase.
+						Follow lighting.sequence in its given order, even if it goes backwards in time. It takes priority over
+						any conflicting time in the topic, treatment or notes. A single phase applies to every shot.
+						Use enough cuts to cover the phases and numbered shots. Spread the phases evenly from first to last.
 						lighting.byCut overrides the sequence for that shot (one-based positions, "last" for the final cut).
 						For a timed story write the matching Korean time of day in each scene and matching light in its English
 						motion. Match visible sky, shadows, reflections and practical lights to that phase. A time change always

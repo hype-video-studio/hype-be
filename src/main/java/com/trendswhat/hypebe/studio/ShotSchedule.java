@@ -1,5 +1,6 @@
 package com.trendswhat.hypebe.studio;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -20,7 +21,8 @@ record ShotSchedule(List<String> sequence, Map<String, String> byCut) {
 		if (instructions.byCut().isEmpty()) return instructions.timed() ? instructions : times;
 		var overrides = new LinkedHashMap<>(times.byCut());
 		overrides.putAll(instructions.byCut());
-		return new ShotSchedule(times.sequence(), Map.copyOf(overrides));
+		var sequence = instructions.sequence().isEmpty() ? times.sequence() : instructions.sequence();
+		return new ShotSchedule(sequence, Map.copyOf(overrides));
 	}
 
 	private static ShotSchedule parse(String text) {
@@ -55,7 +57,21 @@ record ShotSchedule(List<String> sequence, Map<String, String> byCut) {
 
 	boolean timed() { return !sequence.isEmpty() || !byCut.isEmpty(); }
 
-	/** Fill an omitted lighting cue without another model call. */
+	/** A compliant draft can linger on a phase, e.g. three morning shots followed by one sunset. */
+	ShotSchedule withDraftTiming(List<Studio.DraftCut> cuts) {
+		if (sequence.size() < 2 || !byCut.isEmpty()) return this;
+		var phases = new ArrayList<String>();
+		var timing = new ArrayList<String>();
+		for (var cut : cuts) {
+			var light = ShotLight.in(cut.scene() + " " + cut.motion());
+			if (!light.specified()) return this;
+			if (timing.isEmpty() || !timing.getLast().equals(light.label())) phases.add(light.label());
+			timing.add(light.label());
+		}
+		return phases.equals(sequence) ? new ShotSchedule(List.copyOf(timing), byCut) : this;
+	}
+
+	/** Per-cut instructions take priority over the overall time progression. */
 	ShotLight fallback(int index, int count) {
 		String light = byCut.get(Integer.toString(index + 1));
 		if (light == null && index == count - 1) light = byCut.get("last");

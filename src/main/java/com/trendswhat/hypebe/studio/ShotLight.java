@@ -6,7 +6,9 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.text.Normalizer;
 import java.util.List;
+import java.util.Locale;
 
 import javax.imageio.ImageIO;
 import javax.imageio.stream.FileImageInputStream;
@@ -60,12 +62,31 @@ enum ShotLight {
 		return light.specified() ? light : in(cut.title());
 	}
 
-	boolean compatibleWith(ShotLight other) {
-		return this == other || !specified() || !other.specified();
+	/** Correct a conflicting time in the writer's draft locally, retaining the shot and camera movement. */
+	String retime(String draft, boolean english) {
+		var text = Normalizer.normalize(draft, Normalizer.Form.NFKC);
+		var replacement = english ? (this == DAY ? "daylight" : name().toLowerCase(Locale.ROOT)) : label;
+		var result = new StringBuilder();
+		int end = 0;
+		for (var span : TravelBrief.lightSpans(text)) {
+			if (span.start() < end) continue;
+			// "Morning daylight" describes one phase, even though both words are recognised.
+			if (end == 0 || !text.substring(end, span.start()).isBlank()) {
+				result.append(text, end, span.start()).append(replacement);
+			}
+			end = span.end();
+		}
+		return result.append(text, end, text.length()).toString();
+	}
+
+	boolean canContinueFrom(ShotLight previous) {
+		// An untimed continuation can inherit the previous shot. A newly specified
+		// light needs its own checked source if the previous light is unknown.
+		return !specified() || this == previous;
 	}
 
 	static boolean compatible(Studio.Cut previous, Studio.Cut next) {
-		return forCut(previous).compatibleWith(forCut(next));
+		return forCut(next).canContinueFrom(forCut(previous));
 	}
 
 	boolean matches(Studio.Photo photo, Path file) {
