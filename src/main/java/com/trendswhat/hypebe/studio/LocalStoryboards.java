@@ -216,7 +216,7 @@ class LocalStoryboards {
 						cut.endSecond() - cut.startSecond(), credit(photo)));
 			}
 			var own = job.audioUpload() == null ? null : files.audio(job.id(), job.audioUpload());
-			movie.compose(job.id(), shots, job.selection().audioMode() != Studio.AudioMode.SILENT, own,
+			movie.compose(job.id(), shots, own,
 					(ready, target) -> projects.finish(job, owner, ready, target));
 		} catch (IOException error) {
 			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "Check images and audio", error);

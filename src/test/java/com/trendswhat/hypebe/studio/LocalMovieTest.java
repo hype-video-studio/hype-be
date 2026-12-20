@@ -1,11 +1,42 @@
 package com.trendswhat.hypebe.studio;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.util.List;
 import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
 
 class LocalMovieTest {
+	@Test void usesExplicitMusicAndLeavesNewPhotosSilentOtherwise() {
+		var shots = List.of(new LocalMovie.Shot(Path.of("still.jpg"), false, 30));
+		var silent = LocalMovie.arguments(shots, null);
+		assertTrue(silent.contains("-an"));
+		assertEquals(1, silent.stream().filter("-i"::equals).count());
+
+		var audio = Path.of("uploaded.wav");
+		var supplied = LocalMovie.arguments(shots, audio);
+		assertFalse(supplied.contains("-an"));
+		assertEquals(audio.toString(), supplied.get(supplied.lastIndexOf("-i") + 1));
+		assertTrue(supplied.contains("1:a:0"));
+	}
+
+	@Test void keepsOriginalDepthAudioAndOtherwiseUsesOnlyExplicitMusic(@TempDir Path work) throws IOException {
+		var original = work.resolve("original.mp4");
+		var audio = work.resolve("uploaded.wav");
+		assertEquals(List.of("-an"), DepthRenderer.audioArguments(null, original));
+		var supplied = DepthRenderer.audioArguments(audio, original);
+		assertEquals(audio.toString(), supplied.get(supplied.indexOf("-i") + 1));
+		assertTrue(supplied.contains("1:a:0"));
+
+		Files.createFile(original);
+		var preserved = DepthRenderer.audioArguments(audio, original);
+		assertEquals(original.toString(), preserved.get(preserved.indexOf("-i") + 1));
+		assertTrue(preserved.contains("1:a:0?"));
+		assertEquals("copy", preserved.get(preserved.indexOf("-c:a") + 1));
+	}
+
 	@Test void movesPhotosContinuouslyWithTheSameFramingAndTiming() {
 		var photo = new LocalMovie.Shot(Path.of("original.jpg"), false, 6, "Photo credit");
 		var clip = new LocalMovie.Shot(Path.of("recording.mp4"), true, 24);

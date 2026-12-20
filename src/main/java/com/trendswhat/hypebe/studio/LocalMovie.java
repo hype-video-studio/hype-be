@@ -159,15 +159,15 @@ class LocalMovie {
 		return args;
 	}
 
-	void compose(UUID id, List<Shot> shots, boolean score, Path ownMusic, EditorResolution grid)
+	void compose(UUID id, List<Shot> shots, Path ownMusic, EditorResolution grid)
 			throws IOException, InterruptedException {
-		compose(id, shots, score, ownMusic, grid, (ready, target) ->
+		compose(id, shots, ownMusic, grid, (ready, target) ->
 				Files.move(ready, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING));
 	}
 
-	void compose(UUID id, List<Shot> shots, boolean score, Path ownMusic, Publish publish)
+	void compose(UUID id, List<Shot> shots, Path ownMusic, Publish publish)
 			throws IOException, InterruptedException {
-		compose(id, shots, score, ownMusic, EditorResolution.HD, publish);
+		compose(id, shots, ownMusic, EditorResolution.HD, publish);
 	}
 
 	// The editor keeps its HD clock and preview. Save the full-quality source alongside
@@ -185,7 +185,7 @@ class LocalMovie {
 		return preview;
 	}
 
-	void compose(UUID id, List<Shot> shots, boolean score, Path ownMusic, EditorResolution requested, Publish publish)
+	void compose(UUID id, List<Shot> shots, Path ownMusic, EditorResolution requested, Publish publish)
 			throws IOException, InterruptedException {
 		var target = files.video(id);
 		var work = Files.createTempDirectory(target.getParent(), "compose-");
@@ -204,12 +204,7 @@ class LocalMovie {
 				original = files.originalMaster(id);
 				grid = EditorResolution.FHD;
 			}
-			Path music = ownMusic;
-			if (!replace && score && music == null) {
-				music = work.resolve("score.m4a");
-				resource("score.m4a", music);
-			}
-			StudioFiles.run(work, replace ? replaceShots(shots, original, grid) : arguments(shots, music, grid),
+			StudioFiles.run(work, replace ? replaceShots(shots, original, grid) : arguments(shots, ownMusic, grid),
 					grid == EditorResolution.HD ? 100 : 180);
 			Path staged = work.resolve("ready.mp4");
 			StudioFiles.validatePicture(work, staged, grid);

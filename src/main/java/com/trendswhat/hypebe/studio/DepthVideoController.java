@@ -107,7 +107,7 @@ class DepthVideoController {
 					copies.publish(target, owner, original, "입체 영상", ready, file);
 				} else {
 					var shots = renderSome(body, job, target, work);
-					movie.compose(target, shots, job.selection().audioMode() != Studio.AudioMode.SILENT, audio,
+					movie.compose(target, shots, audio,
 							(ready, video) -> copies.publish(target, owner, original, "입체 영상", ready, video));
 				}
 			} finally { clean(work); }
@@ -129,7 +129,7 @@ class DepthVideoController {
 			}
 			var audio = job.audioUpload() == null ? null : files.audio(target, job.audioUpload());
 			var original = new LocalRenditions.Original(job);
-			movie.compose(target, shots, job.selection().audioMode() != Studio.AudioMode.SILENT, audio, EditorResolution.FHD,
+			movie.compose(target, shots, audio, EditorResolution.FHD,
 					(ready, video) -> copies.publish(target, owner, original, "세로 구도", ready, video));
 		});
 	}

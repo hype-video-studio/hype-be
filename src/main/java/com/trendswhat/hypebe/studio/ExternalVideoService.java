@@ -180,7 +180,7 @@ class ExternalVideoService {
 			}
 			var music = snapshot.audioUpload() == null ? null : files.audio(job.id(), snapshot.audioUpload());
 			try {
-				movie.compose(job.id(), shots, snapshot.selection().audioMode() != Studio.AudioMode.SILENT, music,
+				movie.compose(job.id(), shots, music,
 						(ready, target) -> jobs.publish(active, owner, ready, target));
 			} catch (IOException | InterruptedException | RuntimeException failed) {
 				if (failed instanceof InterruptedException) Thread.currentThread().interrupt();

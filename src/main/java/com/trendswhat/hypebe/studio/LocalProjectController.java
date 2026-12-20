@@ -136,7 +136,7 @@ class LocalProjectController {
 					marks.get(i), marks.get(i + 1), false, null, hasSound ? true : null));
 			media.add(asset);
 		}
-		movie.compose(id, shots, false, null, grid);
+		movie.compose(id, shots, null, grid);
 		return new Studio.Script(title, null, cuts, null, fileCaptions);
 	}
 }

@@ -42,20 +42,7 @@ final class DepthRenderer {
 					+ "fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=6:x=30:y=h-70:"
 					+ "enable='between(n," + cut.startSecond() * 24 + "," + (cut.endSecond() * 24 - 1) + ")'");
 		}
-		if (!Files.isRegularFile(original) && audio == null && job.selection().audioMode() != Studio.AudioMode.SILENT) {
-			audio = work.resolve("score.m4a");
-			LocalMovie.resource("score.m4a", audio);
-		}
-		if (Files.isRegularFile(original)) {
-			command.addAll(List.of("-protocol_whitelist", "file,pipe", "-i", original.toString(),
-					"-map", "0:v:0", "-map", "1:a:0?", "-c:a", "copy"));
-		} else if (audio == null) {
-			command.add("-an");
-		} else {
-			command.addAll(List.of("-protocol_whitelist", "file,pipe", "-stream_loop", "-1", "-i", audio.toString(),
-					"-map", "0:v:0", "-map", "1:a:0", "-af", "atrim=duration=30,afade=t=out:st=29:d=1",
-					"-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "160k"));
-		}
+		command.addAll(audioArguments(audio, original));
 		if (!credits.isEmpty()) command.addAll(List.of("-vf", String.join(",", credits)));
 		command.addAll(List.of("-t", "30", "-bf", "0", "-video_track_timescale", "12288"));
 		encode(work, command, frames, "19", "ready.mp4");
@@ -63,6 +50,17 @@ final class DepthRenderer {
 		StudioFiles.validatePicture(work, staged);
 		StudioFiles.validateEditorClock(work, staged);
 		return staged;
+	}
+
+	static List<String> audioArguments(Path audio, Path original) {
+		if (Files.isRegularFile(original)) {
+			return List.of("-protocol_whitelist", "file,pipe", "-i", original.toString(),
+					"-map", "0:v:0", "-map", "1:a:0?", "-c:a", "copy");
+		}
+		if (audio == null) return List.of("-an");
+		return List.of("-protocol_whitelist", "file,pipe", "-stream_loop", "-1", "-i", audio.toString(),
+				"-map", "0:v:0", "-map", "1:a:0", "-af", "atrim=duration=30,afade=t=out:st=29:d=1",
+				"-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "160k");
 	}
 
 	private static void encode(Path work, List<String> args, Frames source, String crf, String name)
