@@ -27,6 +27,27 @@ class LocalMovieTest {
 		assertTrue(graph.contains("settb=1/24,setpts=N[v0];[v0]concat=n=1:v=1:a=0"));
 	}
 
+	@Test void normalizesMixedInputsBeforeAssemblyAndTagsBothPortraitSizes() {
+		var portrait = new PortraitCamera.View(0, 47, PortraitCamera.Move.STILL);
+		var framed = new LocalMovie.Shot(Path.of("still.jpg"), false, 4, null, null, portrait);
+		var photo = new LocalMovie.Shot(Path.of("scene.jpg"), false, 22);
+		var clip = new LocalMovie.Shot(Path.of("enhanced.mp4"), true, 4);
+		var shots = List.of(framed, photo, clip);
+		for (var grid : EditorResolution.values()) {
+			var mix = LocalMovie.arguments(shots, null, grid);
+			var replace = LocalMovie.replaceShots(shots, Path.of("previous.mp4"), grid);
+			for (var args : List.of(mix, replace)) {
+				for (var flag : List.of("-colorspace", "-color_primaries", "-color_trc"))
+					assertEquals("bt709", args.get(args.indexOf(flag) + 1));
+				assertEquals("tv", args.get(args.indexOf("-color_range") + 1));
+				var graph = args.get(args.indexOf("-filter_complex") + 1);
+				assertTrue(graph.contains("out_color_matrix=bt709:out_range=tv"));
+				assertTrue(graph.indexOf("out_color_matrix=bt709") < graph.indexOf("overlay="));
+				assertTrue(graph.contains("scale=" + grid.width + ":" + grid.height));
+			}
+		}
+	}
+
 	@Test void dividesThirtySecondsWithoutChangingTheClock() {
 		for (int count=1;count<=8;count++) {
 			var marks=LocalMovie.boundaries(count);

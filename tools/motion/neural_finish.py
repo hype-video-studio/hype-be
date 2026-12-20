@@ -63,6 +63,15 @@ def times(source_frames, frames):
         yield first, remainder / (frames - 1)
 
 
+def h264_options(seconds):
+    # Keep the entire packet, including a two-second VBV buffer, below 50 MB.
+    # Short, detailed shots can use the same peak rate as the FHD master.
+    if not 1 <= seconds <= 30:
+        raise ValueError("Invalid duration")
+    peak = min(26000, 360000 // (seconds + 2))
+    return {"preset": "fast", "crf": "14", "maxrate": f"{peak}k", "bufsize": f"{2 * peak}k"}
+
+
 def render(clip, count, seconds, device, monitor, lock=None):
     if not 1 <= seconds <= 30 or count not in (49, 65, 81) or not installed(verify=True):
         raise ValueError("Unsupported shot or incomplete local installation")
@@ -124,9 +133,11 @@ def render(clip, count, seconds, device, monitor, lock=None):
     output = io.BytesIO()
     with torch.inference_mode(), av.open(output, "w", format="mp4") as dest:
         motion, detail = models(torch)
-        stream = dest.add_stream("libx264", rate=24, options={"preset": "fast", "crf": "14",
-                                                              "maxrate": "11000k", "bufsize": "22000k"})
+        stream = dest.add_stream("libx264", rate=24, options=h264_options(seconds))
         stream.width, stream.height, stream.pix_fmt, stream.thread_count = 1080, 1920, "yuv420p", 2
+        # H.264 value 1 denotes BT.709 for these three properties. Mark TV range as well.
+        context = stream.codec_context
+        context.colorspace = context.color_primaries = context.color_trc = context.color_range = 1
         previous = None
         for i, fraction in times(count, seconds * 24):
             check()
@@ -147,7 +158,9 @@ def render(clip, count, seconds, device, monitor, lock=None):
             image = cv.addWeighted(base, 1., correction, .67, 0., dtype=cv.CV_8U)
             if camera is not None:
                 image = camera.apply(image, (i + fraction) / (count - 1))
-            for packet in stream.encode(av.VideoFrame.from_ndarray(image, format="rgb24")):
+            # Convert the RGB values using the same matrix advertised in the bitstream.
+            frame = av.VideoFrame.from_ndarray(image, format="rgb24")
+            for packet in stream.encode(frame.reformat(format="yuv420p", dst_colorspace="ITU709")):
                 dest.mux(packet)
         for packet in stream.encode():
             dest.mux(packet)

@@ -62,10 +62,15 @@ class LocalMovie {
 				+ ":x=" + grid.pixels(30) + ":y=h-" + grid.pixels(70);
 	}
 
+	// Convert each input before overlay/concat. A tag alone would change the
+	// appearance of earlier untagged (BT.601) local shots on HD displays.
+	static final String SDR = ":out_color_matrix=bt709:out_range=tv";
+
 	private static void encoder(List<String> args, EditorResolution grid, String quality, String name) {
 		if (grid == EditorResolution.FHD) args.addAll(List.of("-maxrate", "26M", "-bufsize", "52M"));
 		args.addAll(List.of("-t", "30", "-r", "24", "-c:v", "libx264", "-threads:v", "3", "-preset", "veryfast",
 				"-crf", grid == EditorResolution.FHD ? "15" : quality, "-bf", "0", "-pix_fmt", "yuv420p",
+				"-colorspace", "bt709", "-color_trc", "bt709", "-color_primaries", "bt709", "-color_range", "tv",
 				"-video_track_timescale", "12288", "-movflags", "+faststart", name));
 	}
 
@@ -92,9 +97,10 @@ class LocalMovie {
 			} else {
 				if (shot.video()) graph.append("trim=end_frame=").append(frames).append(",");
 				graph.append("setsar=1,split[back").append(i).append("][front").append(i).append("];")
-					.append("[back").append(i).append("]scale=90:160:force_original_aspect_ratio=increase,crop=90:160,")
-					.append("gblur=sigma=7,eq=brightness=-0.18,scale=").append(size).append(",setsar=1[bg").append(i).append("];")
-					.append("[front").append(i).append("]scale=").append(size).append(":force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1[fg").append(i).append("];")
+					.append("[back").append(i).append("]scale=90:160:force_original_aspect_ratio=increase" + SDR + ",format=yuv420p,crop=90:160,")
+					.append("gblur=sigma=7,eq=brightness=-0.18,scale=").append(size).append(SDR).append(",setsar=1[bg").append(i).append("];")
+					.append("[front").append(i).append("]scale=").append(size).append(":force_original_aspect_ratio=decrease:force_divisible_by=2")
+					.append(SDR).append(",setsar=1[fg").append(i).append("];")
 					.append("[bg").append(i).append("][fg").append(i).append("]overlay=(W-w)/2:(H-h)/2:shortest=1,format=yuv420p,");
 				if (!shot.video()) graph.append(photoMove(frames));
 			}
@@ -127,7 +133,7 @@ class LocalMovie {
 			throw new IllegalArgumentException("Invalid project length");
 		var args = new ArrayList<>(List.of("ffmpeg", "-v", "error", "-nostdin", "-filter_complex_threads", "2",
 				"-threads", "2", "-protocol_whitelist", "file,pipe", "-i", original.toString()));
-		String scale = "scale=" + grid.width + ":" + grid.height + ":flags=lanczos+accurate_rnd";
+		String scale = "scale=" + grid.width + ":" + grid.height + ":flags=lanczos+accurate_rnd" + SDR;
 		var graph = new StringBuilder("[0:v:0]fps=24,").append(scale).append(",setsar=1,settb=1/24,setpts=N[v0]");
 		int stream = 0, start = 0;
 		for (int i = 0; i < shots.size(); i++) {
@@ -168,7 +174,7 @@ class LocalMovie {
 	private static Path preview(Path work, Path master, Path target) throws IOException, InterruptedException {
 		var args = new ArrayList<>(List.of("ffmpeg", "-v", "error", "-nostdin", "-filter_threads", "2",
 				"-threads", "2", "-i", master.toString(), "-map", "0:v:0", "-map", "0:a:0?", "-c:a", "copy",
-				"-vf", "scale=720:1280:flags=lanczos+accurate_rnd,setsar=1"));
+				"-vf", "scale=720:1280:flags=lanczos+accurate_rnd" + SDR + ",setsar=1"));
 		encoder(args, EditorResolution.HD, "18", "preview.mp4");
 		StudioFiles.run(work, args, 100);
 		var preview = work.resolve("preview.mp4");

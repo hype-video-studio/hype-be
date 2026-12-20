@@ -11,6 +11,18 @@ import wan
 
 
 class FinishTests(unittest.TestCase):
+    def test_short_shots_can_use_master_bitrate_within_the_clip_limit(self):
+        self.assertEqual(finish.h264_options(3)["maxrate"], "26000k")
+        for length in range(1, 31):
+            options = finish.h264_options(length)
+            kbps = int(options["maxrate"].removesuffix("k"))
+            buffer = int(options["bufsize"].removesuffix("k"))
+            self.assertLessEqual(kbps * length + buffer, 360000)
+            self.assertGreaterEqual(kbps, 11000)
+        for length in (0, 31):
+            with self.assertRaises(ValueError):
+                finish.h264_options(length)
+
     def test_fractional_times_span_both_endpoints_even_for_a_long_or_short_cut(self):
         for source in (49, 65, 81):
             for seconds in (1, 4, 8, 30):

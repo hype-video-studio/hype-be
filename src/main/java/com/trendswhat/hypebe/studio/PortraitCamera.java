@@ -21,7 +21,7 @@ final class PortraitCamera {
 			int last = frames - 1;
 			String base = "trim=end_frame=1,setsar=1,crop=w='min(iw,ih*9/16)':h='min(ih,iw*16/9)'"
 					+ ":x=(iw-ow)*" + position + "/100:y=(ih-oh)*" + position + "/100:exact=1,"
-					+ "scale=" + grid.width + ":" + grid.height + ":flags=lanczos+accurate_rnd,setsar=1,"
+					+ "scale=" + grid.width + ":" + grid.height + ":flags=lanczos+accurate_rnd" + LocalMovie.SDR + ",setsar=1,"
 					+ "format=yuv420p,loop=loop=" + last + ":size=1:start=0,";
 			if (move == Move.STILL) return base;
 			// The same easing and crop margins are used by the browser preview.
