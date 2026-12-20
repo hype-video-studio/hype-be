@@ -65,8 +65,10 @@ class LocalPhotoWorkerTest {
 		doReturn("verified").when(files).photoFingerprint(id, 2, actual);
 		worker.work();
 		var order = inOrder(photos, jobs, images);
-		order.verify(photos).realPhotos(eq(missing.place()), any());
-		order.verify(photos).realPhotos(eq("월정교"), any());
+		// Both independently scheduled lookups must precede the first billable call.
+		order.verify(photos, times(2)).realPhotos(anyString(), any());
+		verify(photos).realPhotos(eq(missing.place()), any());
+		verify(photos).realPhotos(eq("월정교"), any());
 		order.verify(jobs).checkpointScript(eq(job), any(), eq("PHOTO_LOOKUP"));
 		order.verify(jobs).reserveLocalImages(job);
 		order.verify(jobs).checkpointScript(eq(job), any(), eq("IMAGE_SUBMITTING"));
@@ -99,7 +101,7 @@ class LocalPhotoWorkerTest {
 
 	@Test void sharesLinkedPhotosAndNeedsOnlyOneCall() {
 		var first = cut("월정교", 0);
-		var linked = new Studio.Cut("다음", "월정교", "야경", "근접", null, null, 10, 20, true);
+		var linked = new Studio.Cut("다음", "월정교", "난간", "근접", null, null, 10, 20, true);
 		var job = pending(first, linked);
 		worker.prepare(job);
 		var result = finished(job, null);
@@ -148,6 +150,82 @@ class LocalPhotoWorkerTest {
 				destinations, true, "fixture").available());
 		assertFalse(new OpenAiReferenceImageGenerator("disabled", "https://api.openai.com/v1",
 				destinations, false, "fixture").available());
+	}
+
+	@Test void verifiesTheLightBeforeSelectingRealPhotosAndReusesGeneratedFramesByDirection() throws Exception {
+		var night = new Studio.Cut("다리", "월정교", "야경의 다리와 물결", "Slow pan", null, null, 0, 6, false);
+		var day = new Studio.Cut("다리", "월정교", "낮의 다리와 물결", "Slow pan", null, null, 6, 14, true);
+		assertFalse(day.continuesMotionFrom(night));
+		var dark = new Studio.Photo("https://tong.visitkorea.or.kr/bridge-night.jpg", null, "한국관광공사", "공공누리");
+		for (var candidate : List.of(actual, dark)) {
+			doReturn(true).when(files).savePhoto(id, candidate);
+			var photo = files.photo(id, 0, candidate);
+			java.nio.file.Files.createDirectories(photo.getParent());
+			var im = new java.awt.image.BufferedImage(320, 480, java.awt.image.BufferedImage.TYPE_INT_RGB);
+			var g = im.createGraphics();
+			g.setColor(candidate == actual ? java.awt.Color.WHITE : new java.awt.Color(12, 20, 32));
+			g.fillRect(0, 0, 320, 480);
+			g.dispose();
+			javax.imageio.ImageIO.write(im, "jpg", photo.toFile());
+		}
+		when(photos.realPhotos(eq("월정교"), eq(ShotLight.NIGHT), any())).thenAnswer(call -> Stream.of(actual, dark));
+		when(photos.realPhotos(eq("월정교"), eq(ShotLight.DAY), any())).thenAnswer(call -> Stream.of(dark, actual));
+		var job = pending(night, day);
+		worker.prepare(job);
+		var shots = finished(job, null).cuts();
+		assertEquals(dark.url(), shots.getFirst().photo().url());
+		assertEquals(actual.url(), shots.getLast().photo().url());
+		when(photos.candidates("월정교", ShotLight.NIGHT)).thenAnswer(call -> Stream.of(actual, dark));
+		when(photos.candidates("월정교", ShotLight.DAY)).thenAnswer(call -> Stream.of(dark, actual));
+		assertEquals(shots, references.resolve(id, job.script()).cuts());
+		verify(images, never()).generate(any());
+		verify(jobs, never()).reserveLocalImages(any());
+	}
+
+	@Test void automaticallyGeneratesMissingTimedPhotoOnlyAfterRejectingTheWrongLight() throws Exception {
+		var cut = new Studio.Cut("처마", "월정교", "밤의 처마", "Wide view", null, null, 0, 6, false);
+		var job = pending(cut);
+		var wrong = new Studio.Photo("https://tong.visitkorea.or.kr/daylight.jpg", null, "한국관광공사", "공공누리");
+		when(photos.realPhotos(eq(cut.place()), eq(ShotLight.NIGHT), any())).thenAnswer(c -> Stream.of(wrong));
+		var path = files.photo(id, 0, wrong);
+		java.nio.file.Files.createDirectories(path.getParent());
+		java.nio.file.Files.write(path, StudioPhotoLinksTest.sample(320, 480).readAllBytes());
+		worker.prepare(job);
+		var generated = finished(job, null).cuts().getFirst().photo();
+		assertEquals(Studio.PhotoOrigin.AI, generated.origin());
+		assertEquals(generated, references.cachedGeneration(id, 0, cut));
+		assertNull(references.cachedGeneration(id, 0, new Studio.Cut("처마", "월정교", "노을 속 처마", "Wide view", null, null, 0, 6, false)));
+		assertNull(references.cachedGeneration(id, 0, new Studio.Cut("다리", "월정교", "밤의 교각", "Wide view", null, null, 0, 6, false)));
+		verify(images, times(1)).generate(cut);
+	}
+
+	@Test void honorsCompatibleImageReceiptsFromThePreviousRelease() throws Exception {
+		var cut = cut("월정교", 0);
+		var key = Studio.digest(("travel-v1\n%s\n0\n%s\n%s".formatted(images.id(), cut.place(),
+				com.trendswhat.hypebe.flow.service.TravelBrief.cues(cut.scene() + " " + cut.motion())))
+				.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+		var expected = files.saveLocalPhoto(id, StudioPhotoLinksTest.sample(320, 480), Studio.PhotoOrigin.AI, key);
+		assertEquals(expected, references.cachedGeneration(id, 0, cut));
+		assertEquals(expected, references.generate(id, 0, cut));
+		verify(images, never()).generate(any());
+	}
+
+	@Test void independentLandmarksCanSearchTogetherButShareOneReservationOnlyAfterLookup() {
+		var both = new java.util.concurrent.CountDownLatch(2);
+		when(photos.realPhotos(anyString(), any())).thenAnswer(call -> {
+			both.countDown();
+			if (!both.await(3, java.util.concurrent.TimeUnit.SECONDS)) throw new AssertionError("Sequential search");
+			return Stream.of(actual);
+		});
+		doReturn(true).when(files).savePhoto(id, actual);
+		doReturn("same").when(files).photoFingerprint(eq(id), anyInt(), eq(actual));
+		var job = pending(cut("월정교", 0), cut("첨성대", 1));
+		worker.prepare(job);
+		var result = finished(job, null);
+		assertEquals(1, result.cuts().stream().filter(c -> actual.url().equals(c.photo().url())).count());
+		assertEquals(1, result.cuts().stream().filter(c -> c.photo().origin() == Studio.PhotoOrigin.AI).count());
+		verify(jobs).reserveLocalImages(job);
+		verify(images, times(1)).generate(any());
 	}
 
 	private Studio.Script finished(Studio.Job job, String issue) {

@@ -1,10 +1,14 @@
 package com.trendswhat.hypebe.studio;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Semaphore;
 
 import com.trendswhat.hypebe.flow.service.TravelDestinations;
 import org.slf4j.Logger;
@@ -13,7 +17,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-/** A provider draft is only requested for an explicit OpenAI selection in this queue. */
+/** Prepare licensed references before requesting any missing images from OpenAI. */
 @Component
 @ConditionalOnProperty(name = "studio.local-photos.enabled", havingValue = "true")
 @ConditionalOnProperty(name = "studio.script.provider", havingValue = "local")
@@ -39,7 +43,7 @@ class LocalPhotoWorker {
 		log.info("Registered travel photo lookup enabled, image generator ready: {}", references.imageGenerationAvailable());
 	}
 
-	@Scheduled(fixedDelay = 900)
+	@Scheduled(fixedDelay = 300)
 	void work() {
 		jobs.claimLocalPhotos().ifPresent(this::prepare);
 	}
@@ -91,36 +95,59 @@ class LocalPhotoWorker {
 			if (source != null) references.reserve(job.id(), i, source, urls, hashes);
 		}
 
-		// Finish real-photo searches for the entire storyboard before considering any paid calls.
-		for (int i = 0; i < cuts.size(); i++) {
-			var cut = cuts.get(i);
-			if (cut.photo() != null) continue;
-			if (i > 0 && cut.continuesMotionFrom(cuts.get(i - 1))) {
-				var shared = cuts.get(i - 1).photo();
-				if (shared == null) {
-					if (missing.contains(i - 1)) missing.add(i);
-					continue;
-				}
-				cuts.set(i, cut.withPhoto(shared));
-			} else {
-				String verified;
+		// Searches for different places can wait for the network concurrently. At the same place, process
+		// shots in script order so each following shot can skip files the previous one has already used.
+		var searches = new HashMap<Integer, CompletableFuture<Search>>();
+		var byPlace = new HashMap<String, CompletableFuture<Search>>();
+		var slots = new Semaphore(3);
+		try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+			for (int i = 0; i < cuts.size(); i++) {
+				var cut = cuts.get(i);
+				if (cut.photo() != null || (i > 0 && cut.continuesMotionFrom(cuts.get(i - 1)))) continue;
+				String place;
 				try {
-					verified = destinations.place(cut.place());
+					place = destinations.place(cut.place());
 				} catch (TravelDestinations.Required unknown) {
-					if (issue == null) issue = "PHOTO_UNVERIFIED";
+					issue = "PHOTO_UNVERIFIED";
 					continue;
 				}
-				var result = find(job.id(), i, verified, urls, hashes);
-				if (result.photo() == null) {
-					if (result.failed()) issue = "PHOTO_LOOKUP_FAILED";
-					else missing.add(i);
-					continue;
-				}
-				cuts.set(i, cut.withPhoto(result.photo()));
+				int index = i;
+				var previous = byPlace.getOrDefault(place, CompletableFuture.completedFuture(null));
+				var search = previous.thenApplyAsync(ignored -> {
+					slots.acquireUninterruptibly();
+					try {
+						return find(job.id(), index, place, ShotLight.forCut(cut), urls, hashes);
+					} finally {
+						slots.release();
+					}
+				}, executor);
+				searches.put(i, search);
+				byPlace.put(place, search);
 			}
-			if (!save(job, cuts, "PHOTO_LOOKUP")) return;
+			for (int i = 0; i < cuts.size(); i++) {
+				var cut = cuts.get(i);
+				if (cut.photo() != null) continue;
+				if (i > 0 && cut.continuesMotionFrom(cuts.get(i - 1))) {
+					var shared = cuts.get(i - 1).photo();
+					if (shared == null) {
+						if (missing.contains(i - 1)) missing.add(i);
+						continue;
+					}
+					cuts.set(i, cut.withPhoto(shared));
+				} else {
+					if (!searches.containsKey(i)) continue;
+					var result = searches.get(i).join();
+					if (result.photo() == null) {
+						if (result.failed()) issue = "PHOTO_LOOKUP_FAILED";
+						else missing.add(i);
+						continue;
+					}
+					cuts.set(i, cut.withPhoto(result.photo()));
+				}
+				if (!save(job, cuts, "PHOTO_LOOKUP")) return;
+			}
 		}
-
+		// Billable submissions remain serialized with durable checkpoints and a single daily reservation.
 		boolean counted = false;
 		for (int i : missing) {
 			var cut = cuts.get(i);
@@ -160,19 +187,25 @@ class LocalPhotoWorker {
 
 	private record Search(Studio.Photo photo, boolean failed) {}
 
-	private Search find(UUID id, int index, String place, Set<String> urls, Set<String> hashes) {
+	private Search find(UUID id, int index, String place, ShotLight light, Set<String> urls, Set<String> hashes) {
 		var failed = new boolean[1];
-		try (var candidates = places.realPhotos(place, () -> failed[0] = true)) {
+		Runnable failure = () -> failed[0] = true;
+		try (var candidates = light.specified() ? places.realPhotos(place, light, failure) : places.realPhotos(place, failure)) {
 			var photos = candidates.limit(16).iterator();
 			while (photos.hasNext()) {
 				var candidate = photos.next();
-				if (urls.contains(candidate.url())) continue;
+				synchronized (urls) {
+					if (urls.contains(candidate.url())) continue;
+				}
 				if (candidate.origin() != null || !files.savePhoto(id, candidate)) {
 					failed[0] = true;
 					continue;
 				}
-				var photo = references.reserve(id, index, candidate, urls, hashes);
-				if (photo != null) return new Search(photo, false);
+				if (!light.matches(candidate, files.photo(id, index, candidate))) continue;
+				synchronized (urls) {
+					var photo = references.reserve(id, index, candidate, urls, hashes);
+					if (photo != null) return new Search(photo, false);
+				}
 			}
 		}
 		return new Search(null, failed[0]);

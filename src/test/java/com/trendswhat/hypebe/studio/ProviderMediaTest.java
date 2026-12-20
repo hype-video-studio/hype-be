@@ -55,7 +55,12 @@ class ProviderMediaTest {
 		when(destinations.place("월정교")).thenReturn("월정교");
 		var images = new OpenAiReferenceImageGenerator("disabled", "http://127.0.0.1", destinations);
 		var cut = new Studio.Cut("개인 메모", "월정교", "개인 메모, 야경", "접사 개인 메모", null, null, 0, 10, false);
-		var prompt = (String) images.request(cut).get("prompt");
+		var request = images.request(cut);
+		var prompt = (String) request.get("prompt");
+		assertTrue(prompt.contains("After nightfall"));
+		assertEquals("864x1536", request.get("size"));
+		assertEquals("medium", request.get("quality"));
+		assertEquals(1, request.get("n"));
 		assertTrue(prompt.contains("월정교") && prompt.contains("야경") && prompt.contains("가까운 디테일"));
 		assertFalse(prompt.contains("개인 메모"));
 		when(destinations.place("월정교")).thenThrow(new TravelDestinations.Required());

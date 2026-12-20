@@ -126,8 +126,10 @@ class LocalArtwork {
 			if (photo == null || !Files.isRegularFile(files.photo(id, cuts.size(), photo))) {
 				var place = places.find(cut.place());
 				if (previous != null && cut.continuesMotionFrom(previous)) photo = previous.photo();
-				else if (place.isPresent() && !used.contains(place.get().source())) photo = image(id, place.get());
-				else photo = lookup ? null : card(id, cut.place(), cuts.size());
+				else if (place.isPresent() && !used.contains(place.get().source())) {
+					var candidate = image(id, place.get());
+					photo = ShotLight.forCut(cut).matches(candidate, files.photo(id, cuts.size(), candidate)) ? candidate : null;
+				} else photo = lookup ? null : card(id, cut.place(), cuts.size());
 			}
 			cuts.add(cut.withPhoto(photo));
 			if (photo != null) used.add(photo.url());
@@ -140,13 +142,15 @@ class LocalArtwork {
 	List<StudioReferences.Choice> choices(Studio.Job job, int index) throws IOException {
 		var cut = job.script().cuts().get(index);
 		var photos = new ArrayList<Studio.Photo>();
-		if (cut.photo() != null && Files.isRegularFile(files.photo(job.id(), index, cut.photo()))) {
+		if (cut.photo() != null && !cut.photo().titleCard() && Files.isRegularFile(files.photo(job.id(), index, cut.photo()))) {
 			photos.add(cut.photo().withHash(files.photoFingerprint(job.id(), index, cut.photo())));
 		}
 		var place = places.find(cut.place());
 		if (place.isPresent() && job.script().cuts().stream().noneMatch(c -> c.photo() != null
-				&& c.photo().url().equals(place.get().source()))) photos.add(image(job.id(), place.get()));
-		if (cut.photo() == null || !cut.photo().url().startsWith("urn:hype:card:")) photos.add(card(job.id(), cut.place(), index));
+				&& c.photo().url().equals(place.get().source()))) {
+			var candidate = image(job.id(), place.get());
+			if (ShotLight.forCut(cut).matches(candidate, files.photo(job.id(), index, candidate))) photos.add(candidate);
+		}
 		return photos.stream().map(p -> new StudioReferences.Choice(StudioFiles.photoKey(p), p)).toList();
 	}
 }

@@ -21,6 +21,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.trendswhat.hypebe.flow.service.TravelBrief;
 import org.springframework.stereotype.Component;
 import org.slf4j.Logger;
@@ -30,7 +31,13 @@ import tools.jackson.databind.ObjectMapper;
 
 @Component
 class StudioReferences {
-	record Choice(String id, Studio.Photo photo) {}
+	record Choice(String id, Studio.Photo photo, @JsonInclude(JsonInclude.Include.NON_NULL) String timeOfDay) {
+		Choice(String id, Studio.Photo photo) { this(id, photo, null); }
+
+		Choice forLight(ShotLight light) {
+			return light.specified() && !photo.pinned() ? new Choice(id, photo, light.label()) : this;
+		}
+	}
 
 	private static final Logger log = LoggerFactory.getLogger(StudioReferences.class);
 	private static final TypeReference<List<Choice>> CHOICES = new TypeReference<>() {};
@@ -101,7 +108,8 @@ class StudioReferences {
 				cuts.set(index, cut.withPhoto(found));
 			}
 		}
-		var options = new HashMap<String, Iterator<Studio.Photo>>();
+		record Lookup(String place, ShotLight light) {}
+		var options = new HashMap<Lookup, Iterator<Studio.Photo>>();
 		for (int index = 0; index < cuts.size(); index++) {
 			var cut = cuts.get(index);
 			if (cut.photo() != null) continue;
@@ -111,11 +119,14 @@ class StudioReferences {
 				if (!saveProgress.test(script.withCuts(List.copyOf(cuts)))) return Optional.empty();
 				continue;
 			}
-			var key = cut.place().replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
-			var candidates = options.computeIfAbsent(key, ignored -> places.candidates(cut.place()).iterator());
+			var light = ShotLight.forCut(cut);
+			var key = new Lookup(cut.place().replaceAll("\\s+", "").toLowerCase(Locale.ROOT), light);
+			var candidates = options.computeIfAbsent(key, ignored -> (light.specified()
+					? places.candidates(cut.place(), light) : places.candidates(cut.place())).iterator());
 			while (candidates.hasNext()) {
 				var photo = candidates.next();
-				if (!urls.contains(photo.url()) && files.savePhoto(flow, photo)) {
+				if (!urls.contains(photo.url()) && files.savePhoto(flow, photo)
+						&& light.matches(photo, files.photo(flow, index, photo))) {
 					var found = reserve(flow, index, photo, urls, fingerprints);
 					if (found != null) {
 						cuts.set(index, cut.withPhoto(found));
@@ -154,28 +165,62 @@ class StudioReferences {
 	}
 
 	private String generationKey(int index, Studio.Cut cut) {
-		// Use the actual provider input for reuse. A change to a local title or note
-		// must not cause another paid generation of the same picture.
-		return Studio.digest(("travel-v1\n%s\n%d\n%s\n%s".formatted(images.id(), index, cut.place(),
-				TravelBrief.cues(cut.scene() + " " + cut.motion()))).getBytes(StandardCharsets.UTF_8));
+		return key("travel-v2:" + images.id(), index, cut);
+	}
+
+	private static String key(String purpose, int index, Studio.Cut cut) {
+		// Only provider-visible cues affect reuse. A private note or subtitle edit does not buy a new image.
+		return Studio.digest(("%s\n%d\n%s\n%s".formatted(purpose, index, cut.place(), PhotoDirection.from(cut)))
+				.getBytes(StandardCharsets.UTF_8));
 	}
 
 	Studio.Photo cachedGeneration(UUID flow, int index, Studio.Cut cut) {
-		return files.generatedPhoto(flow, generationKey(index, cut));
+		var current = files.generatedPhoto(flow, generationKey(index, cut));
+		if (current != null) return current;
+		// Keep a paid image from the previous release when its original framing and light still fit.
+		var legacy = Studio.digest(("travel-v1\n%s\n%d\n%s\n%s".formatted(images.id(), index, cut.place(),
+				TravelBrief.cues(cut.scene() + " " + cut.motion()))).getBytes(StandardCharsets.UTF_8));
+		var photo = files.generatedPhoto(flow, legacy);
+		if (photo == null) return null;
+		var view = PhotoDirection.from(cut);
+		return view.details().isEmpty() && view.light().matches(photo, files.photo(flow, index, photo)) ? photo : null;
 	}
 
 	boolean imageGenerationAvailable() { return images.available(); }
 
 	Studio.Photo generate(UUID flow, int index, Studio.Cut cut) {
-		var key = generationKey(index, cut);
+		var existing = cachedGeneration(flow, index, cut);
+		return existing != null ? existing : generate(flow, cut, generationKey(index, cut));
+	}
+
+	// One optional alternative per shot, separate from the automatic image on the storyboard.
+	// Its file is also its receipt across tab reloads and service restarts.
+	Choice generatedChoice(Studio.Job job, int index) {
+		var cut = job.script().cuts().get(index);
+		var photo = files.generatedPhoto(job.id(), key("alternative-v1", index, cut));
+		return photo == null ? null : new Choice(StudioFiles.photoKey(photo), photo).forLight(ShotLight.forCut(cut));
+	}
+
+	Choice createChoice(Studio.Job job, int index) {
+		var cut = job.script().cuts().get(index);
+		var photo = generate(job.id(), cut, key("alternative-v1", index, cut));
+		return photo == null ? null : new Choice(StudioFiles.photoKey(photo), photo).forLight(ShotLight.forCut(cut));
+	}
+
+	private Studio.Photo generate(UUID flow, Studio.Cut cut, String key) {
 		try {
 			var cached = files.generatedPhoto(flow, key);
 			return cached != null ? cached : files.saveLocalPhoto(flow, new ByteArrayInputStream(images.generate(cut)),
 					Studio.PhotoOrigin.AI, key);
 		} catch (IOException | RuntimeException ex) {
-			log.warn("Reference image generation failed for flow {} cut {} ({})", flow, index, ex.getClass().getSimpleName());
+			log.warn("Reference image generation failed for flow {} ({})", flow, ex.getClass().getSimpleName());
 			return null;
 		}
+	}
+
+	List<Choice> cachedChoices(Studio.Job job, int index) throws IOException {
+		var choices = readChoices(job, index);
+		return choices == null ? List.of() : choices;
 	}
 
 	List<Choice> choices(Studio.Job job, int index) throws IOException {
@@ -189,14 +234,16 @@ class StudioReferences {
 			if (i != index && other != null) reserve(job.id(), i, other, urls, fingerprints);
 		}
 		var options = new ArrayList<Choice>();
-		var stream = Stream.concat(Stream.ofNullable(cut.photo()),
-				Stream.of(cut.place()).flatMap(places::candidates));
+		var light = ShotLight.forCut(cut);
+		var stream = Stream.concat(Stream.ofNullable(cut.photo()).filter(photo -> !photo.titleCard()),
+				light.specified() ? places.candidates(cut.place(), light) : places.candidates(cut.place()));
 		var iterator = stream.limit(16).iterator();
 		while (options.size() < 6 && iterator.hasNext()) {
 			var photo = iterator.next();
-			if (urls.contains(photo.url()) || !files.savePhoto(job.id(), photo)) continue;
+			if (photo.titleCard() || urls.contains(photo.url()) || !files.savePhoto(job.id(), photo)) continue;
+			if (photo != cut.photo() && !light.matches(photo, files.photo(job.id(), index, photo))) continue;
 			var found = reserve(job.id(), index, photo, urls, fingerprints);
-			if (found != null) options.add(new Choice(Studio.digest(found.url().getBytes(StandardCharsets.UTF_8)), found));
+			if (found != null) options.add(new Choice(StudioFiles.photoKey(found), found).forLight(light));
 		}
 		if (options.isEmpty()) return List.of();
 		var path = files.photoChoices(job.id(), job.scriptRevision(), index);
@@ -219,7 +266,18 @@ class StudioReferences {
 
 	private List<Choice> readChoices(Studio.Job job, int index) throws IOException {
 		var path = files.photoChoices(job.id(), job.scriptRevision(), index);
-		return Files.isRegularFile(path) ? json.readValue(Files.readString(path), CHOICES) : null;
+		if (!Files.isRegularFile(path)) return null;
+		var cut = job.script().cuts().get(index);
+		var light = ShotLight.forCut(cut);
+		var saved = json.readValue(Files.readString(path), CHOICES);
+		// Old choice files can contain title cards and predate time-of-day matching.
+		var valid = saved.stream().filter(c -> !c.photo().titleCard())
+				.filter(c -> Files.isRegularFile(files.photo(job.id(), index, c.photo())))
+				.filter(c -> !light.specified() || light.label().equals(c.timeOfDay()) ||
+						(cut.photo() != null && c.photo().url().equals(cut.photo().url())) ||
+						light.matches(c.photo(), files.photo(job.id(), index, c.photo())))
+				.map(c -> c.forLight(light)).toList();
+		return valid.isEmpty() ? null : valid;
 	}
 
 	boolean complete(UUID flow, Studio.Script script) {

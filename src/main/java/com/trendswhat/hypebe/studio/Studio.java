@@ -96,7 +96,20 @@ final class Studio {
 	enum PhotoOrigin { AI, UPLOAD }
 
 	record Photo(String url, String sourceUrl, String credit, String license, String licenseUrl, Long placeId,
-			String contentHash, @JsonInclude(JsonInclude.Include.NON_NULL) PhotoOrigin origin) {
+			String contentHash, @JsonInclude(JsonInclude.Include.NON_NULL) PhotoOrigin origin,
+			@JsonInclude(JsonInclude.Include.NON_NULL) Boolean selected) {
+		Photo(String url, String sourceUrl, String credit, String license, String licenseUrl, Long placeId,
+				String contentHash, PhotoOrigin origin) {
+			this(url, sourceUrl, credit, license, licenseUrl, placeId, contentHash, origin, null);
+		}
+
+		boolean titleCard() { return url != null && url.startsWith("urn:hype:card:"); }
+		boolean pinned() { return origin == PhotoOrigin.UPLOAD || Boolean.TRUE.equals(selected); }
+
+		Photo picked() {
+			return new Photo(url, sourceUrl, credit, license, licenseUrl, placeId, contentHash, origin, true);
+		}
+
 		Photo(String url, String sourceUrl, String credit, String license) {
 			this(url, sourceUrl, credit, license, null, null, null);
 		}
@@ -107,7 +120,7 @@ final class Studio {
 		}
 
 		Photo withHash(String hash) {
-			return new Photo(url, sourceUrl, credit, license, licenseUrl, placeId, hash, origin);
+			return new Photo(url, sourceUrl, credit, license, licenseUrl, placeId, hash, origin, selected);
 		}
 
 		static Photo local(PhotoOrigin origin, String key, String hash) {
@@ -136,7 +149,7 @@ final class Studio {
 		}
 
 		boolean continuesMotionFrom(Cut previous) {
-			return continuePrevious && place.equals(previous.place());
+			return continuePrevious && place.equals(previous.place()) && ShotLight.compatible(previous, this);
 		}
 
 		boolean continuesFrom(Cut previous) {
@@ -326,6 +339,11 @@ final class Studio {
 
 		boolean localPipeline() {
 			return "local".equals(scriptProvider) || LOCAL_OPENAI.equals(scriptProvider);
+		}
+
+		boolean pendingImageDecision(Script updated) {
+			return localPipeline() && ("IMAGE_RESPONSE_UNCERTAIN".equals(errorCode) || "IMAGE_REQUEST_FAILED".equals(errorCode))
+					&& updated.cuts().stream().anyMatch(cut -> cut.photo() == null);
 		}
 
 		boolean usesGeneratedMusic() {

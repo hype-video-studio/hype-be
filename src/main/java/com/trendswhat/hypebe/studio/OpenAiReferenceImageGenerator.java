@@ -4,7 +4,6 @@ import java.time.Duration;
 import java.util.Base64;
 import java.util.Map;
 import com.trendswhat.hypebe.flow.service.OpenAiTravelChat;
-import com.trendswhat.hypebe.flow.service.TravelBrief;
 import com.trendswhat.hypebe.flow.service.TravelDestinations;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -54,16 +53,18 @@ class OpenAiReferenceImageGenerator implements ReferenceImageGenerator {
 
 	Map<String, Object> request(Studio.Cut cut) {
 		var place = destinations.place(cut.place());
-		var framing = TravelBrief.cues(cut.scene() + " " + cut.motion());
+		var view = PhotoDirection.from(cut);
 		var prompt = """
-				Create a photorealistic vertical editorial travel photograph of this destination in South Korea.
-				Preserve the recognizable architecture, geography and local details of the named place.
-				Natural light, believable scale and perspective, authentic textures, clear focal point.
-				No graphic design, illustration, labels, logos, text overlays, watermarks or borders.
-				Place: %s
-				Framing and lighting cues: %s
-				""".formatted(place, framing);
-		return Map.of("model", MODEL, "prompt", prompt, "n", 1, "size", "1024x1536",
-				"quality", "low", "complexity", "low", "output_format", "jpeg", "output_compression", 85);
+				Make a single vertical 9:16 documentary travel photograph taken on location in South Korea.
+				Verified landmark: %s. Preserve its real architecture, proportions, materials and geography.
+				Light: %s
+				Shot cues: %s. Emphasize only details actually found at the site: %s.
+				Use an attainable camera position, natural exposure, real textures, restrained colours and realistic shadows.
+				Frame for a vertical video with no lettering added. No title card, captions, collage, frame, logo,
+				watermark, illustration, CGI, artificial HDR, invented structures or staged subjects.
+				""".formatted(place, view.light().promptCue(), view.framing(),
+						view.details().isEmpty() ? "a recognizable view of the landmark" : String.join(", ", view.details()));
+		return Map.of("model", MODEL, "prompt", prompt, "n", 1, "size", "864x1536",
+				"quality", "medium", "complexity", "low", "output_format", "jpeg", "output_compression", 92);
 	}
 }

@@ -74,14 +74,27 @@ class PlacePhotos {
 		return realPhotos(destinations.place(label), () -> {});
 	}
 
+	Stream<Studio.Photo> candidates(String label, ShotLight light) {
+		return realPhotos(destinations.place(label), light, () -> {});
+	}
+
 	/** Called with a destination already verified by the workflow. Sources run as their results are needed. */
 	Stream<Studio.Photo> realPhotos(String verifiedName, Runnable markFailure) {
+		return realPhotos(verifiedName, ShotLight.ANY, markFailure);
+	}
+
+	Stream<Studio.Photo> realPhotos(String verifiedName, ShotLight light, Runnable markFailure) {
 		var archive = PUBLIC_ARCHIVE.getOrDefault(normalized(verifiedName), List.of());
-		return Stream.<Supplier<List<Studio.Photo>>>of(() -> archive,
+		// Leave room in the 16-file preview budget for the time-specific search, even when
+		// a single source contains dozens of daytime views. Each query is only run on demand.
+		var commons = new CommonsLookup(verifiedName, markFailure);
+		var sources = Stream.<Supplier<List<Studio.Photo>>>of(() -> archive,
 				() -> snapshotOrReport(verifiedName, markFailure),
-				() -> tourApi(verifiedName, markFailure),
-				() -> commons(verifiedName, markFailure))
-				.flatMap(source -> source.get().stream()).distinct();
+				() -> tourApi(verifiedName, markFailure));
+		var primary = sources.flatMap(source -> source.get().stream().limit(light.specified() ? 5 : 16));
+		var web = Stream.<Supplier<List<Studio.Photo>>>of(() -> commons.atTime(light), commons::remaining)
+				.flatMap(source -> source.get().stream());
+		return Stream.concat(primary, web).distinct();
 	}
 
 	private List<Studio.Photo> snapshotOrReport(String name, Runnable markFailure) {
@@ -219,48 +232,76 @@ class PlacePhotos {
 		return photos;
 	}
 
-	private List<Studio.Photo> commons(String place, Runnable markFailure) {
-		var photos = new ArrayList<Studio.Photo>();
-		String searchName = place;
-		var names = new LinkedHashSet<String>();
-		names.add(normalized(place));
-		String category = "";
-		try {
-			var host = place.matches(".*[가-힣].*") ? "ko.wikipedia.org" : "en.wikipedia.org";
-			var page = wikipediaPage(host, place);
-			if (page.isMissingNode() && !baseName(place).equals(place))
-				page = wikipediaPage(host, baseName(place));
-			searchName = page.path("langlinks").path(0).path("title").asText(place);
-			names.add(normalized(searchName));
-			names.add(normalized(page.path("title").asText("")));
-			var item = page.path("pageprops").path("wikibase_item").asText("");
-			if (item.matches("Q[0-9]+")) {
+	/** One verified place per lookup. Do not fetch a broad search or page photo after an early match. */
+	private final class CommonsLookup {
+		private final String place;
+		private final Runnable markFailure;
+		private final Set<String> names = new LinkedHashSet<>();
+		private String searchName;
+		private String category = "";
+		private JsonNode page;
+		private boolean timedResult;
+
+		CommonsLookup(String place, Runnable markFailure) {
+			this.place = place;
+			this.markFailure = markFailure;
+			this.searchName = place;
+			names.add(normalized(place));
+		}
+
+		List<Studio.Photo> atTime(ShotLight light) {
+			try {
+				var host = place.matches(".*[가-힣].*") ? "ko.wikipedia.org" : "en.wikipedia.org";
+				page = wikipediaPage(host, place);
+				if (page.isMissingNode() && !baseName(place).equals(place))
+					page = wikipediaPage(host, baseName(place));
+				searchName = page.path("langlinks").path(0).path("title").asText(place);
+				names.add(normalized(searchName));
+				names.add(normalized(page.path("title").asText("")));
+				var item = page.path("pageprops").path("wikibase_item").asText("");
+				if (item.matches("Q[0-9]+")) {
+					try {
+						var entity = wikidata(item);
+						for (var aliases : entity.path("aliases")) {
+							for (var alias : aliases) names.add(normalized(alias.path("value").asText("")));
+						}
+						var commonsTitle = entity.path("sitelinks").path("commonswiki").path("title").asText("");
+						if (!commonsTitle.isBlank()) category = commonsTitle.startsWith("Category:")
+								? commonsTitle : "Category:" + commonsTitle;
+					} catch (RestClientException unavailable) { markFailure.run(); }
+				}
+			} catch (RestClientException unavailable) { markFailure.run(); }
+			if (!light.specified()) return List.of();
+			try {
+				var timed = searchCommons(searchName, names, category, "", light.name().toLowerCase(java.util.Locale.ROOT));
+				timedResult = !timed.isEmpty();
+				return timed;
+			} catch (RestClientException unavailable) {
+				markFailure.run();
+				return List.of();
+			}
+		}
+
+		List<Studio.Photo> remaining() {
+			var photos = new ArrayList<Studio.Photo>();
+			var file = page == null ? "" : page.path("pageimage").asText("");
+			if (!file.isBlank()) {
 				try {
-					var entity = wikidata(item);
-					for (var aliases : entity.path("aliases")) {
-						for (var alias : aliases) names.add(normalized(alias.path("value").asText("")));
-					}
-					var commonsTitle = entity.path("sitelinks").path("commonswiki").path("title").asText("");
-					if (!commonsTitle.isBlank()) category = commonsTitle.startsWith("Category:")
-							? commonsTitle : "Category:" + commonsTitle;
+					var uri = commonsQuery().queryParam("titles", "{file}")
+							.encode().buildAndExpand("File:" + file).toUri();
+					licensedCommonsPhoto(fetch(uri)).ifPresent(photos::add);
 				} catch (RestClientException unavailable) { markFailure.run(); }
 			}
-			var file = page.path("pageimage").asText("");
-			if (!file.isBlank()) {
-				var uri = commonsQuery().queryParam("titles", "{file}")
-						.encode().buildAndExpand("File:" + file).toUri();
-				licensedCommonsPhoto(fetch(uri)).ifPresent(photos::add);
-			}
-		} catch (RestClientException unavailable) { markFailure.run(); }
-		try {
-			photos.addAll(searchCommons(searchName, names, category, ""));
-			var regional = RegionalName.from(place);
-			if (photos.isEmpty() && regional != null) {
-				var name = baseName(regional.name());
-				photos.addAll(searchCommons(name, Set.of(normalized(name)), "", regional.area()));
-			}
-		} catch (RestClientException unavailable) { markFailure.run(); }
-		return photos;
+			try {
+				photos.addAll(searchCommons(searchName, names, category, "", ""));
+				var regional = RegionalName.from(place);
+				if (!timedResult && photos.isEmpty() && regional != null) {
+					var name = baseName(regional.name());
+					photos.addAll(searchCommons(name, Set.of(normalized(name)), "", regional.area(), ""));
+				}
+			} catch (RestClientException unavailable) { markFailure.run(); }
+			return photos;
+		}
 	}
 
 	private JsonNode wikidata(String item) {
@@ -274,7 +315,7 @@ class PlacePhotos {
 		return entity;
 	}
 
-	private List<Studio.Photo> searchCommons(String place, Set<String> names, String category, String locality) {
+	private List<Studio.Photo> searchCommons(String place, Set<String> names, String category, String locality, String lighting) {
 		if (normalized(place).length() < 3) return List.of();
 		var query = commonsQuery()
 				.queryParam("generator", "search").queryParam("gsrsearch", "{query}")
@@ -283,6 +324,7 @@ class PlacePhotos {
 				.queryParam("clcategories", "{category}").queryParam("cllimit", "max");
 		var terms = "\"" + place.replace("\"", "") + "\"";
 		if (!locality.isBlank()) terms += " \"" + locality + "\"";
+		if (!lighting.isBlank()) terms += " " + lighting;
 		var uri = query.encode().buildAndExpand(Map.of("query", terms, "category", category)).toUri();
 		JsonNode data;
 		boolean byCategory = false;

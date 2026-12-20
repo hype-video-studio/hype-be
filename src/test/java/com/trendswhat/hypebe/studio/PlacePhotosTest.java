@@ -163,6 +163,45 @@ class PlacePhotosTest {
 		remote.verify();
 	}
 
+	@Test void looksForARealTimeSpecificPhotoWithoutSendingSceneText() {
+		mockRowForAlias(null);
+		expect("ko.wikipedia.org", "titles=", NO_WIKI_PAGE);
+		expect("commons.wikimedia.org", "night", """
+				{"query":{"pages":[%s]}}
+				""".formatted(commonsFile("night", "경주 월정교 야경", "cc-by-4.0")));
+		expect("commons.wikimedia.org", "gsrsearch=", """
+				{"query":{"pages":[]}}
+				""");
+		var photos = photos("").realPhotos("월정교", ShotLight.NIGHT, failures::incrementAndGet).toList();
+		assertEquals(1, photos.size());
+		assertTrue(photos.getFirst().url().endsWith("night.jpg"));
+		assertEquals(0, failures.get());
+		remote.verify();
+	}
+
+	@Test void leavesBudgetForAnActualNightPhotoAndSkipsTheBroadSearchAfterAMatch() throws Exception {
+		var row = mock(ResultSet.class);
+		when(row.getLong("content_id")).thenReturn(42L);
+		when(row.getString("images")).thenReturn(java.util.stream.IntStream.range(0, 18)
+				.mapToObj(i -> """
+						{"cpyrhtDivCd":"Type1","originimgurl":"https://tong.visitkorea.or.kr/day-%s.jpg"}
+						""".formatted(i))
+				.collect(java.util.stream.Collectors.joining(",", "[", "]")));
+		mockRowForAlias(row);
+		expect("ko.wikipedia.org", "titles=", NO_WIKI_PAGE);
+		expect("commons.wikimedia.org", "night", """
+				{"query":{"pages":[%s]}}
+				""".formatted(commonsFile("night", "경주 월정교 야경", "cc-by-4.0")));
+		try (var candidates = photos("").realPhotos("월정교", ShotLight.NIGHT, failures::incrementAndGet)) {
+			var result = candidates.limit(16).iterator();
+			boolean night = false;
+			while (!night && result.hasNext()) night = result.next().url().endsWith("night.jpg");
+			assertTrue(night);
+		}
+		assertEquals(0, failures.get());
+		remote.verify();
+	}
+
 	private PlacePhotos photos(String key) {
 		return new PlacePhotos(db, new ObjectMapper(), destinations, key, web.build());
 	}
