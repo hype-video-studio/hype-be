@@ -16,6 +16,7 @@ import java.util.UUID;
 import javax.imageio.ImageIO;
 
 import com.trendswhat.hypebe.flow.service.LocalPlaces;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
@@ -25,6 +26,8 @@ class LocalArtwork {
 	private final LocalPlaces places;
 	private final StudioFiles files;
 	private Font font;
+	@Value("${studio.local-photos.enabled:false}")
+	private boolean lookup;
 
 	LocalArtwork(LocalPlaces places, StudioFiles files) {
 		this.places = places;
@@ -124,10 +127,10 @@ class LocalArtwork {
 				var place = places.find(cut.place());
 				if (previous != null && cut.continuesMotionFrom(previous)) photo = previous.photo();
 				else if (place.isPresent() && !used.contains(place.get().source())) photo = image(id, place.get());
-				else photo = card(id, cut.place(), cuts.size());
+				else photo = lookup ? null : card(id, cut.place(), cuts.size());
 			}
 			cuts.add(cut.withPhoto(photo));
-			used.add(photo.url());
+			if (photo != null) used.add(photo.url());
 		}
 		return script.withCuts(List.copyOf(cuts));
 	}

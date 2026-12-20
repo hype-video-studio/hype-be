@@ -153,11 +153,21 @@ class StudioReferences {
 		return cuts.get(index).continuesMotionFrom(previous) ? previous.photo() : null;
 	}
 
-	private Studio.Photo generate(UUID flow, int index, Studio.Cut cut) {
+	private String generationKey(int index, Studio.Cut cut) {
 		// Use the actual provider input for reuse. A change to a local title or note
 		// must not cause another paid generation of the same picture.
-		var key = Studio.digest(("travel-v1\n%s\n%d\n%s\n%s".formatted(images.id(), index, cut.place(),
+		return Studio.digest(("travel-v1\n%s\n%d\n%s\n%s".formatted(images.id(), index, cut.place(),
 				TravelBrief.cues(cut.scene() + " " + cut.motion()))).getBytes(StandardCharsets.UTF_8));
+	}
+
+	Studio.Photo cachedGeneration(UUID flow, int index, Studio.Cut cut) {
+		return files.generatedPhoto(flow, generationKey(index, cut));
+	}
+
+	boolean imageGenerationAvailable() { return images.available(); }
+
+	Studio.Photo generate(UUID flow, int index, Studio.Cut cut) {
+		var key = generationKey(index, cut);
 		try {
 			var cached = files.generatedPhoto(flow, key);
 			return cached != null ? cached : files.saveLocalPhoto(flow, new ByteArrayInputStream(images.generate(cut)),
@@ -224,7 +234,7 @@ class StudioReferences {
 		return true;
 	}
 
-	private Studio.Photo reserve(UUID flow, int index, Studio.Photo photo, Set<String> urls, Set<String> fingerprints) {
+	Studio.Photo reserve(UUID flow, int index, Studio.Photo photo, Set<String> urls, Set<String> fingerprints) {
 		if (urls.contains(photo.url())) return null;
 		var fingerprint = files.photoFingerprint(flow, index, photo);
 		if (fingerprint == null || (photo.contentHash() != null && !photo.contentHash().equals(fingerprint))

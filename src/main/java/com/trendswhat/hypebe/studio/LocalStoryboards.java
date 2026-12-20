@@ -196,6 +196,7 @@ class LocalStoryboards {
 	}
 
 	static String credit(Studio.Photo photo) {
+		if (photo.origin() == Studio.PhotoOrigin.AI) return "OpenAI  ·  AI 생성 이미지";
 		return photo.origin() == null && !photo.url().startsWith("urn:hype:card:")
 				? limit(photo.credit() + "  ·  " + photo.license(), 44) : null;
 	}
@@ -212,7 +213,7 @@ class LocalStoryboards {
 						cut.endSecond() - cut.startSecond(), credit(photo)));
 			}
 			var own = job.audioUpload() == null ? null : files.audio(job.id(), job.audioUpload());
-			movie.compose(job.id(), shots, own,
+			movie.compose(job.id(), shots, own, EditorResolution.FHD,
 					(ready, target) -> projects.finish(job, owner, ready, target));
 		} catch (IOException error) {
 			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "Check images and audio", error);

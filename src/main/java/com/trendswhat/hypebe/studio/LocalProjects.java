@@ -86,12 +86,15 @@ class LocalProjects {
 		var current = jobs.find(job.id(), owner).orElseThrow();
 		if (!locked.equals(previous) || current.status() != job.status())
 			throw new ResponseStatusException(HttpStatus.CONFLICT);
+		boolean pending = script.cuts().stream().anyMatch(c -> c.photo() == null);
 		db.sql("""
-				INSERT INTO flow_studio (flow_id, status, selection, script, script_provider, changed_at)
-				VALUES (:id, 'REVIEW', :selection, :script, 'local', CURRENT_TIMESTAMP(6))
-				ON DUPLICATE KEY UPDATE status = 'REVIEW', selection = :selection, script = :script,
-					script_provider = 'local', error_code = NULL, assets = NULL, lease_token = NULL, lease_until = NULL
+				INSERT INTO flow_studio (flow_id, status, selection, script, script_provider, error_code, changed_at)
+				VALUES (:id, :status, :selection, :script, 'local', :phase, CURRENT_TIMESTAMP(6))
+				ON DUPLICATE KEY UPDATE status = :status, selection = :selection, script = :script,
+					script_provider = 'local', error_code = :phase, assets = NULL, lease_token = NULL,
+					lease_until = NULL, next_run = CURRENT_TIMESTAMP(6)
 				""").param("id", job.id().toString()).param("selection", json.writeValueAsString(selected))
+				.param("status", pending ? "SCRIPT_PENDING" : "REVIEW").param("phase", pending ? "PHOTO_LOOKUP" : null)
 				.param("script", json.writeValueAsString(script)).update();
 	}
 

@@ -48,6 +48,7 @@ class StudioController {
 	record VideoRequest(boolean confirmed, String revision) {}
 	record RecoveryRequest(boolean providerConfirmedMissing, String revision) {}
 	record PhotoChoiceRequest(@jakarta.validation.constraints.NotBlank String revision) {}
+	record PhotoRetryRequest(@NotBlank String revision, boolean includeCards) {}
 	record RedoRequest(@NotNull UUID requestId, UUID published, UUID previousAttempt, @NotBlank String provider,
 			@Min(0) Integer clipIndex, @Min(1) int requests) {}
 
@@ -140,7 +141,7 @@ class StudioController {
 		var updated = new Studio.Script(edit.title().strip(), musicStyle, cuts, job.script().destination());
 		if (local == null) ProviderMedia.check(destinations, job.prompt(), updated);
 		var script = local == null ? references.resolve(id, updated) : local.resolve(id, updated);
-		boolean pendingPhotos = script.cuts().stream().anyMatch(cut -> cut.photo() == null);
+		boolean pendingPhotos = needsPhotoWork(job.script(), script);
 		boolean saved = pendingPhotos ? jobs.updateScriptAndPrepare(job, owner, script) : jobs.updateScript(job, owner, script);
 		if (!saved) throw new ResponseStatusException(HttpStatus.CONFLICT);
 		return studioView(load(id, owner));
@@ -162,7 +163,7 @@ class StudioController {
 		}
 		if (script.equals(job.script())) return studioView(job);
 		if (local != null) script = local.resolve(id, script);
-		boolean pendingPhotos = script.cuts().stream().anyMatch(cut -> cut.photo() == null);
+		boolean pendingPhotos = needsPhotoWork(job.script(), script);
 		boolean saved = pendingPhotos ? jobs.updateScriptAndPrepare(job, owner, script) : jobs.updateScript(job, owner, script);
 		if (!saved) throw new ResponseStatusException(HttpStatus.CONFLICT);
 		return studioView(load(id, owner));
@@ -189,6 +190,12 @@ class StudioController {
 			}
 		}
 		if (local != null) {
+			if (job.renderId() != null || job.publishedRenderId() != null)
+				throw new ResponseStatusException(HttpStatus.CONFLICT);
+			if ("local".equals(job.scriptProvider())) {
+				if (!jobs.requestVideo(job, owner, List.of())) throw new ResponseStatusException(HttpStatus.CONFLICT);
+				return ResponseEntity.accepted().body(studioView(load(id, owner)));
+			}
 			local.render(job, owner);
 			return ResponseEntity.ok(studioView(load(id, owner)));
 		}
@@ -465,22 +472,44 @@ class StudioController {
 		return replacePhoto(job, users.idForSubject(user.getSubject()), index, photo);
 	}
 
+	// Retitling a cut, uploading a different image or moving an existing gap should not
+	// silently submit another paid request for a previously unsuccessful place.
+	private boolean needsPhotoWork(Studio.Script previous, Studio.Script updated) {
+		var gaps = new ArrayList<String>();
+		if (local != null) {
+			for (var cut : previous.cuts()) if (cut.photo() == null) gaps.add(cut.place());
+		}
+		for (var cut : updated.cuts()) {
+			if (cut.photo() == null && !gaps.remove(cut.place())) return true;
+		}
+		return false;
+	}
+
 	@PostMapping(value = "/photos/retry", consumes = MediaType.APPLICATION_JSON_VALUE)
 	ResponseEntity<Studio.View> retryPhotos(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user,
-			@Valid @RequestBody PhotoChoiceRequest request) {
+			@Valid @RequestBody PhotoRetryRequest request) {
 		var owner = users.idForSubject(user.getSubject());
 		var job = load(id, owner);
 		if (job.status() == SCRIPT_PENDING && job.script() != null) {
 			return ResponseEntity.accepted().body(studioView(job));
 		}
-		if (!job.scriptEditable() || !job.scriptRevision().equals(request.revision())
-				|| job.script().cuts().stream().allMatch(cut -> cut.photo() != null)) {
+		if (!job.scriptEditable() || !job.scriptRevision().equals(request.revision()))
 			throw new ResponseStatusException(HttpStatus.CONFLICT);
+		var script = job.script();
+		if (request.includeCards() && local != null) {
+			// Old projects keep their original cards unless this action was requested on an editable copy.
+			script = script.withCuts(script.cuts().stream().map(cut ->
+					cut.photo() != null && cut.photo().url().startsWith("urn:hype:card:") ? cut.withPhoto(null) : cut).toList());
 		}
+		if (script.cuts().stream().allMatch(cut -> cut.photo() != null)) throw new ResponseStatusException(HttpStatus.CONFLICT);
 		if (local != null) {
-			if (!jobs.updateScript(job, owner, local.resolve(id, job.script())))
-				throw new ResponseStatusException(HttpStatus.CONFLICT);
-			return ResponseEntity.ok(studioView(load(id, owner)));
+			destinations.require(job.prompt());
+			var resolved = local.resolve(id, script);
+			boolean pending = resolved.cuts().stream().anyMatch(cut -> cut.photo() == null);
+			boolean saved = pending ? jobs.updateScriptAndPrepare(job, owner, resolved) : jobs.updateScript(job, owner, resolved);
+			if (!saved) throw new ResponseStatusException(HttpStatus.CONFLICT);
+			var result = studioView(load(id, owner));
+			return pending ? ResponseEntity.accepted().body(result) : ResponseEntity.ok(result);
 		}
 		ProviderMedia.check(destinations, job.prompt(), job.script());
 		if (!jobs.queueReferenceRetry(job, owner)) throw new ResponseStatusException(HttpStatus.CONFLICT);
@@ -514,7 +543,7 @@ class StudioController {
 		cuts.set(index, cuts.get(index).withPhoto(photo));
 		var script = job.script().withCuts(List.copyOf(cuts)).clearDisconnectedPhotoReuse();
 		if (local != null) script = local.resolve(job.id(), script);
-		boolean pendingPhotos = script.cuts().stream().anyMatch(cut -> cut.photo() == null);
+		boolean pendingPhotos = needsPhotoWork(job.script(), script);
 		boolean saved = jobs.replacePhoto(job, owner, script, index, pendingPhotos);
 		if (!saved) throw new ResponseStatusException(HttpStatus.CONFLICT);
 		return studioView(load(job.id(), owner));
