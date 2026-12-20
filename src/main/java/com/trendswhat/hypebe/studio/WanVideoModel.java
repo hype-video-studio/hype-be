@@ -36,7 +36,8 @@ class WanVideoModel implements Model<WanVideoModel.Request, WanVideoModel.Respon
 
 	enum Profile {
 		COMPACT(49, "Wan 2.1"), DETAIL(65, "Wan 2.1"), CINEMA(81, "Wan 2.2"), STAGED(65, "Wan 2.2"),
-		STAGED_HD(29, "Wan 2.2 · 720p"), STAGED_HD_45(45, "Wan 2.2 · 720p 45장");
+		STAGED_HD(29, "Wan 2.2 · 720p"), STAGED_HD_45(45, "Wan 2.2 · 720p 45장"),
+		STAGED_FHD_AREA(49, "Wan 2.2 · FHD 부분 동작");
 		final int frames;
 		final String model;
 		Profile(int frames, String model) {
@@ -121,7 +122,7 @@ class WanVideoModel implements Model<WanVideoModel.Request, WanVideoModel.Respon
 
 	private record Input(String op, String comfy, List<String> roots, Profile profile, long seed, String prompt, byte[] image) {}
 
-	private record Enhance(String op, int frames, int seconds, int length, int photoLength, Integer areaTop) {}
+	private record Enhance(String op, int frames, int seconds, int length, int photoLength, Integer areaTop, Profile profile) {}
 	record Output(byte[] data, boolean stabilized) {}
 
 	// Never discard a successful diffusion result when the optional second pass is unavailable.
@@ -146,14 +147,15 @@ class WanVideoModel implements Model<WanVideoModel.Request, WanVideoModel.Respon
 		Object data;
 		if (probe) data = new Input("probe", cfg.comfy(), cfg.roots(), null, 0, null, null);
 		else if (clip != null) data = new Enhance("enhance", request.getOptions().profile().frames,
-				seconds, clip.length, reference == null ? 0 : reference.length, areaTop);
+				seconds, clip.length, reference == null ? 0 : reference.length, areaTop, request.getOptions().profile());
 		else data = new Input("generate", cfg.comfy(), cfg.roots(), request.getOptions().profile(),
 				request.getOptions().seed(), request.getInstructions().prompt(), request.getInstructions().image());
 		var engine = new ProcessBuilder(cfg.binary(), "-I", "-B", "-u", cfg.script()).directory(Path.of(cfg.work()).toFile())
 				.redirectError(ProcessBuilder.Redirect.DISCARD).start();
-		// The 45-frame 720p pass took 27 minutes on an 8 GB RTX 2080 before
-		// allowing for thermal pauses. Other stages keep their original limit.
-		long timeoutSeconds = probe ? 12 : (data instanceof Input input && input.profile() == Profile.STAGED_HD_45 ? 2700 : 1800);
+		// The two larger passes took 27 and 31 minutes on an 8 GB RTX 2080.
+		boolean longTake = data instanceof Input input &&
+				(input.profile() == Profile.STAGED_HD_45 || input.profile() == Profile.STAGED_FHD_AREA);
+		long timeoutSeconds = probe ? 12 : (longTake ? 2700 : 1800);
 		var timeout = Thread.ofVirtual().start(() -> {
 			long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
 			try {

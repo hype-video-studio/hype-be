@@ -24,6 +24,10 @@ class AreaProtocolTests(unittest.TestCase):
         for frames in (29, 45, 49):
             with self.assertRaises(ValueError):
                 wan.enhance(dict(seconds=5, frames=frames, length=4096, photoLength=1100, areaTop=0))
+        for top, count in ((None, 49), (0, 65), (654, 45)):
+            with self.assertRaises(ValueError):
+                wan.enhance(dict(seconds=5, frames=count, length=4096, photoLength=1100, areaTop=top,
+                                 profile="STAGED_FHD_AREA"))
 
     def test_strip_top_zero_is_distinct_from_full_frame(self):
         runner = Mock()
@@ -39,6 +43,13 @@ class AreaProtocolTests(unittest.TestCase):
             hook = load.return_value.render.call_args.args[-1]
             hook([0, 1, 2])
             load.return_value.motion_area.assert_called_once_with(b"picture", [0, 1, 2], 0)
+            self.assertFalse(load.return_value.render.call_args.kwargs["native"])
+            runner.read_exact.side_effect = [b"movie", b"picture"]
+            wan.enhance(dict(length=4096, seconds=3, frames=49, photoLength=1100, areaTop=974,
+                             profile="STAGED_FHD_AREA"))
+            self.assertTrue(load.return_value.render.call_args.kwargs["native"])
+            load.return_value.render.call_args.args[-1]([5, 6])
+            load.return_value.motion_area.assert_called_with(b"picture", [5, 6], 974)
 
 
 @unittest.skipIf(camera is None, "Install the video renderer to test motion areas")

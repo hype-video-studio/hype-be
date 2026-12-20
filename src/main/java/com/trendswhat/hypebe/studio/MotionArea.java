@@ -5,12 +5,14 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Arrays;
 
 import javax.imageio.ImageIO;
 
 /** A horizontal motion strip within an otherwise unchanged FHD portrait. */
 final class MotionArea {
 	static final int WIDTH = 1080, HEIGHT = 612, LAST = 1920 - HEIGHT;
+	static final int PAD_X = 4, PAD_Y = 46;
 	private static final int FEATHER = 82;
 
 	private MotionArea() {}
@@ -28,7 +30,26 @@ final class MotionArea {
 	}
 
 	static byte[] extract(byte[] portrait, int top) throws IOException {
-		var area = read(portrait, top).getSubimage(0, top, WIDTH, HEIGHT);
+		return png(read(portrait, top).getSubimage(0, top, WIDTH, HEIGHT));
+	}
+
+	// The network works on a 1088 by 704 grid. Keep real neighboring rows
+	// where available and extend only the sides that leave the photograph.
+	static byte[] fullWidth(byte[] portrait, int top) throws IOException {
+		var photo = read(portrait, top);
+		var area = new BufferedImage(WIDTH + 2 * PAD_X, HEIGHT + 2 * PAD_Y, BufferedImage.TYPE_INT_RGB);
+		var row = new int[area.getWidth()];
+		for (int y = 0; y < area.getHeight(); y++) {
+			int source = Math.clamp(top + y - PAD_Y, 0, photo.getHeight() - 1);
+			photo.getRGB(0, source, WIDTH, 1, row, PAD_X, row.length);
+			Arrays.fill(row, 0, PAD_X, row[PAD_X]);
+			Arrays.fill(row, PAD_X + WIDTH, row.length, row[PAD_X + WIDTH - 1]);
+			area.setRGB(0, y, row.length, 1, row, 0, row.length);
+		}
+		return png(area);
+	}
+
+	private static byte[] png(BufferedImage area) throws IOException {
 		try (var data = new ByteArrayOutputStream()) {
 			if (!ImageIO.write(area, "png", data)) throw new IOException("No PNG encoder");
 			return data.toByteArray();

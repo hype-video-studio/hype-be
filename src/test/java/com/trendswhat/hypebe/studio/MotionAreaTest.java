@@ -27,10 +27,14 @@ class MotionAreaTest {
 		var id = UUID.randomUUID();
 		for (int top : new int[]{0, 654, 1308}) {
 			new WanVideoJobs.Selection(id, "rev", Profile.STAGED, List.of(1), "wind", true, null, false, top).verify(original);
+			new WanVideoJobs.Selection(id, "rev", Profile.STAGED_FHD_AREA, List.of(1), "wind", true, null, false, top).verify(original);
 		}
 		new WanVideoJobs.Selection(id, "rev", Profile.STAGED_HD, List.of(1), "wind", true, null, true, null).verify(original);
 		new WanVideoJobs.Selection(id, "rev", Profile.STAGED_HD_45, List.of(1), "wind", true, null, true, null).verify(original);
 		var areas = List.of(
+				new WanVideoJobs.Selection(id, "rev", Profile.STAGED_FHD_AREA, List.of(1), "wind", true, null, false, null),
+				new WanVideoJobs.Selection(id, "rev", Profile.STAGED_FHD_AREA, List.of(1, 2), "wind", true, null, false, 124),
+				new WanVideoJobs.Selection(id, "rev", Profile.STAGED_FHD_AREA, List.of(1), "wind", false, null, false, 0),
 				new WanVideoJobs.Selection(id, "rev", Profile.STAGED_HD_45, List.of(1), "wind", true, null, false, 654),
 				new WanVideoJobs.Selection(id, "rev", Profile.STAGED_HD, List.of(1), "wind", true, null, false, 654),
 				new WanVideoJobs.Selection(id, "rev", Profile.STAGED, List.of(0, 1), "wind", true, null, false, 0),
@@ -41,6 +45,38 @@ class MotionAreaTest {
 				new WanVideoJobs.Selection(id, "rev", Profile.STAGED, List.of(0), "wind", true, null, false, 1310),
 				new WanVideoJobs.Selection(id, "rev", Profile.STAGED, List.of(0), "wind", true, null, false, 301));
 		for (var request : areas) assertThrows(ResponseStatusException.class, () -> request.verify(original));
+	}
+
+	@Test void fullWidthInputRetainsTheSelectedPixelsAndRealNeighboringRows() throws IOException {
+		var image = new BufferedImage(1080, 1920, BufferedImage.TYPE_INT_RGB);
+		for (int y = 0; y < 1920; y++) {
+			for (int x : new int[]{0, 8, 570, 1079}) image.setRGB(x, y, (y << 11) | x);
+		}
+		var stream = new ByteArrayOutputStream();
+		ImageIO.write(image, "png", stream);
+		for (int top : new int[]{0, 974, 1308}) {
+			var patch = ImageIO.read(new ByteArrayInputStream(MotionArea.fullWidth(stream.toByteArray(), top)));
+			assertEquals(1088, patch.getWidth());
+			assertEquals(704, patch.getHeight());
+			for (int x : new int[]{0, 3, 4, 12, 574, 1083, 1084, 1087}) {
+				for (int y : new int[]{0, 45, 46, 55, 657, 658, 703}) {
+					int line = Math.clamp(top + y - 46, 0, 1919);
+					assertEquals(image.getRGB(Math.clamp(x - 4, 0, 1079), line), patch.getRGB(x, y));
+				}
+			}
+		}
+		assertThrows(IOException.class, () -> MotionArea.fullWidth(stream.toByteArray(), 1309));
+	}
+
+	@Test void fallbackCropsOnlyTheGenerationMarginsBeforePlacingTheStrip() {
+		var command = WanVideoJobs.timing(Profile.STAGED_FHD_AREA.frames, 3, 4, 974, true);
+		var graph = command.get(command.indexOf("-filter_complex") + 1);
+		assertTrue(graph.contains("crop=1080:612:4:46"));
+		assertTrue(graph.contains("pad=1080:1920:0:974"));
+		assertFalse(graph.contains("scale="));
+		assertEquals("72", command.get(command.indexOf("-frames:v") + 1));
+		assertThrows(IllegalArgumentException.class, () -> WanVideoJobs.timing(49, 3, 0, null, true));
+		assertThrows(IllegalArgumentException.class, () -> WanVideoJobs.timing(65, 3, 0, 0, true));
 	}
 
 	@Test void retainedPhotoFadesOnlyAtInternalBoundaries(@TempDir Path dir) throws IOException {

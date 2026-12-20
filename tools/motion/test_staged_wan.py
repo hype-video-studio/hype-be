@@ -17,11 +17,12 @@ READY = dict(index=0, memory=8192, ram=16000, free=6300, available=6600, load=4,
 
 
 class StagedTests(unittest.TestCase):
-    def probe(self, *, supported=True, missing=(), **fields):
+    def probe(self, *, supported=True, missing=(), finish=False, **fields):
         with (tempfile.TemporaryDirectory() as folder,
               patch.object(wan, "hardware", return_value={**READY, **fields}),
               patch.object(wan, "has", side_effect=lambda roots, sub, name, size: name not in missing),
               patch.object(wan, "staged_runner", return_value=stages),
+              patch.object(wan, "can_enhance", return_value=finish),
               patch.object(stages, "supports", return_value=supported)):
             root = Path(folder)
             (root / "nodes.py").touch()
@@ -29,6 +30,26 @@ class StagedTests(unittest.TestCase):
             plugin.mkdir(parents=True)
             (plugin / "nodes.py").touch()
             return wan.profile(root, [root])
+
+    def test_full_width_strip_requires_rife_and_extra_headroom(self):
+        key = "STAGED_FHD_AREA"
+        self.assertEqual(wan.SAMPLING[key], (1088, 704, 49, 4))
+        self.assertIn(key, self.probe(free=7070, finish=True)["profiles"])
+        self.assertNotIn(key, self.probe(free=7070, finish=True, supported=False)["installedProfiles"])
+        for change in (dict(free=6999), dict(available=6599), dict(commit=9499), dict(memory=7999), dict(load=50)):
+            stats = dict(free=7070, finish=True) | change
+            self.assertNotIn(key, self.probe(**stats)["profiles"])
+            self.assertIn(key, self.probe(**stats)["installedProfiles"])
+        self.assertNotIn(key, self.probe(free=7070)["installedProfiles"])
+
+    def test_full_width_rechecks_headroom_before_reloading_weights(self):
+        runner = Mock(__file__=__file__)
+        runner.hardware.return_value = READY
+        with (patch.object(stages, "exchange", return_value=b"state") as launch,
+              patch.object(stages.time, "monotonic", side_effect=[10, 101])):
+            self.assertIsNone(stages.generate(runner, {"profile": "STAGED_FHD_AREA"}, 0))
+            self.assertEqual(launch.call_count, 1)
+        runner.send.assert_called_with(phase="BUSY")
 
     def test_high_resolution_conditioning_splits_only_space(self):
         vae, frames = Mock(), object()

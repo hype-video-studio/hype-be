@@ -41,19 +41,26 @@ def import_net(name, source):
     return module
 
 
-def models(torch):
-    from spandrel import ModelLoader
-
+def motion_model(torch):
     import_net("model.warplayer", "warplayer.py")
     motion = import_net("hype_rife", "IFNet_HDv3.py").IFNet()
     weights = torch.load(ROOT / "flownet.pkl", map_location="cpu", weights_only=True)
     state = {k.removeprefix("module."): w for k, w in weights.items()}
     motion.load_state_dict({k: v for k, v in state.items() if not k.startswith(("teacher.", "caltime."))})
+    return motion.cuda().eval()
+
+
+def models(torch, *, native=False):
+    motion = motion_model(torch)
+    if native:
+        return motion, None
+    from spandrel import ModelLoader
+
     state = torch.load(ROOT / "RealESRGAN_x2plus.pth", map_location="cpu", weights_only=True)
     detail = ModelLoader().load_from_state_dict(state.get("params_ema", state))
     if detail.scale != 2:
         raise ValueError("Unexpected super-resolution model")
-    return motion.cuda().eval(), detail.cuda().half().eval()
+    return motion, detail.cuda().half().eval()
 
 
 def times(source_frames, frames):
@@ -134,7 +141,16 @@ def h264_options(seconds):
     return {"preset": "fast", "crf": "14", "maxrate": f"{peak}k", "bufsize": f"{2 * peak}k"}
 
 
-def render(clip, count, seconds, device, monitor, lock=None):
+def native_strip(image):
+    """Keep the same pixels as the selected portrait rectangle, with no resize."""
+    if image.shape != (704, 1088, 3):
+        raise ValueError("Unexpected full-width area")
+    return image[46:658, 4:1084]
+
+
+def render(clip, count, seconds, device, monitor, lock=None, *, native=False):
+    if native and (count != 49 or lock is None):
+        raise ValueError("Incomplete full-width area")
     if not 1 <= seconds <= 30 or count not in (29, 45, 49, 65, 81) or not installed(verify=True):
         raise ValueError("Unsupported shot or incomplete local installation")
     import av
@@ -153,6 +169,8 @@ def render(clip, count, seconds, device, monitor, lock=None):
         video = source.streams.video[0]
         sizes = ((720, 1280),) if count in (29, 45) else (
             (288, 512), (384, 672), (480, 840), (480, 848), (480, 854), (848, 480))
+        if native:
+            sizes = ((1088, 704),)
         if (video.width, video.height) not in sizes:
             raise ValueError("Unexpected resolution")
         frames = []
@@ -163,7 +181,8 @@ def render(clip, count, seconds, device, monitor, lock=None):
         if len(frames) != count:
             raise ValueError("Incomplete video")
     # Analyse the original samples only, before neural texture can bias tracking.
-    camera = lock(frames) if lock is not None else None
+    tracking = [native_strip(frame) for frame in frames] if native else frames
+    camera = lock(tracking) if lock is not None else None
     h, w = frames[0].shape[:2]
     area = w > h
     if area != bool(getattr(camera, "partial", False)):
@@ -182,7 +201,7 @@ def render(clip, count, seconds, device, monitor, lock=None):
     # Restore each selected HD frame once, then use that texture to estimate
     # motion at FHD. Keep the lower-memory interpolation path for small inputs.
     restore_first = w == 720
-    soft = softness(frames) if min(h, w) >= 480 else None
+    soft = softness(frames) if not native and min(h, w) >= 480 else None
     previous = None
 
     def restore(raw):
@@ -222,7 +241,7 @@ def render(clip, count, seconds, device, monitor, lock=None):
 
     output = io.BytesIO()
     with torch.inference_mode(), av.open(output, "w", format="mp4") as dest:
-        motion, detail = models(torch)
+        motion, detail = models(torch, native=native)
         stream = dest.add_stream("libx264", rate=24, options=h264_options(seconds))
         stream.width, stream.height, stream.pix_fmt, stream.thread_count = 1080, 1920, "yuv420p", 2
         # H.264 value 1 denotes BT.709 for these three properties. Mark TV range as well.
@@ -230,7 +249,10 @@ def render(clip, count, seconds, device, monitor, lock=None):
         context.colorspace = context.color_primaries = context.color_trc = context.color_range = 1
         for at, raw in motion_samples(count, seconds * 24, load, interpolate):
             check()
-            image = cpu(raw) if restore_first else restore(raw)
+            if native:
+                image = native_strip(cpu(raw))
+            else:
+                image = cpu(raw) if restore_first else restore(raw)
             if camera is not None:
                 image = camera.apply(image, at)
             # Convert the RGB values using the same matrix advertised in the bitstream.

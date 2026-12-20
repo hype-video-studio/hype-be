@@ -17,6 +17,25 @@ except ImportError:
 
 
 class FinishTests(unittest.TestCase):
+    def test_full_width_area_loads_rife_without_running_super_resolution(self):
+        with patch.object(finish, "motion_model", return_value="rife") as load:
+            self.assertEqual(finish.models("torch", native=True), ("rife", None))
+            load.assert_called_once_with("torch")
+        with self.assertRaises(ValueError):
+            finish.render(b"", 49, 3, 0, None, native=True)
+        with self.assertRaises(ValueError):
+            finish.render(b"", 65, 3, 0, None, lock=Mock(), native=True)
+
+    @unittest.skipIf(cv is None, "Uses NumPy from the local video runner")
+    def test_full_width_crop_does_not_resample_the_subject(self):
+        pixels = np.arange(704 * 1088 * 3, dtype="uint8").reshape(704, 1088, 3)
+        image = finish.native_strip(pixels)
+        self.assertEqual(image.shape, (612, 1080, 3))
+        self.assertTrue(np.shares_memory(image, pixels))
+        np.testing.assert_array_equal(image, pixels[46:-46, 4:-4])
+        with self.assertRaises(ValueError):
+            finish.native_strip(image)
+
     def test_monotone_sampling_reuses_restored_frames_and_retains_endpoints(self):
         def load(i):
             self.assertTrue(0 <= i < count)
@@ -155,7 +174,7 @@ class FinishTests(unittest.TestCase):
             wan.enhance(dict(length=2048, seconds=7, frames=65))
             pause.assert_called_once()
             deliver.assert_called_once_with(168, b"finished", False)
-            load.return_value.render.assert_called_once_with(b"encoded", 65, 7, 1, runner.pace, None)
+            load.return_value.render.assert_called_once_with(b"encoded", 65, 7, 1, runner.pace, None, native=False)
 
     def test_optional_reference_is_separate_and_result_counts_only_an_actual_lock(self):
         runner = Mock()

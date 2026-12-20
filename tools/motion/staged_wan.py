@@ -34,7 +34,12 @@ def supports(comfy):
         return False
 
 
-def room(stats):
+def room(stats, *, native=False):
+    # The wider shot peaked close to the 8 GiB card's capacity. Recheck
+    # its extra headroom between workers as well as before the first one.
+    if native and (stats["memory"] < 8000 or stats["free"] < 7000 or stats["available"] < 6600
+                   or stats.get("commit", 0) < 9500):
+        return False
     return (stats["memory"] >= 7400 and stats["ram"] >= 14200 and 0 <= stats["load"] < 50
             and stats["free"] >= 6000 and stats["available"] >= 6000 and stats.get("commit", 0) >= 9000)
 
@@ -192,7 +197,7 @@ def worker(runner):
     torch = core[0]
     check = pace(torch, device)
     if stage in ("COARSE", "REFINE"):
-        limit_memory(check, long_hd=data["profile"] == "STAGED_HD_45")
+        limit_memory(check, long_hd=data["profile"] in ("STAGED_HD_45", "STAGED_FHD_AREA"))
     previous = [torch.load(io.BytesIO(blob), map_location="cpu", weights_only=True) for blob in blobs]
     result = runner.sample(core, data["profile"], data, stage=stage, previous=previous, check=check)
     blob = result[1] if stage == "DECODE" else serialize(torch, result)
@@ -209,7 +214,7 @@ def generate(runner, data, device):
             deadline = time.monotonic() + 90
             while True:
                 stats = runner.hardware()
-                if stats["index"] == device and room(stats):
+                if stats["index"] == device and room(stats, native=data.get("profile") == "STAGED_FHD_AREA"):
                     break
                 if time.monotonic() > deadline:
                     runner.send(phase="BUSY")

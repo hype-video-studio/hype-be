@@ -33,9 +33,12 @@ SAMPLING = {
     "STAGED": (480, 848, 65, 4),
     "STAGED_HD": (720, 1280, 29, 4),
     "STAGED_HD_45": (720, 1280, 45, 4),
+    # Keep surrounding pixels for conditioning and RIFE. Only the central
+    # 1080 by 612 region is returned to the FHD portrait.
+    "STAGED_FHD_AREA": (1088, 704, 49, 4),
 }
 HD_PROFILES = ("STAGED_HD", "STAGED_HD_45")
-STAGED_PROFILES = ("STAGED", *HD_PROFILES)
+STAGED_PROFILES = ("STAGED", *HD_PROFILES, "STAGED_FHD_AREA")
 
 
 def send(**fields):
@@ -164,7 +167,9 @@ def profile(comfy, roots):
             candidate = staged_runner()
             if candidate.supports(comfy):
                 staged = candidate
-                installed.extend(STAGED_PROFILES)
+                installed.extend(("STAGED", *HD_PROFILES))
+                if can_enhance() and camera_option():
+                    installed.append("STAGED_FHD_AREA")
     options = []
     problem = None
     if not installed:
@@ -185,6 +190,8 @@ def profile(comfy, roots):
             options.append("STAGED")
         if staged and staged.room(info):
             options.extend(HD_PROFILES)
+            if "STAGED_FHD_AREA" in installed and staged.room(info, native=True):
+                options.append("STAGED_FHD_AREA")
         if not options:
             problem = "BUSY" if staged else "HARDWARE"
     return dict(info, profiles=options, installedProfiles=installed, problem=problem)
@@ -325,7 +332,7 @@ def reference_detail(picture, samples):
         return None
 
 
-def encode_video(frames, torch, picture=None):
+def encode_video(frames, torch, picture=None, *, native=False):
     import av
     if not torch.isfinite(frames).all().item() or frames.std().item() < 0.009:
         raise ValueError("Bad samples")
@@ -334,7 +341,7 @@ def encode_video(frames, torch, picture=None):
     size = detail[0] if detail else (frames.shape[2], frames.shape[1])
     memory = io.BytesIO()
     with av.open(memory, "w", format="mp4") as target:
-        stream = target.add_stream("libx264", rate=16, options={"preset": "veryfast", "crf": "15"})
+        stream = target.add_stream("libx264", rate=16, options={"preset": "veryfast", "crf": "12" if native else "15"})
         stream.width, stream.height = size
         stream.pix_fmt = "yuv420p"
         stream.thread_count = 2
@@ -419,7 +426,11 @@ def sample(components, profile_id, request, *, stage=None, previous=None, check=
     width, height, count, steps = SAMPLING[profile_id]
     picture = Image.open(io.BytesIO(base64.b64decode(request["image"], validate=True)))
     area = picture.size == (1080, 612) and profile_id in ("CINEMA", "STAGED")
-    if area:
+    native = profile_id == "STAGED_FHD_AREA"
+    if native:
+        if picture.size != (width, height):
+            raise ValueError("Expected full-width motion area with margins")
+    elif area:
         # Trade height for width without increasing the token count.
         width, height = height, width
     elif picture.size != (720, 1280):
@@ -443,7 +454,7 @@ def sample(components, profile_id, request, *, stage=None, previous=None, check=
 
     def condition():
         vae = nodes.VAELoader().load_vae(VAE)[0]
-        if profile_id in HD_PROFILES:
+        if profile_id in HD_PROFILES or native:
             vae = TiledReference(vae)
         method = i2v if cinema else inpaint
         result = method.execute(positive, negative, vae, width, height, count, 1,
@@ -516,7 +527,7 @@ def sample(components, profile_id, request, *, stage=None, previous=None, check=
         decoded = nodes.VAEDecodeTiled().decode(video_vae, generated, 256 if not cinema else 448, 48, 64, 8)[0]
         if len(decoded) != count:
             raise ValueError("Frame count")
-        return count, encode_video(decoded, torch, None if area else picture)
+        return count, encode_video(decoded, torch, None if area or native else picture, native=native)
 
 
 def deliver(count, body, stabilized=False):
@@ -543,7 +554,11 @@ def enhance(data):
     length, seconds, frames = data["length"], data["seconds"], data["frames"]
     size = data.get("photoLength", 0)
     top = data.get("areaTop")
-    if top is not None and (type(top) is not int or not 0 <= top <= 1308 or top % 2 or not size or frames not in (65, 81)):
+    native = data.get("profile") == "STAGED_FHD_AREA"
+    if native and (top is None or frames != 49):
+        raise ValueError("Missing full-width motion area")
+    if top is not None and (type(top) is not int or not 0 <= top <= 1308 or top % 2 or not size
+                            or (not native and frames not in (65, 81))):
         raise ValueError("Invalid motion area")
     if type(size) is not int or not 0 <= size <= 8_000_000:
         raise ValueError("Invalid reference")
@@ -574,7 +589,8 @@ def enhance(data):
     elif photo is not None and camera_option():
         def lock(samples):
             return lock_background(photo, samples)
-    body, stabilized = module("neural_finish").render(clip, frames, seconds, stats["index"], runner.pace, lock)
+    body, stabilized = module("neural_finish").render(
+        clip, frames, seconds, stats["index"], runner.pace, lock, native=native)
     deliver(seconds * 24, body, stabilized)
 
 

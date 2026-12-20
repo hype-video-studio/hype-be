@@ -40,9 +40,12 @@ class WanVideoJobs {
 					|| cuts.size() > Studio.MAX_CUTS) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
 			if (Boolean.TRUE.equals(stabilize) && !Boolean.TRUE.equals(enhance))
 				throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+			if (profile == WanVideoModel.Profile.STAGED_FHD_AREA && areaTop == null)
+				throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
 			if (areaTop != null && (!MotionArea.valid(areaTop) || cuts.size() != 1 ||
 					!Boolean.TRUE.equals(enhance) || Boolean.TRUE.equals(stabilize) ||
-					(profile != WanVideoModel.Profile.STAGED && profile != WanVideoModel.Profile.CINEMA)))
+					(profile != WanVideoModel.Profile.STAGED && profile != WanVideoModel.Profile.CINEMA &&
+							profile != WanVideoModel.Profile.STAGED_FHD_AREA)))
 				throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
 			if (directions == null) {
 				if (!valid(motion)) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
@@ -225,9 +228,12 @@ class WanVideoJobs {
 		var cut = job.script().cuts().get(index);
 		var photo = files.photo(task.id, index, cut.photo());
 		var background = task.areaTop == null ? null : StudioFiles.portraitReference(photo);
-		var image = task.areaTop == null ? StudioFiles.motionInput(photo) : MotionArea.extract(background, task.areaTop);
-		var framing = task.areaTop == null ? "Realistic vertical travel film, stable geometry, natural light. "
-				: "Realistic travel footage, fixed camera and natural light. ";
+		boolean fullWidth = task.profile == WanVideoModel.Profile.STAGED_FHD_AREA;
+		var image = task.areaTop == null ? StudioFiles.motionInput(photo) :
+				fullWidth ? MotionArea.fullWidth(background, task.areaTop) : MotionArea.extract(background, task.areaTop);
+		var framing = task.areaTop == null ? "Realistic vertical travel film, stable geometry, natural light. " :
+				fullWidth ? "Photorealistic observational travel video. Fixed tripod, no cuts. " :
+				"Realistic travel footage, fixed camera and natural light. ";
 		var request = new WanVideoModel.Request(
 				new WanVideoModel.Instructions(framing + selection.motionAt(index), image),
 				new WanVideoModel.Options(task.profile, ThreadLocalRandom.current().nextLong(0, 1L << 48)),
@@ -252,7 +258,7 @@ class WanVideoJobs {
 		task.phase = "TIMING";
 		Files.write(source, clip);
 		if (task.areaTop != null) MotionArea.cover(background, task.areaTop, work.resolve("still.png"));
-		StudioFiles.run(work, timing(task.profile.frames, seconds, index, task.areaTop), Math.max(100, seconds * 6));
+		StudioFiles.run(work, timing(task.profile.frames, seconds, index, task.areaTop, fullWidth), Math.max(100, seconds * 6));
 		Files.deleteIfExists(source);
 		return task.cancelled.get() ? null : ShotTime.stop(index, start, generated, false, false);
 	}
@@ -263,6 +269,12 @@ class WanVideoJobs {
 	}
 
 	static List<String> timing(int frames, int seconds, int index, Integer areaTop) {
+		return timing(frames, seconds, index, areaTop, false);
+	}
+
+	static List<String> timing(int frames, int seconds, int index, Integer areaTop, boolean fullWidth) {
+		if (fullWidth && (areaTop == null || frames != WanVideoModel.Profile.STAGED_FHD_AREA.frames))
+			throw new IllegalArgumentException("Invalid full-width shot");
 		var filters = "settb=1/24000,setpts=N*" + seconds + "/(" + (frames - 1) + "*TB),"
 				+ "tpad=stop_mode=clone:stop_duration=0.5,"
 				+ "minterpolate=fps=24:mi_mode=mci:mc_mode=obmc:me_mode=bidir:me=hexbs:mb_size=8:search_param=8:vsbmc=1,";
@@ -273,8 +285,10 @@ class WanVideoJobs {
 					filters + "scale=720:1280:force_original_aspect_ratio=increase:flags=lanczos,crop=720:1280,setsar=1"));
 		} else {
 			if (!MotionArea.valid(areaTop)) throw new IllegalArgumentException("Invalid motion area");
+			var fit = fullWidth ? "crop=1080:612:" + MotionArea.PAD_X + ":" + MotionArea.PAD_Y + ","
+					: "scale=1080:612:flags=lanczos,";
 			args.addAll(List.of("-filter_complex_threads", "2", "-protocol_whitelist", "file,pipe", "-threads", "1",
-					"-i", "still.png", "-filter_complex", "[0:v]" + filters + "scale=1080:612:flags=lanczos,"
+					"-i", "still.png", "-filter_complex", "[0:v]" + filters + fit
 					+ "setsar=1,pad=1080:1920:0:" + areaTop + "[shot];[shot][1:v]overlay=0:0[out]", "-map", "[out]"));
 		}
 		args.addAll(List.of("-an", "-sn", "-dn", "-frames:v", Integer.toString(seconds * 24),
