@@ -284,7 +284,21 @@ class PlacePhotos {
 		var terms = "\"" + place.replace("\"", "") + "\"";
 		if (!locality.isBlank()) terms += " \"" + locality + "\"";
 		var uri = query.encode().buildAndExpand(Map.of("query", terms, "category", category)).toUri();
-		var data = mediaWiki(uri);
+		JsonNode data;
+		boolean byCategory = false;
+		try {
+			data = mediaWiki(uri);
+		} catch (SearchBusy unavailable) {
+			// Commons full-text search can report an outage inside an HTTP 200 response.
+			// Its file index and exact Wikidata category are independent of the search engine.
+			byCategory = !category.isBlank();
+			var alternate = byCategory
+					? commonsQuery().queryParam("generator", "categorymembers").queryParam("gcmtitle", "{term}")
+							.queryParam("gcmtype", "file").queryParam("gcmlimit", 30)
+					: commonsQuery().queryParam("generator", "allpages").queryParam("gapnamespace", 6)
+							.queryParam("gapprefix", "{term}").queryParam("gaplimit", 30);
+			data = mediaWiki(alternate.encode().buildAndExpand(byCategory ? category : place).toUri());
+		}
 		var photos = new ArrayList<Studio.Photo>();
 		for (var file : data.path("query").path("pages")) {
 			var info = file.path("imageinfo").path(0);
@@ -292,7 +306,7 @@ class PlacePhotos {
 			var description = normalized(plain(value(info.path("extmetadata"), "ImageDescription")));
 			boolean named = names.stream().filter(alias -> alias.length() >= 3).anyMatch(name::contains);
 			boolean described = names.stream().filter(alias -> alias.length() >= 3).anyMatch(description::contains);
-			boolean exactCategory = !category.isBlank() && file.path("categories").size() > 0;
+			boolean exactCategory = byCategory || (!category.isBlank() && file.path("categories").size() > 0);
 			if (!locality.isBlank() && !description.contains(normalized(locality))) continue;
 			if (!described || (!named && !exactCategory)) continue;
 			licensedCommonsPhoto(file).ifPresent(photos::add);
@@ -303,7 +317,7 @@ class PlacePhotos {
 	private static UriComponentsBuilder commonsQuery() {
 		return UriComponentsBuilder.fromUriString("https://commons.wikimedia.org/w/api.php")
 				.queryParam("action", "query").queryParam("format", "json").queryParam("formatversion", 2)
-				.queryParam("prop", "imageinfo").queryParam("iiprop", "url|mime|extmetadata")
+				.queryParam("prop", "imageinfo").queryParam("iiprop", "url|mime|user|extmetadata")
 				.queryParam("iiextmetadatafilter", "Artist|License|LicenseShortName|ImageDescription")
 				.queryParam("iiurlwidth", 1280);
 	}
@@ -313,6 +327,9 @@ class PlacePhotos {
 		var metadata = info.path("extmetadata");
 		var license = value(metadata, "License");
 		var author = plain(value(metadata, "Artist"));
+		if (Set.of("본인 촬영", "직접 촬영", "자작", "own work", "self").contains(author.toLowerCase(java.util.Locale.ROOT))) {
+			author = plain(info.path("user").asText(""));
+		}
 		var image = info.path("thumburl").asText(info.path("url").asText("")).split("\\?", 2)[0];
 		var source = info.path("descriptionurl").asText("");
 		var mime = info.path("mime").asText("");
@@ -347,8 +364,14 @@ class PlacePhotos {
 		return pages.path(0);
 	}
 
+	private static final class SearchBusy extends RestClientException {
+		SearchBusy() { super("Commons search busy"); }
+	}
+
 	private JsonNode mediaWiki(URI uri) {
 		var data = web.get().uri(uri).retrieve().body(JsonNode.class);
+		if (data != null && "cirrussearch-too-busy-error".equals(data.path("error").path("code").asText("")))
+			throw new SearchBusy();
 		if (data == null || !data.isObject() || data.has("error")
 				|| !(data.has("query") || data.has("entities") || data.path("batchcomplete").asBoolean(false)))
 			throw new RestClientException("Photo source reported an error");

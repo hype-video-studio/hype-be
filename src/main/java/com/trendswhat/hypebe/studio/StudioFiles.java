@@ -201,8 +201,7 @@ class StudioFiles {
 			var temporary = Files.createTempFile(destination.getParent(), "source-", ".img");
 			try {
 				download(photo.url(), temporary, MAX_PHOTO_BYTES);
-				var source = ImageIO.read(temporary.toFile());
-				if (source == null || source.getWidth() < 240 || source.getHeight() < 240) return false;
+				var source = readLocalPhoto(temporary);
 				if (!ImageIO.write(fitReference(source, 1600), "jpg", temporary.toFile())) return false;
 				if (photo.contentHash() != null && !photo.contentHash().equals(fingerprint(temporary))) return false;
 				Files.move(temporary, destination, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);

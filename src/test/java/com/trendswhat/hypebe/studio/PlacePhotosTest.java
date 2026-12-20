@@ -111,6 +111,51 @@ class PlacePhotosTest {
 	}
 
 	@Test
+	void creditsTheContributorInsteadOfClaimingTheirPhotographAsOurOwn() {
+		mockRowForAlias(null);
+		expect("ko.wikipedia.org", "titles=", NO_WIKI_PAGE);
+		String file = commonsFile("photo", "월정교", "cc-by-4.0")
+				.replace("Creator", "본인 촬영")
+				.replace("\"mime\":", "\"user\":\"ExamplePhotographer\",\"mime\":");
+		expect("commons.wikimedia.org", "gsrsearch=", """
+				{"batchcomplete":true,"query":{"pages":[%s]}}
+				""".formatted(file));
+		var result = photos("").realPhotos("월정교", failures::incrementAndGet).findFirst().orElseThrow();
+		assertEquals("ExamplePhotographer", result.credit());
+		assertEquals(0, failures.get());
+		remote.verify();
+	}
+
+	@Test
+	void triesTheSeparateCommonsFileIndexWhenFullTextSearchIsBusy() {
+		mockRowForAlias(null);
+		expect("ko.wikipedia.org", "titles=", NO_WIKI_PAGE);
+		expect("commons.wikimedia.org", "gsrsearch=", """
+				{"error":{"code":"cirrussearch-too-busy-error"}}
+				""");
+		expect("commons.wikimedia.org", "gapprefix=", """
+				{"batchcomplete":true,"query":{"pages":[%s,%s]}}
+				""".formatted(commonsFile("wrong", "다른 곳", "cc-by-4.0"), commonsFile("exact", "월정교", "cc-by-4.0")));
+		var results = photos("").realPhotos("월정교", failures::incrementAndGet).toList();
+		assertEquals(List.of("https://upload.wikimedia.org/exact.jpg"), results.stream().map(Studio.Photo::url).toList());
+		assertEquals(0, failures.get());
+		remote.verify();
+	}
+
+	@Test
+	void reportsFailureIfBothCommonsIndexesAreDown() {
+		mockRowForAlias(null);
+		expect("ko.wikipedia.org", "titles=", NO_WIKI_PAGE);
+		expect("commons.wikimedia.org", "gsrsearch=", """
+				{"error":{"code":"cirrussearch-too-busy-error"}}
+				""");
+		remote.expect(r -> assertTrue(r.getURI().getQuery().contains("gapprefix="))).andRespond(withServerError());
+		assertTrue(photos("").realPhotos("월정교", failures::incrementAndGet).toList().isEmpty());
+		assertEquals(1, failures.get());
+		remote.verify();
+	}
+
+	@Test
 	void verifiesUntrustedCandidateLabelsBeforeLookup() {
 		when(destinations.place("unregistered")).thenThrow(new TravelDestinations.Required());
 		assertThrows(TravelDestinations.Required.class, () -> photos("").candidates("unregistered"));
