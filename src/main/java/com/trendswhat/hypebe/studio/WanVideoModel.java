@@ -6,7 +6,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -47,20 +49,43 @@ class WanVideoModel implements Model<WanVideoModel.Request, WanVideoModel.Respon
 	}
 
 	record Installation(String binary, String work, String script, String comfy, List<String> roots) {}
+	/** MiB thresholds from the runner. Only profiles(), never these hints, authorizes a request. */
+	record Requirements(int memory, int ram, int free, int available, int commit, int loadBelow) {
+		static Map<Profile, Requirements> read(JsonNode limits) {
+			var result = new EnumMap<Profile, Requirements>(Profile.class);
+			for (var profile : Profile.values()) {
+				var entry = limits.path(profile.name());
+				if (!entry.isObject()) continue;
+				var need = new Requirements(entry.path("memory").asInt(0), entry.path("ram").asInt(0),
+						entry.path("free").asInt(0), entry.path("available").asInt(0),
+						entry.path("commit").asInt(0), entry.path("loadBelow").asInt(0));
+				if (need.memory > 0 && need.ram > 0 && need.free > 0 && need.available > 0
+						&& need.commit > 0 && need.loadBelow > 0 && need.loadBelow <= 100) {
+					result.put(profile, need);
+				}
+			}
+			return Map.copyOf(result);
+		}
+	}
 	record Machine(String gpu, int memory, int free, int ram, int available, int load, List<Profile> profiles,
-			List<Profile> installedProfiles, String problem, boolean enhancement, boolean cameraLock, boolean motionArea) {
-		static Machine absent(String code) { return new Machine("", 0, 0, 0, 0, -1, List.of(), List.of(), code, false, false, false); }
+			List<Profile> installedProfiles, String problem, boolean enhancement, boolean cameraLock, boolean motionArea,
+			Integer commit, Map<Profile, Requirements> requirements) {
+		static Machine absent(String code) {
+			return new Machine("", 0, 0, 0, 0, -1, List.of(), List.of(), code, false, false, false, null, Map.of());
+		}
 
 		static Machine fromProbe(ObjectMapper json, JsonNode state) {
 			var profiles = List.of(json.treeToValue(state.get("profiles"), Profile[].class));
 			// Older runners only report the profiles that can run right now.
 			var installed = state.has("installedProfiles")
 					? List.of(json.treeToValue(state.get("installedProfiles"), Profile[].class)) : profiles;
+			int commit = state.path("commit").asInt(-1);
 			return new Machine(state.path("gpu").asString(""), state.path("memory").asInt(0),
 					state.path("free").asInt(0), state.path("ram").asInt(0), state.path("available").asInt(0),
 					state.path("load").asInt(-1), profiles, installed, state.path("problem").asString(null),
 					state.path("enhancement").asBoolean(false), state.path("cameraLock").asBoolean(false),
-					state.path("motionArea").asBoolean(false));
+					state.path("motionArea").asBoolean(false), commit < 0 ? null : commit,
+					Requirements.read(state.path("requirements")));
 		}
 	}
 	record Options(Profile profile, long seed) implements ModelOptions {}
@@ -174,9 +199,9 @@ class WanVideoModel implements Model<WanVideoModel.Request, WanVideoModel.Respon
 			if (clip != null) writer.write(clip);
 			if (reference != null) writer.write(reference);
 			writer.flush();
-			if (probe) return new Output(line(input), false);
+			if (probe) return new Output(line(input, 8192), false);
 			for (int i = 0; i < 10; i++) {
-				JsonNode status = json.readTree(line(input));
+				JsonNode status = json.readTree(line(input, 2048));
 				String phase = status.path("phase").asString("");
 				if ("BUSY".equals(phase)) throw new Busy();
 				if ("CLIP".equals(phase)) {
@@ -198,9 +223,9 @@ class WanVideoModel implements Model<WanVideoModel.Request, WanVideoModel.Respon
 		}
 	}
 
-	private static byte[] line(InputStream source) throws IOException {
+	private static byte[] line(InputStream source, int limit) throws IOException {
 		var row = new ByteArrayOutputStream();
-		for (int c; (c = source.read()) >= 0 && row.size() < 2048;) {
+		for (int c; (c = source.read()) >= 0 && row.size() < limit;) {
 			if (c == '\n') return row.toByteArray();
 			row.write(c);
 		}

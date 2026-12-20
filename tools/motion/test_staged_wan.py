@@ -42,8 +42,39 @@ class StagedTests(unittest.TestCase):
             self.assertIn(key, self.probe(**stats)["installedProfiles"])
         self.assertNotIn(key, self.probe(free=7070)["installedProfiles"])
 
+    def test_displayed_minimums_match_execution_including_at_the_last_mib(self):
+        state = self.probe(finish=True, available=1)
+        self.assertEqual(state["profiles"], [])
+        self.assertEqual(set(state["requirements"]), set(wan.SAMPLING))
+        expected = {
+            "COMPACT": (5500, 4650, 8500), "DETAIL": (8701, 6201, 8500),
+            "CINEMA": (11200, 15800, 8500), "STAGED_FHD_AREA": (7000, 6600, 9500),
+        }
+        for key, limits in state["requirements"].items():
+            with self.subTest(profile=key):
+                self.assertEqual((limits["free"], limits["available"], limits["commit"]),
+                                 expected.get(key, (6000, 6000, 9000)))
+                at_limit = {k: limits[k] for k in ("memory", "ram", "free", "available", "commit")}
+                at_limit["load"] = limits["loadBelow"] - 1
+                self.assertIn(key, self.probe(finish=True, **at_limit)["profiles"])
+                for field in at_limit:
+                    delta = 1 if field == "load" else -1
+                    below = at_limit | {field: at_limit[field] + delta}
+                    self.assertNotIn(key, self.probe(finish=True, **below)["profiles"])
+
+    def test_limits_are_visible_before_install_and_cannot_enable_a_missing_runner(self):
+        missing = self.probe(missing=[wan.VAE])
+        self.assertEqual(missing["problem"], "NOT_INSTALLED")
+        self.assertEqual(missing["installedProfiles"], [])
+        self.assertIn("STAGED", missing["requirements"])
+        self.assertNotIn("STAGED", self.probe(supported=False)["requirements"])
+        no_commit = {k: v for k, v in READY.items() if k != "commit"}
+        self.assertTrue(wan.has_room(no_commit, "COMPACT"))
+        self.assertFalse(wan.has_room(no_commit, "STAGED"))
+        self.assertFalse(wan.has_room(dict(READY, load=-1), "STAGED"))
+
     def test_full_width_rechecks_headroom_before_reloading_weights(self):
-        runner = Mock(__file__=__file__)
+        runner = Mock(__file__=__file__, has_room=wan.has_room)
         runner.hardware.return_value = READY
         with (patch.object(stages, "exchange", return_value=b"state") as launch,
               patch.object(stages.time, "monotonic", side_effect=[10, 101])):
@@ -113,25 +144,25 @@ class StagedTests(unittest.TestCase):
         self.assertEqual(self.probe(available=5450)["profiles"], ["COMPACT"])
 
     def test_workers_receive_only_the_inputs_for_their_stage(self):
-        runner = Mock(__file__=__file__)
+        runner = Mock(__file__=__file__, has_room=wan.has_room)
         runner.hardware.return_value = READY
         seen = []
         def worker(_, name, device, data, packets):
             seen.append((name, device, list(packets)))
             return name.encode()
         with patch.object(stages, "exchange", side_effect=worker):
-            self.assertEqual(stages.generate(runner, {}, 0), b"DECODE")
+            self.assertEqual(stages.generate(runner, {"profile": "STAGED"}, 0), b"DECODE")
         self.assertEqual(seen, [("TEXT", 0, []), ("COARSE", 0, [b"TEXT"]),
                                 ("REFINE", 0, [b"TEXT", b"COARSE"]), ("DECODE", 0, [b"REFINE"])])
         self.assertEqual(runner.hardware.call_count, 3)
 
     def test_stops_before_the_next_model_when_device_changes_or_ram_is_low(self):
         for stats in [{**READY, "index": 3}, {**READY, "commit": 6200}]:
-            runner = Mock(__file__=__file__)
+            runner = Mock(__file__=__file__, has_room=wan.has_room)
             runner.hardware.return_value = stats
             with (patch.object(stages, "exchange", return_value=b"state") as launch,
                   patch.object(stages.time, "monotonic", side_effect=[10, 101])):
-                self.assertIsNone(stages.generate(runner, {}, 0))
+                self.assertIsNone(stages.generate(runner, {"profile": "STAGED"}, 0))
                 self.assertEqual(launch.call_count, 1)
             runner.send.assert_called_with(phase="BUSY")
 

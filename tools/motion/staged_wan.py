@@ -34,16 +34,6 @@ def supports(comfy):
         return False
 
 
-def room(stats, *, native=False):
-    # The wider shot peaked close to the 8 GiB card's capacity. Recheck
-    # its extra headroom between workers as well as before the first one.
-    if native and (stats["memory"] < 8000 or stats["free"] < 7000 or stats["available"] < 6600
-                   or stats.get("commit", 0) < 9500):
-        return False
-    return (stats["memory"] >= 7400 and stats["ram"] >= 14200 and 0 <= stats["load"] < 50
-            and stats["free"] >= 6000 and stats["available"] >= 6000 and stats.get("commit", 0) >= 9000)
-
-
 def chunked(reference, length=2048):
     def apply(x, freqs_cis):
         if (x.ndim != 4 or freqs_cis.ndim != 6 or freqs_cis.shape[1] not in (1, x.shape[1])
@@ -214,7 +204,7 @@ def generate(runner, data, device):
             deadline = time.monotonic() + 90
             while True:
                 stats = runner.hardware()
-                if stats["index"] == device and room(stats, native=data.get("profile") == "STAGED_FHD_AREA"):
+                if stats["index"] == device and runner.has_room(stats, data["profile"]):
                     break
                 if time.monotonic() > deadline:
                     runner.send(phase="BUSY")

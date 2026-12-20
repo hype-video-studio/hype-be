@@ -40,6 +40,30 @@ SAMPLING = {
 HD_PROFILES = ("STAGED_HD", "STAGED_HD_45")
 STAGED_PROFILES = ("STAGED", *HD_PROFILES, "STAGED_FHD_AREA")
 
+# Minimums in MiB, using the same field names as hardware(). The UI, initial
+# admission and the rechecks between workers all use this table.
+BASE = dict(memory=7400, ram=14200, free=5500, available=4650, commit=8500, loadBelow=50)
+STAGED = dict(BASE, free=6000, available=6000, commit=9000)
+REQUIREMENTS = {
+    "COMPACT": BASE,
+    # The precision preset requires strictly more than 8700 and 6200 MiB.
+    "DETAIL": dict(BASE, free=8701, available=6201),
+    "CINEMA": dict(BASE, free=11200, available=15800),
+    "STAGED": STAGED,
+    "STAGED_HD": STAGED,
+    "STAGED_HD_45": STAGED,
+    "STAGED_FHD_AREA": dict(STAGED, memory=8000, free=7000, available=6600, commit=9500),
+}
+
+
+def has_room(stats, profile):
+    need = REQUIREMENTS[profile]
+    # Only the staged Windows runner requires both readings to be present.
+    if profile in STAGED_PROFILES and (stats["load"] < 0 or "commit" not in stats):
+        return False
+    return (stats["load"] < need["loadBelow"] and stats.get("commit", need["commit"]) >= need["commit"]
+            and all(stats[key] >= need[key] for key in ("memory", "ram", "free", "available")))
+
 
 def send(**fields):
     OUTPUT.write(json.dumps(fields, separators=(",", ":")).encode() + b"\n")
@@ -81,7 +105,7 @@ def select_gpu(rows):
             load = int(load) if load.isdigit() else -1
         except ValueError:
             continue
-        candidate = (total >= 7400, load < 50 and free >= 5500, free, -load)
+        candidate = (total >= BASE["memory"], load < BASE["loadBelow"] and free >= BASE["free"], free, -load)
         if score is None or candidate > score:
             best = dict(gpu=name[:100], memory=total, free=free, load=load, index=index)
             score = candidate
@@ -160,41 +184,33 @@ def profile(comfy, roots):
     installed = []
     if ready and small:
         installed.extend(("COMPACT", "DETAIL"))
-    staged = None
+    # A compatible runner can explain memory needs even before the weights
+    # are installed. Never advertise those profiles as installed or runnable.
+    staged = Path(__file__).with_name("staged_wan.py").is_file() and staged_runner().supports(comfy)
     if ready and large:
         installed.append("CINEMA")
-        if Path(__file__).with_name("staged_wan.py").is_file():
-            candidate = staged_runner()
-            if candidate.supports(comfy):
-                staged = candidate
-                installed.extend(("STAGED", *HD_PROFILES))
-                if can_enhance() and camera_option():
-                    installed.append("STAGED_FHD_AREA")
+        if staged:
+            installed.extend(("STAGED", *HD_PROFILES))
+            if can_enhance() and camera_option():
+                installed.append("STAGED_FHD_AREA")
     options = []
     problem = None
     if not installed:
         problem = "NOT_INSTALLED"
-    elif info["memory"] < 7400 or info["ram"] < 14200:
+    elif info["memory"] < BASE["memory"] or info["ram"] < BASE["ram"]:
         problem = "HARDWARE"
-    elif info["load"] >= 50 or info["free"] < 5500 or info["available"] < 4650 or info.get("commit", 11000) < 8500:
+    elif not has_room(info, "COMPACT"):
         problem = "BUSY"
     else:
-        if small:
-            options.append("COMPACT")
-            if info["free"] > 8700 and info["available"] > 6200:
-                options.append("DETAIL")
-        # A two-stage 14B denoiser can page heavily even when its VRAM fits.
-        if large and info["free"] >= 11200 and info["available"] >= 15800:
-            options.append("CINEMA")
-        elif staged and staged.room(info):
-            options.append("STAGED")
-        if staged and staged.room(info):
-            options.extend(HD_PROFILES)
-            if "STAGED_FHD_AREA" in installed and staged.room(info, native=True):
-                options.append("STAGED_FHD_AREA")
+        options = [key for key in installed if has_room(info, key)]
+        # The ordinary 480p pass takes precedence when both versions fit.
+        if "CINEMA" in options and "STAGED" in options:
+            options.remove("STAGED")
         if not options:
             problem = "BUSY" if staged else "HARDWARE"
-    return dict(info, profiles=options, installedProfiles=installed, problem=problem)
+    requirements = {key: need for key, need in REQUIREMENTS.items()
+                    if key in installed or key not in STAGED_PROFILES or (staged and key == "STAGED")}
+    return dict(info, profiles=options, installedProfiles=installed, problem=problem, requirements=requirements)
 
 
 def load_gguf(comfy):

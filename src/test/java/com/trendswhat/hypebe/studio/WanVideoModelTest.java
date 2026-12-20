@@ -40,6 +40,8 @@ class WanVideoModelTest {
 				"""));
 		assertEquals(List.of(Profile.COMPACT), older.profiles());
 		assertEquals(older.profiles(), older.installedProfiles());
+		assertNull(older.commit());
+		assertTrue(older.requirements().isEmpty());
 		assertFalse(older.enhancement());
 		assertFalse(older.cameraLock());
 		assertTrue(Machine.fromProbe(json, json.readTree("""
@@ -48,6 +50,23 @@ class WanVideoModelTest {
 		assertTrue(Machine.fromProbe(json, json.readTree("""
 				{"profiles":["COMPACT"],"enhancement":true}
 				""")).enhancement());
+	}
+
+	@Test void probeReportsOnlyValidMemoryLimitsWithoutGrantingAccessOrLeakingRunnerFields() {
+		var json = new ObjectMapper();
+		var state = Machine.fromProbe(json, json.readTree("""
+				{"profiles":[],"installedProfiles":["STAGED"],"problem":"BUSY","commit":0,"index":7,
+				 "requirements":{"STAGED":{"memory":7400,"ram":14200,"free":6000,"available":6000,
+				 "commit":9000,"loadBelow":50,"private":"hidden"},"COMPACT":{"ram":-1},"OTHER":{}}}
+				"""));
+		assertEquals(0, state.commit());
+		assertTrue(state.profiles().isEmpty());
+		assertEquals(1, state.requirements().size());
+		assertEquals(new Requirements(7400, 14200, 6000, 6000, 9000, 50), state.requirements().get(Profile.STAGED));
+		var response = json.readTree(json.writeValueAsBytes(state));
+		assertFalse(response.has("index"));
+		assertFalse(response.path("requirements").path("STAGED").has("private"));
+		assertEquals(6000, response.path("requirements").path("STAGED").path("available").asInt());
 	}
 
 	@Test void stagedCinemaHasItsOwnFrameCountAndSharesTheInstalledWan22Weights() {

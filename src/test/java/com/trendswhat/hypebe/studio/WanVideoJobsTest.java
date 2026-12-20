@@ -39,7 +39,8 @@ class WanVideoJobsTest {
 		when(files.video(any())).thenReturn(Files.createDirectories(root.resolve("output")).resolve("preview.mp4"));
 		when(files.photo(any(), anyInt(), any())).thenReturn(image);
 		var profiles = List.of(Profile.STAGED);
-		when(model.inspect()).thenReturn(new Machine("Test", 8192, 7000, 16384, 8000, 0, profiles, profiles, null, true, true, true));
+		when(model.inspect()).thenReturn(new Machine("Test", 8192, 7000, 16384, 8000, 0, profiles, profiles, null,
+				true, true, true, null, java.util.Map.of()));
 		when(model.enhance(any(), any(), eq(10), any(byte[].class), isNull()))
 				.thenReturn(new Output(new byte[1], true), new Output(new byte[1], false));
 	}
