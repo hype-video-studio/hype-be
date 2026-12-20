@@ -68,8 +68,8 @@ class LocalProjects {
 				""").params(id.toString(), name, original).update();
 		db.sql("""
 				INSERT INTO flow_studio(flow_id, status, selection, script, audio_upload, script_provider, changed_at)
-				SELECT ?, 'REVIEW', selection, script, audio_upload, 'local', CURRENT_TIMESTAMP(6) FROM flow_studio WHERE flow_id = ?
-				""").params(id.toString(), original).update();
+				SELECT ?, 'REVIEW', ?, script, audio_upload, 'local', CURRENT_TIMESTAMP(6) FROM flow_studio WHERE flow_id = ?
+				""").params(id.toString(), json.writeValueAsString(job.selection().withoutScore()), original).update();
 		try {
 			files.copyStoryboard(job, id);
 		} catch (java.nio.file.NoSuchFileException missing) {
@@ -97,7 +97,7 @@ class LocalProjects {
 
 	@Transactional(rollbackFor = IOException.class)
 	void finish(Studio.Job job, long owner, Path staged, Path target) throws IOException {
-		if (!jobs.updateRenderState(job, owner, Studio.Status.COMPLETE, job.selection(), job.audioUpload(), List.of()))
+		if (!jobs.updateRenderState(job, owner, Studio.Status.COMPLETE, job.selection().withoutScore(), job.audioUpload(), List.of()))
 			throw new ResponseStatusException(HttpStatus.CONFLICT);
 		Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
 	}

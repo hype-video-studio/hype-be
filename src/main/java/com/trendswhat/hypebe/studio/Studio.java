@@ -53,6 +53,11 @@ final class Studio {
 			direction = direction == null || direction.isBlank() ? null : direction.strip();
 		}
 
+		// Local music is attached explicitly in the editor, independently of a planned score.
+		Selection withoutScore() {
+			return audioMode == AudioMode.SILENT ? this : new Selection(kind, title, hook, AudioMode.SILENT, itinerary, direction);
+		}
+
 		FlowIdeas.Idea savedCard(List<FlowIdeas.Idea> cards) {
 			if (cards == null) throw new ResponseStatusException(HttpStatus.CONFLICT);
 			return cards.stream().filter(card -> card.kind().name().equals(kind.name())

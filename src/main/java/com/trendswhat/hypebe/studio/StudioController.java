@@ -376,8 +376,7 @@ class StudioController {
 
 	private boolean replaceAudio(Studio.Job job, long owner, String upload, boolean mute) {
 		var selection = job.selection();
-		if (mute) selection = new Studio.Selection(selection.kind(), selection.title(), selection.hook(),
-				Studio.AudioMode.SILENT, selection.itinerary(), selection.direction());
+		if (mute || local != null) selection = selection.withoutScore();
 		var assets = job.assets().stream()
 				.filter(asset -> asset.segment() != null || (!mute && upload == null)).toList();
 		var status = job.status() == VIDEO_UNCERTAIN ? VIDEO_FAILED : job.status();
@@ -655,7 +654,7 @@ class StudioController {
 		var track = job.audioAsset();
 		var music = track == null ? providers.music() : providers.music(track.provider());
 		var musicId = track == null ? music == null ? null : music.id() : track.provider();
-		var newAudio = job.usesGeneratedMusic() && (track == null || track.needsSubmission())
+		var newAudio = local == null && job.usesGeneratedMusic() && (track == null || track.needsSubmission())
 				? new Studio.AudioWork(musicId, music == null ? null : music.estimateUsd(Studio.TOTAL_SECONDS))
 				: null;
 		Studio.VideoPlan plan = null;

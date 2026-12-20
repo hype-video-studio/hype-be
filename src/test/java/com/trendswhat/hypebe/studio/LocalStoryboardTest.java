@@ -9,6 +9,23 @@ import org.springframework.web.server.ResponseStatusException;
 import static org.junit.jupiter.api.Assertions.*;
 
 class LocalStoryboardTest {
+	@Test void staleMusicChoicesCannotReintroduceAScoreOrSongLyrics() {
+		var route = List.of("경주 불국사", "경주 첨성대", "월정교");
+		var idea = new FlowIdeas.Idea(FlowIdeas.Kind.kind1, "경주", "경주 여행", "천년의 길",
+				new FlowIdeas.Lyrics("경주", "팝", List.of("가", "나", "다")), route);
+		for (var mode : Studio.AudioMode.values()) {
+			var legacy = new Studio.Selection(Studio.IdeaKind.kind1, idea.title(), idea.hook(), mode, route, "천천히");
+			var script = LocalStoryboards.draft(idea, legacy);
+			assertNull(script.musicStyle());
+			assertTrue(script.cuts().stream().allMatch(cut -> cut.lyric() == null));
+			var silent = legacy.withoutScore();
+			assertEquals(Studio.AudioMode.SILENT, silent.audioMode());
+			assertEquals(route, silent.itinerary());
+			assertEquals("천천히", silent.direction());
+			assertEquals(mode, legacy.audioMode());
+		}
+	}
+
 	@Test void replacingAStreetDoesNotKeepAnUnrelatedFoodHook() {
 		var route = List.of("장충동 족발 골목", "세종마을 음식문화거리", "왕십리맛골목");
 		var original = new FlowIdeas.Idea(FlowIdeas.Kind.kind1, "서울", "산책", "장충동 족발 골목 · 메뉴판을 담아요.", null,
@@ -118,7 +135,7 @@ class LocalStoryboardTest {
 		var script = LocalStoryboards.draft(LocalStoryboards.forRoute(idea, changed), selection);
 		assertEquals("수면이 잔잔해져요.", script.cuts().get(1).scene());
 		assertEquals("위에서 내려다봐요.", script.cuts().get(1).motion());
-		assertEquals("기본 연주곡 · 96 BPM", script.musicStyle());
+		assertNull(script.musicStyle());
 		assertEquals(initial, idea.itinerary());
 	}
 

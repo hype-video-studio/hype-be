@@ -39,7 +39,7 @@ class LocalStoryboards {
 		var selected = input.savedCard(flow.ideas());
 		var route = verifiedRoute(selected, input.itinerary());
 		var revised = forRoute(selected, route);
-		var selection = new Studio.Selection(input.kind(), revised.title(), revised.hook(), input.audioMode(), route, input.direction());
+		var selection = new Studio.Selection(input.kind(), revised.title(), revised.hook(), Studio.AudioMode.SILENT, route, input.direction());
 		var script = resolve(job.id(), draft(revised, selection));
 		projects.draft(job, owner, flow, selection, script);
 	}
@@ -136,14 +136,10 @@ class LocalStoryboards {
 					: treatment == null ? "천천히 확대하며 다음 장면으로 연결해요." : treatment.transition();
 			if (selection.direction() != null)
 				motion = directedMotion(selection.direction(), route, i, motion);
-			String lyric = null;
-			if (selection.audioMode() == Studio.AudioMode.VOCAL && idea.lyrics() != null)
-				lyric = idea.lyrics().lines().get(Math.min(2, i * 3 / route.size()));
-			cuts.add(new Studio.Cut(limit(place, 60), place, scene, motion, lyric, null,
+			cuts.add(new Studio.Cut(limit(place, 60), place, scene, motion, null, null,
 					marks.get(i), marks.get(i + 1), false));
 		}
-		return new Studio.Script(limit(idea.title(), 100), selection.audioMode() == Studio.AudioMode.SILENT ? null
-				: "기본 연주곡 · 96 BPM", List.copyOf(cuts));
+		return new Studio.Script(limit(idea.title(), 100), null, List.copyOf(cuts));
 	}
 
 	private static final Pattern NUMBER = Pattern.compile("(?<![0-9])([1-8])\\s*(?:번|컷|장면)");

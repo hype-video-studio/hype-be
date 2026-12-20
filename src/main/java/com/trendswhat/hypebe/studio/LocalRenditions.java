@@ -85,10 +85,12 @@ class LocalRenditions {
 				WHERE id = ? AND user_id = ? AND deleted_at IS NULL
 				""").params(id.toString(), displayName + suffix, original.prompt(), original.source().toString(), owner).update();
 		if (inserted != 1) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+		// Replacing cuts in a finished movie copies its sound. A fresh render has no automatic score.
+		var selection = Files.isRegularFile(files.originalFootage(id)) ? original.selection() : original.selection().withoutScore();
 		db.sql("""
 				INSERT INTO flow_studio(flow_id, status, selection, script, assets, audio_upload, script_provider, changed_at)
 				VALUES (:id, 'COMPLETE', :selection, :script, JSON_ARRAY(), :audio, 'local', CURRENT_TIMESTAMP(6))
-				""").param("id", id.toString()).param("selection", json.writeValueAsString(original.selection()))
+				""").param("id", id.toString()).param("selection", json.writeValueAsString(selection))
 				.param("script", json.writeValueAsString(original.script())).param("audio", original.audioUpload()).update();
 		Files.move(ready, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
 		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
