@@ -24,7 +24,10 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
+import javax.imageio.IIOImage;
 import javax.imageio.ImageIO;
+import javax.imageio.ImageWriteParam;
+import javax.imageio.stream.MemoryCacheImageOutputStream;
 
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
@@ -209,7 +212,7 @@ class StudioFiles {
 			writeBounded(input, staged, MAX_PHOTO_BYTES);
 			var image = readLocalPhoto(staged);
 			var jpeg = work.resolve("reference.jpg");
-			if (!ImageIO.write(fitReference(image, 1600), "jpg", jpeg.toFile())) throw new IOException("JPEG encoder is unavailable");
+			Files.write(jpeg, referenceJpeg(fitReference(image, 2560)));
 			var hash = fingerprint(jpeg);
 			var photo = Studio.Photo.local(origin, inputKey == null ? hash : inputKey, hash);
 			Files.move(jpeg, cachedPhoto(flow, photo), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
@@ -227,12 +230,33 @@ class StudioFiles {
 		}
 	}
 
+	// Project references may later be cropped for an FHD camera pass. Limit their
+	// dimensions and strip embedded metadata without the thumbnail JPEG preset.
+	static byte[] referenceJpeg(BufferedImage image) throws IOException {
+		var writers = ImageIO.getImageWritersByFormatName("jpeg");
+		if (!writers.hasNext()) throw new IOException("JPEG encoder unavailable");
+		var writer = writers.next();
+		var buffer = new ByteArrayOutputStream();
+		try (var output = new MemoryCacheImageOutputStream(buffer)) {
+			var options = writer.getDefaultWriteParam();
+			options.setCompressionMode(ImageWriteParam.MODE_EXPLICIT);
+			options.setCompressionQuality(0.95f);
+			writer.setOutput(output);
+			writer.write(null, new IIOImage(image, null, null), options);
+		} finally {
+			writer.dispose();
+		}
+		if (buffer.size() > MAX_PHOTO_BYTES) throw new IOException("Reference too large");
+		return buffer.toByteArray();
+	}
+
 	private static BufferedImage fitReference(BufferedImage source, int longestSide) {
 		double scale = Math.min(1.0, (double) longestSide / Math.max(source.getWidth(), source.getHeight()));
 		var rgb = new BufferedImage(Math.max(1, (int) (source.getWidth() * scale)),
 				Math.max(1, (int) (source.getHeight() * scale)), BufferedImage.TYPE_INT_RGB);
 		var graphics = rgb.createGraphics();
 		try {
+			graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
 			graphics.drawImage(source, 0, 0, rgb.getWidth(), rgb.getHeight(), Color.BLACK, null);
 		} finally {
 			graphics.dispose();
@@ -261,20 +285,28 @@ class StudioFiles {
 
 	private static BufferedImage portrait(Path cached, int width, int height) throws IOException {
 		var source = readLocalPhoto(cached, 1);
-		int cropWidth = Math.max(1, Math.min(source.getWidth(), source.getHeight() * width / height));
-		int cropHeight = Math.max(1, Math.min(source.getHeight(), source.getWidth() * height / width));
+		int cropWidth = (int) Math.max(1, Math.min(source.getWidth(), (long) source.getHeight() * width / height));
+		int cropHeight = (int) Math.max(1, Math.min(source.getHeight(), (long) source.getWidth() * height / width));
 		int x = (source.getWidth() - cropWidth) / 2;
 		int y = (source.getHeight() - cropHeight) / 2;
 		var portrait = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
 		var graphics = portrait.createGraphics();
 		try {
-			graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, width == 1080
-					? RenderingHints.VALUE_INTERPOLATION_BICUBIC : RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+			graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
 			graphics.drawImage(source, 0, 0, width, height, x, y, x + cropWidth, y + cropHeight, null);
 		} finally {
 			graphics.dispose();
 		}
 		return portrait;
+	}
+
+	// A 720 × 1280 RGB PNG fits in the worker's 4 MB JSON line even after Base64.
+	static byte[] motionInput(Path cached) throws IOException {
+		try (var image = new ByteArrayOutputStream()) {
+			if (!ImageIO.write(portrait(cached), "png", image) || image.size() > 2_900_000)
+				throw new IOException("Could not prepare motion reference");
+			return image.toByteArray();
+		}
 	}
 
 	static byte[] portraitJpeg(Path cached) throws IOException {
@@ -550,10 +582,14 @@ class StudioFiles {
 
 	StudioVisual.Asset saveEditorVisual(UUID flow, String name, StudioVisual.Kind kind, InputStream content)
 			throws IOException, InterruptedException {
-		return saveEditorVisual(flow, name, kind, content, null);
+		return prepareVisual(flow, name, kind, content, null).asset();
 	}
 
-	StudioVisual.Asset saveEditorVisual(UUID flow, String name, StudioVisual.Kind kind, InputStream content, Path sound)
+	// Keep storage dimensions out of the public timeline schema. A mixed project
+	// needs a full-size master if even one of the source files has that detail.
+	record PreparedVisual(StudioVisual.Asset asset, EditorResolution grid) {}
+
+	PreparedVisual prepareVisual(UUID flow, String name, StudioVisual.Kind kind, InputStream content, Path sound)
 			throws IOException, InterruptedException {
 		var folder = root.resolve(flow.toString());
 		Files.createDirectories(folder);
@@ -564,11 +600,13 @@ class StudioFiles {
 			writeBounded(content, source, kind == StudioVisual.Kind.PHOTO ? MAX_PHOTO_BYTES : StudioVisual.MAX_VIDEO_BYTES);
 			if (kind == StudioVisual.Kind.PHOTO) {
 				var image = readLocalPhoto(source, 1);
-				double scale = Math.min(1.0, 1280.0 / Math.max(image.getWidth(), image.getHeight()));
+				var grid = EditorResolution.forInput(image.getWidth(), image.getHeight());
+				double scale = Math.min(1.0, (double) grid.height / Math.max(image.getWidth(), image.getHeight()));
 				var resized = new BufferedImage(Math.max(1, (int) (image.getWidth() * scale)),
 						Math.max(1, (int) (image.getHeight() * scale)), BufferedImage.TYPE_INT_ARGB);
 				var graphics = resized.createGraphics();
 				try {
+					graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
 					graphics.drawImage(image, 0, 0, resized.getWidth(), resized.getHeight(), null);
 				} finally {
 					graphics.dispose();
@@ -577,21 +615,25 @@ class StudioFiles {
 				if (!ImageIO.write(resized, "png", staged.toFile())) throw new IOException("PNG encoder unavailable");
 				var asset = new StudioVisual.Asset(id, name, kind, StudioAudio.TOTAL_FRAMES);
 				Files.move(staged, editorVisual(flow, asset), StandardCopyOption.ATOMIC_MOVE);
-				return asset;
+				return new PreparedVisual(asset, grid);
 			}
 			run(work, List.of("ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe", "-f", "mov", "-select_streams", "v:0",
-					"-show_entries", "stream=width,height", "-of", "csv=p=0", "source"), 10);
-			var dimensions = Files.readString(work.resolve("process.out")).strip().split(",");
+					"-show_entries", "stream=width,height", "-of", "default=nw=1:nk=1", "source"), 10);
+			var dimensions = Files.readString(work.resolve("process.out")).strip().lines().toArray(String[]::new);
 			if (dimensions.length != 2 || Long.parseLong(dimensions[0]) * Long.parseLong(dimensions[1]) > 8_294_400
 					|| Integer.parseInt(dimensions[0]) < 2 || Integer.parseInt(dimensions[1]) < 2) {
 				throw new IOException("Unsupported MP4 dimensions");
 			}
+			var grid = EditorResolution.forInput(Integer.parseInt(dimensions[0]), Integer.parseInt(dimensions[1]));
 			var staged = work.resolve("visual.mp4");
 			run(work, List.of("ffmpeg", "-v", "error", "-nostdin", "-protocol_whitelist", "file,pipe", "-threads", "1",
 					"-f", "mov", "-i", "source", "-map", "0:v:0", "-an", "-filter_threads", "1",
-					"-vf", containedScale(720, 1280) + ",fps=24",
+					"-vf", "fps=24," + containedScale(grid.width, grid.height, ":flags=lanczos+accurate_rnd" + LocalMovie.SDR),
 					"-frames:v", Integer.toString(StudioAudio.TOTAL_FRAMES), "-metadata:s:v", "rotate=0", "-map_metadata", "-1",
-					"-c:v", "libx264", "-threads:v", "2", "-preset", "veryfast", "-pix_fmt", "yuv420p", staged.toString()), 65);
+					"-c:v", "libx264", "-threads:v", "2", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+					"-crf", grid == EditorResolution.FHD ? "15" : "18", "-maxrate", "14M", "-bufsize", "28M",
+					"-colorspace", "bt709", "-color_trc", "bt709", "-color_primaries", "bt709", "-color_range", "tv",
+					staged.toString()), grid == EditorResolution.FHD ? 100 : 65);
 			run(work, List.of("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=nb_frames",
 					"-of", "default=nw=1:nk=1", staged.toString()), 10);
 			int frames = Integer.parseInt(Files.readString(work.resolve("process.out")).strip());
@@ -607,7 +649,7 @@ class StudioFiles {
 				Files.deleteIfExists(editorVisual(flow, asset));
 				throw error;
 			}
-			return asset;
+			return new PreparedVisual(asset, grid);
 		} catch (NumberFormatException error) {
 			throw new IOException("Visual media format is unsupported", error);
 		} finally {
@@ -629,8 +671,12 @@ class StudioFiles {
 	}
 
 	static String containedScale(int width, int height) {
+		return containedScale(width, height, "");
+	}
+
+	private static String containedScale(int width, int height, String options) {
 		String factor = "min(" + width + "/iw," + height + "/ih)";
-		return "scale=w='max(2,trunc(iw*" + factor + "/2)*2)':h='max(2,trunc(ih*" + factor + "/2)*2)',setsar=1";
+		return "scale=w='max(2,trunc(iw*" + factor + "/2)*2)':h='max(2,trunc(ih*" + factor + "/2)*2)'" + options + ",setsar=1";
 	}
 
 	Path renderEditorPicture(UUID flow, Studio.Version version, StudioTimeline.Arrangement edit, Map<UUID, StudioVisual.Asset> assets)

@@ -112,6 +112,7 @@ class LocalProjectController {
 	private Studio.Script compose(UUID id, String title, List<Input> sources, List<StudioVisual.Asset> media, Path work,
 			boolean fileCaptions) throws IOException, InterruptedException {
 		var marks = LocalMovie.boundaries(sources.size());
+		var grid = EditorResolution.HD;
 		var shots = new ArrayList<LocalMovie.Shot>();
 		var cuts = new ArrayList<Studio.Cut>();
 		for (int i = 0; i < sources.size(); i++) {
@@ -120,7 +121,9 @@ class LocalProjectController {
 			boolean video = input.kind() == StudioVisual.Kind.VIDEO;
 			var sound = work != null && video ? work.resolve("clip-" + i + ".wav") : null;
 			try (var in = input.file().getInputStream()) {
-				asset = files.saveEditorVisual(id, input.name(), input.kind(), in, sound);
+				var prepared = files.prepareVisual(id, input.name(), input.kind(), in, sound);
+				asset = prepared.asset();
+				if (prepared.grid() == EditorResolution.FHD) grid = EditorResolution.FHD;
 			}
 			boolean hasSound = sound != null && Files.isRegularFile(sound);
 			shots.add(new LocalMovie.Shot(files.editorVisual(id, asset), video, marks.get(i + 1) - marks.get(i),
@@ -133,7 +136,7 @@ class LocalProjectController {
 					marks.get(i), marks.get(i + 1), false, null, hasSound ? true : null));
 			media.add(asset);
 		}
-		movie.compose(id, shots, false, null);
+		movie.compose(id, shots, false, null, grid);
 		return new Studio.Script(title, null, cuts, null, fileCaptions);
 	}
 }

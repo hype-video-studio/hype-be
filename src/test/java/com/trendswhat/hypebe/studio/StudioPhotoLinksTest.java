@@ -56,6 +56,44 @@ class StudioPhotoLinksTest {
 	}
 
 	@Test
+	void keepsPortraitDetailForTheMasterAndLimitsOversizedPhotos() throws Exception {
+		for (var size : new int[][]{{720, 1280, 720, 1280}, {1080, 1920, 1080, 1920}, {1440, 2560, 1080, 1920}}) {
+			var stored = files.prepareVisual(flow, "seaside.png", StudioVisual.Kind.PHOTO, sample(size[0], size[1]), null);
+			assertEquals(size[2] == 1080 ? EditorResolution.FHD : EditorResolution.HD, stored.grid());
+			var picture = ImageIO.read(files.editorVisual(flow, stored.asset()).toFile());
+			assertEquals(size[2], picture.getWidth());
+			assertEquals(size[3], picture.getHeight());
+			assertEquals(StudioAudio.TOTAL_FRAMES, stored.asset().durationFrames());
+		}
+	}
+
+	@Test
+	void motionWorkerReceivesExactPixelsEvenOnANoisyFrame() throws IOException {
+		var original = new BufferedImage(720, 1280, BufferedImage.TYPE_INT_RGB);
+		var random = new java.util.Random(185);
+		for (int y = 0; y < 1280; y++) {
+			for (int x = 0; x < 720; x++) original.setRGB(x, y, random.nextInt());
+		}
+		var photo = temp.resolve("source.png");
+		ImageIO.write(original, "png", photo.toFile());
+		var bytes = StudioFiles.motionInput(photo);
+		assertTrue(java.util.Base64.getEncoder().encode(bytes).length + 32_000 < 4_000_000);
+		var decoded = ImageIO.read(new ByteArrayInputStream(bytes));
+		assertArrayEquals(original.getRGB(0, 0, 720, 1280, null, 0, 720),
+				decoded.getRGB(0, 0, 720, 1280, null, 0, 720));
+	}
+
+	@Test
+	void uploadedFhdReferenceRetainsItsFullHeightForCameraLock() throws IOException {
+		var photo = files.saveLocalPhoto(flow, sample(1080, 1920), Studio.PhotoOrigin.UPLOAD, null);
+		var saved = files.photo(flow, 0, photo);
+		assertTrue(Files.size(saved) <= StudioFiles.MAX_PHOTO_BYTES);
+		var decoded = ImageIO.read(saved.toFile());
+		assertEquals(1080, decoded.getWidth());
+		assertEquals(1920, decoded.getHeight());
+	}
+
+	@Test
 	void rejectsTextAndTinyImages() throws IOException {
 		assertThrows(IOException.class, () -> files.saveLocalPhoto(flow,
 				new ByteArrayInputStream("not a photo".getBytes(java.nio.charset.StandardCharsets.UTF_8)),

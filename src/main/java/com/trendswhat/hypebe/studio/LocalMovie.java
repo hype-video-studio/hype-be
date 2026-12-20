@@ -159,8 +159,9 @@ class LocalMovie {
 		return args;
 	}
 
-	void compose(UUID id, List<Shot> shots, boolean score, Path ownMusic) throws IOException, InterruptedException {
-		compose(id, shots, score, ownMusic, (ready, target) ->
+	void compose(UUID id, List<Shot> shots, boolean score, Path ownMusic, EditorResolution grid)
+			throws IOException, InterruptedException {
+		compose(id, shots, score, ownMusic, grid, (ready, target) ->
 				Files.move(ready, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING));
 	}
 
@@ -226,14 +227,11 @@ class LocalMovie {
 		var rgb = new java.awt.image.BufferedImage(image.getWidth(),image.getHeight(),java.awt.image.BufferedImage.TYPE_INT_RGB);
 		var g = rgb.createGraphics();
 		try { g.drawImage(image,0,0,null); } finally { g.dispose(); }
-		try (var out = new java.io.ByteArrayOutputStream()) {
-			if (!javax.imageio.ImageIO.write(rgb,"jpg",out)) throw new IOException("No JPEG encoder");
-			byte[] bytes = out.toByteArray();
-			String hash = Studio.digest(bytes);
-			var photo = Studio.Photo.local(Studio.PhotoOrigin.UPLOAD, hash, hash);
-			Files.write(files.photo(id,0,photo),bytes);
-			return photo;
-		}
+		byte[] bytes = StudioFiles.referenceJpeg(rgb);
+		String hash = Studio.digest(bytes);
+		var photo = Studio.Photo.local(Studio.PhotoOrigin.UPLOAD, hash, hash);
+		Files.write(files.photo(id, 0, photo), bytes);
+		return photo;
 	}
 
 	Studio.Script sample(UUID id, String title) throws IOException {

@@ -63,7 +63,7 @@ class WanVideoModel implements Model<WanVideoModel.Request, WanVideoModel.Respon
 		}
 	}
 	record Options(Profile profile, long seed) implements ModelOptions {}
-	record Instructions(String prompt, byte[] jpeg) {}
+	record Instructions(String prompt, byte[] image) {}
 	record Request(Instructions getInstructions, Options getOptions, Consumer<String> event, AtomicBoolean cancelled)
 			implements ModelRequest<Instructions> {
 		@Override public String toString() { return "Local Wan " + getOptions; }
@@ -148,7 +148,7 @@ class WanVideoModel implements Model<WanVideoModel.Request, WanVideoModel.Respon
 		else if (clip != null) data = new Enhance("enhance", request.getOptions().profile().frames,
 				seconds, clip.length, reference == null ? 0 : reference.length, areaTop);
 		else data = new Input("generate", cfg.comfy(), cfg.roots(), request.getOptions().profile(),
-				request.getOptions().seed(), request.getInstructions().prompt(), request.getInstructions().jpeg());
+				request.getOptions().seed(), request.getInstructions().prompt(), request.getInstructions().image());
 		var engine = new ProcessBuilder(cfg.binary(), "-I", "-B", "-u", cfg.script()).directory(Path.of(cfg.work()).toFile())
 				.redirectError(ProcessBuilder.Redirect.DISCARD).start();
 		var timeout = Thread.ofVirtual().start(() -> {

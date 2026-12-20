@@ -225,7 +225,7 @@ class WanVideoJobs {
 		var cut = job.script().cuts().get(index);
 		var photo = files.photo(task.id, index, cut.photo());
 		var background = task.areaTop == null ? null : StudioFiles.portraitReference(photo);
-		var image = task.areaTop == null ? StudioFiles.portraitJpeg(photo) : MotionArea.extract(background, task.areaTop);
+		var image = task.areaTop == null ? StudioFiles.motionInput(photo) : MotionArea.extract(background, task.areaTop);
 		var framing = task.areaTop == null ? "Realistic vertical travel film, stable geometry, natural light. "
 				: "Realistic travel footage, fixed camera and natural light. ";
 		var request = new WanVideoModel.Request(

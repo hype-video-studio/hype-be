@@ -19,6 +19,16 @@ class LocalImportTest {
 		}
 	}
 
+	@Test void usesTheSameGridForLandscapeAndRotatedSources() {
+		assertEquals(EditorResolution.FHD, EditorResolution.forInput(1080, 1920));
+		assertEquals(EditorResolution.FHD, EditorResolution.forInput(1920, 1080));
+		assertEquals(EditorResolution.FHD, EditorResolution.forInput(2160, 3840));
+		assertEquals(EditorResolution.FHD, EditorResolution.forInput(1080, 1080));
+		assertEquals(EditorResolution.HD, EditorResolution.forInput(720, 1280));
+		assertEquals(EditorResolution.HD, EditorResolution.forInput(1280, 720));
+		assertEquals(EditorResolution.HD, EditorResolution.forInput(480, 848));
+	}
+
 	private LocalProjectController.Input validate(String name, int size) {
 		return LocalProjectController.Input.validate(new MockMultipartFile("files", name, null, new byte[size]));
 	}
