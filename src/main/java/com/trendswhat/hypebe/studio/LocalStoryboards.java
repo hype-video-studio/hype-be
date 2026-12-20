@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 import com.trendswhat.hypebe.flow.repository.FlowRepository;
 import com.trendswhat.hypebe.flow.service.FlowIdeas;
@@ -113,6 +114,24 @@ class LocalStoryboards {
 				: "기본 연주곡 · 96 BPM", List.copyOf(cuts));
 	}
 
+	private static final Pattern NUMBER = Pattern.compile("(?<![0-9])([1-8])\\s*(?:번|컷|장면)");
+	private static final List<String> ORDINALS = List.of("첫", "두", "세", "네", "다섯", "여섯", "일곱", "여덟");
+	private static final Pattern ORDINAL = Pattern.compile("(" + String.join("|", ORDINALS) + ")\\s*번째");
+
+	private static int cueIndex(String text, List<String> route) {
+		var number = NUMBER.matcher(text);
+		if (number.find()) return Integer.parseInt(number.group(1)) - 1;
+		var ordinal = ORDINAL.matcher(text);
+		if (ordinal.find()) return ORDINALS.indexOf(ordinal.group(1));
+		if (text.matches(".*(마지막|엔딩|마무리|끝\\s*(컷|장면)).*")) return route.size() - 1;
+		if (text.matches(".*(첫|시작|오프닝).*")) return 0;
+		for (int i = 0; i < route.size(); i++) {
+			var place = route.get(i);
+			if (text.contains(place) || (place.contains(" ") && text.contains(place.substring(place.indexOf(' ') + 1)))) return i;
+		}
+		return -1;
+	}
+
 	// A named or numbered cue goes only to its own shot. General notes stay on the
 	// storyboard, with an unscoped camera instruction shared across the shots.
 	private static String directedMotion(String direction, List<String> route, int index, String fallback) {
@@ -121,20 +140,7 @@ class LocalStoryboards {
 		for (String part : direction.split("[,，.!?。;\\n]+|(?<=하고)\\s+")) {
 			var text = part.strip();
 			if (text.isEmpty()) continue;
-			int target = -1;
-			if (text.matches(".*(마지막|엔딩|마무리|끝\\s*(컷|장면)).*")) target = route.size() - 1;
-			else if (text.matches(".*(첫|시작|오프닝).*")) target = 0;
-			else {
-				var number = java.util.regex.Pattern.compile("(?<![0-9])([1-8])\\s*(?:번|컷|장면)").matcher(text);
-				if (number.find()) target = Integer.parseInt(number.group(1)) - 1;
-				else for (int i = 0; i < route.size(); i++) {
-					var place = route.get(i);
-					if (text.contains(place) || (place.contains(" ") && text.contains(place.substring(place.indexOf(' ') + 1)))) {
-						target = i;
-						break;
-					}
-				}
-			}
+			int target = cueIndex(text, route);
 			if (target == index) specific.add(text);
 			if (target < 0 && text.matches(".*(천천히|느리게|빠르게|가까이|넓게|움직|고정|줌|확대|축소|카메라|구도|속도).*"))
 				common.add(text);

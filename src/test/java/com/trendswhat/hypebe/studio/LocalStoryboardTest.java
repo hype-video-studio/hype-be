@@ -30,6 +30,17 @@ class LocalStoryboardTest {
 		assertEquals(old, mapper.readValue(mapper.writeValueAsString(old), Studio.Selection.class));
 	}
 
+	@Test void koreanShotNumbersTakePriorityOverWordsLikeStart() {
+		var route = List.of("월정교", "경주 불국사", "경주 첨성대");
+		var idea = new FlowIdeas.Idea(FlowIdeas.Kind.kind1, "경주", "천년의 길", "밤의 다리", null, route);
+		var selected = new Studio.Selection(Studio.IdeaKind.kind1, idea.title(), idea.hook(), Studio.AudioMode.SILENT, route,
+				"두 번째 컷은 처마에서 시작. 세번째 장면은 밤하늘을 넓게 담아 줘.");
+		var cuts = LocalStoryboards.draft(idea, selected).cuts();
+		assertEquals("밤의 다리", cuts.getFirst().motion());
+		assertEquals("두 번째 컷은 처마에서 시작", cuts.get(1).motion());
+		assertEquals("세번째 장면은 밤하늘을 넓게 담아 줘", cuts.getLast().motion());
+	}
+
 	@Test void switchingASceneUsesTheSavedShotDescriptionAndMotionForThatChoice() {
 		var initial = List.of("창가", "찻잎", "찻빛", "찻잔");
 		var choices = List.of("창가", "찻잎", "찻빛", "찻잔", "물결");
