@@ -10,6 +10,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.IntStream;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -20,6 +22,7 @@ import tools.jackson.databind.json.JsonMapper;
 @Service
 @ConditionalOnProperty(name = "studio.script.provider", havingValue = "local")
 class OpenAiIdeaPlanner {
+	private static final Logger log = LoggerFactory.getLogger(OpenAiIdeaPlanner.class);
 	private final OpenAiTravelChat chat;
 	private final TravelDestinations destinations;
 	private final LocalPlaces gallery;
@@ -69,6 +72,7 @@ class OpenAiIdeaPlanner {
 		var prior = existing.stream().map(card -> Map.of("title", card.title(), "hook", card.hook())).toList();
 		var payload = json.writeValueAsString(Map.of("evidence", evidence, "numberOfIdeas", requested, "avoid", prior));
 		usage.reserve(owner);
+		boolean received = false;
 		try {
 			var reply = chat.client().prompt().system("""
 					You plan 30-second vertical Korean travel films. Write exactly numberOfIdeas original Korean pitches.
@@ -86,6 +90,7 @@ class OpenAiIdeaPlanner {
 					For lyrics give a title, genre, and exactly three short original Korean lines as copy samples.
 					Return only the structured result, in Korean except for field names.
 					""").user(payload).call().entity(Reply.class);
+			received = true;
 			if (reply == null || reply.ideas() == null || reply.ideas().size() != requested) throw new IllegalArgumentException();
 			var cards = new ArrayList<>(existing);
 			var titles = new HashSet<String>();
@@ -114,6 +119,9 @@ class OpenAiIdeaPlanner {
 			}
 			return new FlowIdeas(cards);
 		} catch (RuntimeException failed) {
+			// Never log the prompt, upstream message, HTTP headers or body.
+			log.warn("Travel recommendation failed during {} ({})", received ? "validation" : "request",
+					failed.getClass().getSimpleName());
 			// The provider may already have accepted the request. No automatic second submission.
 			throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Could not prepare travel ideas");
 		}
