@@ -67,6 +67,34 @@ class AreaPictureTests(unittest.TestCase):
             if top == 1308:
                 self.assertTrue(np.all(actual[-1] == (255, 32, 4)))
 
+    def test_pan_does_not_duplicate_a_person_where_the_clip_meets_the_photo(self):
+        # A shift exposes a margin of the photo. The same figure must not
+        # appear once on the old side of the join and again on the new side.
+        for sign in (-1, 1):
+            with self.subTest(direction=sign):
+                def scene(distance):
+                    image = np.full((245, 432, 3), 170, "uint8")
+                    image[90:155, 410-distance:430-distance] = (218, 38, 16)
+                    image[90:155, 190-distance:210-distance] = (22, 35, 180)
+                    return image if sign > 0 else cv.flip(image, 1)
+
+                points = range(0, 25, 4)
+                path = np.repeat(np.eye(3)[None, :2], len(points), axis=0)
+                path[:, 0, 2] = np.array(points) * sign
+                samples = [np.roll(scene(n), n * sign, axis=1) for n in points]
+                photo = np.full((1920, 1080, 3), 170, "uint8")
+                photo[600:1212] = cv.resize(scene(0), (1080, 612))
+                with BytesIO() as data, patch.object(camera, "path_for", return_value=path):
+                    Image.fromarray(photo).save(data, format="PNG")
+                    strip = camera.motion_area(data.getvalue(), samples, 600)
+                end = strip.apply(cv.resize(samples[-1], (1080, 612)), 1.)
+                row = end[900] if sign > 0 else end[900, ::-1]
+                # Keep the person at the edge and the motion in the center.
+                np.testing.assert_array_equal(row[1050], [218, 38, 16])
+                np.testing.assert_array_equal(row[990], [170, 170, 170])
+                np.testing.assert_array_equal(row[440], [22, 35, 180])
+                np.testing.assert_array_equal(row[500], [170, 170, 170])
+
     def test_never_expands_a_bad_strip_or_photo_to_the_full_frame(self):
         for top in (-2, 1310, "600", False, 311):
             with self.assertRaises(ValueError):

@@ -103,7 +103,7 @@ def soft(low, high, value):
     return t * t * (3. - 2. * t)
 
 
-def detail_mask(photo, samples, path):
+def plate_masks(photo, samples, path):
     def blur(image, sigma):
         return cv.GaussianBlur(image, (0, 0), sigma)
     expected = blur(photo, 1.75).astype("f")
@@ -125,7 +125,8 @@ def detail_mask(photo, samples, path):
     # A wide feather hides seams, but it can also paint the outline of a
     # departing subject back over the revealed background. Require local
     # agreement with the plate even on the feathered edge.
-    return blur(safe * structure, 2.8) * soft(.25, .70, blur(safe, 1.1))
+    detail = blur(safe * structure, 2.8) * soft(.25, .70, blur(safe, 1.1))
+    return detail, soft(6., 32., np.maximum(variation, error))
 
 
 class LockedCamera:
@@ -155,7 +156,8 @@ def prepare(photo, samples):
     crop = safe_crop(path)
     if crop is None:
         return None
-    return LockedCamera(path, crop, photo, detail_mask(ref, samples, path))
+    detail, _ = plate_masks(ref, samples, path)
+    return LockedCamera(path, crop, photo, detail)
 
 
 
@@ -200,6 +202,29 @@ class MotionArea:
         return output
 
 
+def guard_border(valid, disagreement):
+    """Choose one safe blend line per exposed side for the whole shot."""
+    width = valid.shape[1]
+    # Exclude rows already outside the source after vertical translation.
+    usable = valid[:, width // 2] >= .999
+    if not usable.any():
+        return valid
+    for mask, cost in ((valid, disagreement), (valid[:, ::-1], disagreement[:, ::-1])):
+        # Move the join towards the original portrait if it cuts through a
+        # moving subject. Never give up more than a quarter of the strip.
+        inset = int(np.argmax(mask[usable] >= .999, axis=1).max())
+        if inset < 3:
+            continue
+        start, stop = inset + 5, min(width // 4, inset + max(30, 3 * inset))
+        if stop <= start:
+            continue
+        columns = cv.GaussianBlur(cost[:, :stop + 7], (0, 0), 3.)[usable, start:stop]
+        distance = np.arange(stop - start, dtype="f")
+        edge = start + int(np.argmin(columns.mean(axis=0) + .001 * distance))
+        mask[:, :edge + 6] *= soft(-5., 5., np.arange(edge + 6, dtype="f") - edge)
+    return valid
+
+
 def motion_area(data, frames, top):
     from io import BytesIO
     from PIL import Image
@@ -223,12 +248,13 @@ def motion_area(data, frames, top):
         samples = [cv.resize(img, size, interpolation=cv.INTER_AREA) for img in frames]
         path = path_for(gray(ref), samples)
         if path is not None:
-            fixed = detail_mask(ref, samples, path)
+            fixed, disagreement = plate_masks(ref, samples, path)
             n = np.ones_like(fixed)
             valid = n.copy()
             for pose in path:
                 good = cv.warpAffine(n, pose, size, flags=cv.WARP_INVERSE_MAP | cv.INTER_LINEAR)
                 np.minimum(valid, good, out=valid)
+            valid = guard_border(valid, disagreement)
             safe = cv.GaussianBlur(cv.erode(valid, np.ones((3, 3), "uint8")), (0, 0), 2.)
             matte *= cv.resize(safe * (1. - fixed.clip(0., .96)), matte.shape[::-1])
     except cv.error:

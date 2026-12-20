@@ -54,7 +54,7 @@ class TripodTests(unittest.TestCase):
                 photo = clear.copy()
                 person = np.s_[260:500, 222:222 + width]
                 photo[person] = 20
-                mask = camera.detail_mask(photo, [photo, clear, clear, clear], poses)
+                mask, _ = camera.plate_masks(photo, [photo, clear, clear, clear], poses)
                 self.assertLess(mask[person].max(), .01)
                 self.assertGreater(mask[:180].mean(), .75)
 
