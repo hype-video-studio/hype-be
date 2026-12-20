@@ -2,7 +2,6 @@
 import errno
 import hashlib
 import http.client
-import json
 import os
 import tarfile
 import tempfile
@@ -12,7 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from catalog import GRAPH, WARPLAYER, InstallError, checked
+from catalog import WARPLAYER, InstallError, checked, scratch
 from storage import RESERVE, disk
 
 BLOCK = 1024 * 1024
@@ -140,35 +139,19 @@ class Installer:
             raw.rename(next(iter(files.values())))
             return
         self.progress("PREPARING")
-        if job.kind == "runtime":
-            with tarfile.open(raw, "r:gz") as package:
-                for key, path in files.items():
-                    self.check()
-                    member = package.getmember(self.library.members[key])
-                    if not member.isfile() or member.size != self.library.sizes[key][0]:
-                        raise InstallError("DAMAGED")
-                    with package.extractfile(member) as source, path.open("xb") as target:
-                        while part := source.read(BLOCK):
-                            target.write(part)
-        elif job.kind == "config":
-            cfg = json.loads(raw.read_bytes())
-            cfg["transformers.js_config"]["use_external_data_format"]["model_q4f16.onnx"] = True
-            next(iter(files.values())).write_bytes(json.dumps(cfg).encode())
-        elif job.kind == "graph":
-            from onnx_weights import separate
-            graph = raw.parent / Path(GRAPH).name
-            self.space(self.library.sizes[GRAPH][0] + self.library.sizes[GRAPH + "_data"][0])
-            separate(raw, graph)
-            for key in (GRAPH, GRAPH + "_data"):
-                output = raw.parent / Path(key).name
-                if key in files:
-                    output.rename(files[key])
-                else:
-                    output.unlink()
-        else:
+        if job.kind != "runtime":
             raise InstallError("DAMAGED")
+        with tarfile.open(raw, "r:gz") as package:
+            for key, path in files.items():
+                self.check()
+                member = package.getmember(self.library.members[key])
+                if not member.isfile() or member.size != self.library.sizes[key][0]:
+                    raise InstallError("DAMAGED")
+                with package.extractfile(member) as source, path.open("xb") as target:
+                    while part := source.read(BLOCK):
+                        target.write(part)
         raw.unlink()
-        # Check transformed files against the hashes used by the model server.
+        # Check extracted files against the hashes used by the model server.
         for key, path in files.items():
             self.verify(path, self.library.sizes[key])
 
@@ -214,17 +197,17 @@ class Installer:
                 work = Path(temp)
                 staged = {}
                 remaining = plan["extra"]
-                scratch = {job: self.library.scratch(job, found) for job in jobs}
+                temporary = {job: scratch(job) for job in jobs}
                 for job, keys in jobs.items():
                     self.check()
                     raw = work / "download.part"
                     # Recheck the entire unfinished bundle, including temporary files.
                     # A concurrent export may have consumed space since confirmation.
-                    self.download(job, raw, remaining + max(scratch.values()))
+                    self.download(job, raw, remaining + max(temporary.values()))
                     files = {key: work / str(i) for i, key in enumerate(keys, start=len(staged))}
                     self.expand(job, raw, files)
                     staged.update(files)
                     remaining -= sum(self.library.sizes[key][0] for key in keys)
-                    del scratch[job]
+                    del temporary[job]
                 self.space(0)
                 self.publish(staged)

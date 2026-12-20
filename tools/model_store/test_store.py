@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from catalog import Download, GRAPH, InstallError, Library, WARPLAYER, FINISH, browser_library, wan_library, finish_library
+from catalog import Download, InstallError, Library, WARPLAYER, FINISH, browser_library, wan_library, finish_library
 from storage import GIB, RESERVE, Volume, disk, local_path, space_state
 from transfer import Installer, exclusive, trusted
 
@@ -50,24 +50,36 @@ class SpaceTests(unittest.TestCase):
                     "https://localhost/file", "https://example.org@huggingface.co/path", "file:///model"):
             self.assertFalse(trusted(url))
 
-    def test_missing_onnx_half_and_shared_files_budget_only_one_raw_graph(self):
+    def test_old_browser_catalog_ignores_retired_variants_and_pins(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            keys = [GRAPH, GRAPH + "_data"]
-            lock = {"runtime": {"members": {}, "url": "", "archive": [1, ""]},
-                    "sources": {"Qwen3-1.7B-Split": ["repo", "rev"]},
-                    "files": {k: (n, "") for k, n in zip(keys, (5, 97))},
-                    "variants": {"writer-plus": keys, "other": keys},
-                    "bundles": {}, "embedded": {"onnx/model_q4f16.onnx": [100, ""]}}
+            music = "models/multilingual-e5-small/onnx/model_quantized.onnx"
+            speech = "models/whisper-tiny/config.json"
+            depth = "models/depth-anything-v2-small/config.json"
+            retired = "models/Qwen3-1.7B-Split/onnx/model_q4f16.onnx_data"
+            engine = "engine/transformers.min.js"
+            lock = {
+                "runtime": {"members": {engine: "dist/transformers.min.js"}, "url": "engine.tgz",
+                            "archive": [40, ""]},
+                "sources": {model: [model, "rev"] for model in
+                            ("multilingual-e5-small", "whisper-tiny", "depth-anything-v2-small")},
+                "files": {key: (10, "") for key in (music, speech, depth, engine, retired)},
+                "variants": {"music": [music], "speech-tiny": [speech], "depth-cpu": [depth],
+                             "writer-plus": [retired]},
+                "bundles": {"compact": ["music", "speech-tiny"], "standard": ["depth-cpu", "writer-plus"],
+                            "writer-only": ["writer-plus"]},
+            }
+            installed = root / ".hype-models" / retired
+            installed.parent.mkdir(parents=True)
+            installed.write_bytes(b"existing model")
+
             lib = browser_library(lock, root, "")
-            def sizes():
-                p = lib.plan("full")[0]
-                return p["download"], p["extra"], p["peak"]
-            self.assertEqual(sizes(), (100, 102, 202))
-            graph = lib.roots[0] / GRAPH
-            graph.parent.mkdir(parents=True)
-            graph.write_bytes(b"12345")
-            self.assertEqual(sizes(), (100, 97, 202))
+            self.assertEqual(set(lib.groups), {"compact", "standard", "full", "music", "speech-tiny", "depth-cpu"})
+            self.assertEqual(set(lib.downloads), {music, speech, depth, engine})
+            plan, _, jobs = lib.plan("full")
+            self.assertEqual({key for keys in jobs.values() for key in keys}, {music, speech, depth, engine})
+            self.assertEqual((plan["download"], plan["extra"], plan["peak"]), (70, 40, 80))
+            self.assertEqual(installed.read_bytes(), b"existing model")
 
     def test_wan_common_assets_in_read_only_root_are_not_downloaded_twice(self):
         with tempfile.TemporaryDirectory() as temp:

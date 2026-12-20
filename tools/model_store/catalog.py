@@ -2,13 +2,16 @@
 import hashlib
 import json
 from dataclasses import dataclass
-from pathlib import Path
 
 from storage import RESERVE, WARN, disk, local_path, space_state
 
-LARGE = "models/Qwen3-1.7B-Split/"
-GRAPH = LARGE + "onnx/model_q4f16.onnx"
-CONFIG = LARGE + "config.json"
+BROWSER_MODEL_FOLDERS = (
+    "models/multilingual-e5-small/",
+    "models/whisper-tiny/",
+    "models/whisper-base/",
+    "models/whisper-small/",
+    "models/depth-anything-v2-small/",
+)
 
 
 class InstallError(Exception):
@@ -62,15 +65,6 @@ class Library:
                 return path
         return None
 
-    def scratch(self, job, found):
-        if job.kind == "file":
-            return 0
-        # The raw archive or embedded ONNX graph coexists with its outputs.
-        # The splitter always creates both parts, even when one is installed.
-        if job.kind == "graph":
-            return job.size + sum(self.sizes[k][0] for k in (GRAPH, GRAPH + "_data") if k in found)
-        return job.size
-
     def plan(self, name):
         keys = sorted(set(self.groups[name]))
         missing, found = [], {}
@@ -90,7 +84,7 @@ class Library:
             jobs.setdefault(self.downloads[key], []).append(key)
         extra = sum(self.sizes[key][0] for key in missing)
         # Only one temporary source is present alongside all the staged outputs.
-        peak = extra + max((self.scratch(job, found) for job in jobs), default=0)
+        peak = extra + max((scratch(job) for job in jobs), default=0)
         if not problem:
             if not missing:
                 problem = "INSTALLED"
@@ -112,29 +106,39 @@ class Library:
         }, found, jobs
 
 
+def scratch(job):
+    return job.size if job.kind == "runtime" else 0
+
+
 def browser_library(lock, workspace, drive):
-    sizes = lock["files"]
     runtime = lock["runtime"]
+    members = runtime["members"]
     engine = Download(runtime["url"], *runtime["archive"], "runtime")
+
+    # Older release catalogs may still contain retired models. Only plan the
+    # browser models used by the current app, even when reading those catalogs.
+    variants = {}
+    for name, files in lock["variants"].items():
+        supported = [key for key in files if key.startswith(BROWSER_MODEL_FOLDERS)]
+        if supported:
+            variants[name] = supported
+    groups = {name: [*members, *files] for name, files in variants.items()}
+    for name, bundle in {**lock["bundles"], "full": tuple(variants)}.items():
+        keys = [key for variant in bundle if variant in variants for key in groups[variant]]
+        if keys:
+            groups[name] = keys
+
+    model_keys = {key for files in variants.values() for key in files}
+    sizes = {key: lock["files"][key] for key in model_keys.union(members)}
     downloads = {}
     for key in sizes:
-        if key in runtime["members"]:
+        if key in members:
             downloads[key] = engine
             continue
         _, folder, path = key.split("/", 2)
         repo, revision = lock["sources"][folder]
-        if key == CONFIG:
-            downloads[key] = Download(source(repo, revision, path), *lock["embedded"][path], "config")
-        elif key in (GRAPH, GRAPH + "_data"):
-            raw = path.removesuffix("_data")
-            downloads[key] = Download(source(repo, revision, raw), *lock["embedded"][raw], "graph")
-        else:
-            downloads[key] = Download(source(repo, revision, path), *sizes[key])
-    groups = {name: list(runtime["members"]) + files for name, files in lock["variants"].items()}
-    for name, variants in {**lock["bundles"], "full": tuple(lock["variants"])}.items():
-        groups[name] = [key for variant in variants for key in groups[variant]]
-    return Library([(workspace / ".hype-models").resolve()], drive, sizes, downloads,
-                   groups, runtime["members"])
+        downloads[key] = Download(source(repo, revision, path), *sizes[key])
+    return Library([(workspace / ".hype-models").resolve()], drive, sizes, downloads, groups, members)
 
 
 def wan_library(lock, workspace, drive):
