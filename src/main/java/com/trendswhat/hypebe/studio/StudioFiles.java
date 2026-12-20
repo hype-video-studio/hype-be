@@ -1094,7 +1094,7 @@ class StudioFiles {
 		});
 	}
 
-	private static void writeBounded(InputStream input, Path path, long limit) throws IOException {
+	static void writeBounded(InputStream input, Path path, long limit) throws IOException {
 		try (var output = Files.newOutputStream(path)) {
 			var buffer = new byte[8192];
 			long size = 0;

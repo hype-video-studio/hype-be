@@ -21,11 +21,11 @@ import static com.trendswhat.hypebe.studio.ExternalVideoPlan.conflict;
 class ExternalVideoService {
 	private final ExternalVideoJobs jobs;
 	private final StudioFiles files;
-	private final KlingVideoModel model;
+	private final GeminiOmniVideoModel model;
 	private final LocalMovie movie;
 	private final StudioTranscodeSlots slots;
 
-	ExternalVideoService(ExternalVideoJobs jobs, StudioFiles files, KlingVideoModel model,
+	ExternalVideoService(ExternalVideoJobs jobs, StudioFiles files, GeminiOmniVideoModel model,
 			LocalMovie movie, StudioTranscodeSlots slots) {
 		this.jobs = jobs;
 		this.files = files;
@@ -35,20 +35,21 @@ class ExternalVideoService {
 	}
 
 	Status advance(Job job, long owner, String secret) {
+		if (!job.snapshot().consent().model().supported()) throw conflict();
 		try {
 			return switch (job.phase()) {
-				case READY -> submit(job, owner, new KlingVideoModel.Key(secret));
-				case WAITING -> receive(job, owner, new KlingVideoModel.Key(secret));
+				case READY -> submit(job, owner, new GeminiOmniVideoModel.Key(secret));
+				case WAITING -> receive(job, owner, new GeminiOmniVideoModel.Key(secret));
 				case ASSEMBLE -> compose(job, owner);
 				default -> throw conflict();
 			};
-		} catch (KlingVideoModel.Unauthorized invalid) {
+		} catch (GeminiOmniVideoModel.Unauthorized invalid) {
 			throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
 		}
 	}
 
 	Status keepFinished(Job job, long owner) {
-		if (job.position() < 1 || job.position() >= job.snapshot().chosen().size()
+		if (!job.snapshot().consent().model().supported() || job.position() < 1 || job.position() >= job.snapshot().chosen().size()
 				|| !job.phase().active() || job.phase().locked() || job.phase() == Phase.ASSEMBLE) throw conflict();
 		return jobs.move(job, owner, Phase.ASSEMBLE, job.position(), job.ticket(), null).view();
 	}
@@ -64,25 +65,27 @@ class ExternalVideoService {
 	}
 
 	Status close(Job job, long owner) {
-		if (!job.phase().active() || job.phase().locked()) throw conflict();
+		if (!job.phase().active() || (job.phase().locked() && job.snapshot().consent().model().supported())) throw conflict();
 		var closed = jobs.move(job, owner, Phase.CLOSED, job.position(), job.ticket(), job.error());
 		clearStaging(closed);
 		return closed.view();
 	}
 
-	private Status submit(Job job, long owner, KlingVideoModel.Key key) {
+	private Status submit(Job job, long owner, GeminiOmniVideoModel.Key key) {
 		var selected = job.snapshot().chosen().get(job.position());
 		byte[] jpeg = reference(job, selected.index());
-		var request = new KlingVideoModel.Request(new KlingVideoModel.Instructions(selected.prompt(), jpeg),
-				new KlingVideoModel.Options(job.snapshot().consent().model(), selected.billableSeconds()), key);
+		var request = new GeminiOmniVideoModel.Request(new GeminiOmniVideoModel.Instructions(selected.prompt(), jpeg),
+				new GeminiOmniVideoModel.Options(job.snapshot().consent().model(), selected.billableSeconds()), key);
 		var sending = jobs.move(job, owner, Phase.SUBMITTING, job.position(), null, null);
 		String ticket;
 		try {
 			ticket = model.call(request).getResult().getOutput();
-		} catch (KlingVideoModel.Unauthorized invalid) {
-			// No queue receipt. A changed key requires a new explicit action.
+		} catch (GeminiOmniVideoModel.Unauthorized invalid) {
+			// A new key or another quota attempt requires a new explicit action.
 			return jobs.move(sending, owner, Phase.READY, job.position(), null, "CHECK_KEY").view();
-		} catch (KlingVideoModel.Rejected rejected) {
+		} catch (GeminiOmniVideoModel.Quota limited) {
+			return jobs.move(sending, owner, Phase.READY, job.position(), null, "QUOTA").view();
+		} catch (GeminiOmniVideoModel.Rejected rejected) {
 			return fail(sending, owner, "REJECTED");
 		} catch (RuntimeException lost) {
 			return jobs.move(sending, owner, Phase.UNKNOWN, job.position(), null, "CONFIRM_RECEIPT").view();
@@ -98,7 +101,7 @@ class ExternalVideoService {
 		return files.video(job.id()).resolveSibling(".download-" + index + ".tmp");
 	}
 
-	private Status receive(Job job, long owner, KlingVideoModel.Key key) {
+	private Status receive(Job job, long owner, GeminiOmniVideoModel.Key key) {
 		var checking = jobs.move(job, owner, Phase.POLLING, job.position(), job.ticket(), null);
 		var selected = job.snapshot().chosen().get(job.position());
 		var output = clip(job, selected.index());
@@ -116,9 +119,11 @@ class ExternalVideoService {
 			try {
 				Files.move(cached, work.resolve("clip.mp4"), StandardCopyOption.ATOMIC_MOVE);
 				// Normalize timebase and discard the remote audio before using local music.
+				var grid = job.snapshot().consent().model().grid;
+				var dimensions = grid.width + ":" + grid.height;
 				StudioFiles.run(work, List.of("ffmpeg", "-v", "error", "-nostdin", "-protocol_whitelist", "file,pipe",
 						"-threads", "2", "-f", "mov", "-i", "clip.mp4", "-an", "-sn", "-dn", "-map", "0:v:0",
-						"-vf", timing(selected) + "scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,setsar=1",
+						"-vf", timing(selected) + "scale=" + dimensions + ":force_original_aspect_ratio=increase,crop=" + dimensions + ",setsar=1",
 						"-frames:v", Integer.toString(24 * selected.seconds()), "-threads:v", "2",
 						"-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p", "ready.mp4"), 60);
 				StudioFiles.run(work, List.of("ffprobe", "-v", "error", "-select_streams", "v:0",
@@ -127,11 +132,13 @@ class ExternalVideoService {
 					throw new IOException("Incomplete video");
 				Files.move(work.resolve("ready.mp4"), output, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
 			} finally { slots.release(); }
-		} catch (KlingVideoModel.NotReady pending) {
+		} catch (GeminiOmniVideoModel.NotReady pending) {
 			return retry(checking, owner, null);
-		} catch (KlingVideoModel.Unauthorized unauthorized) {
+		} catch (GeminiOmniVideoModel.Unauthorized unauthorized) {
 			return retry(checking, owner, "CHECK_KEY");
-		} catch (KlingVideoModel.Rejected rejected) {
+		} catch (GeminiOmniVideoModel.Quota limited) {
+			return retry(checking, owner, "QUOTA");
+		} catch (GeminiOmniVideoModel.Rejected rejected) {
 			return fail(checking, owner, "RESULT_REJECTED");
 		} catch (InterruptedException interrupted) {
 			Thread.currentThread().interrupt();
@@ -180,7 +187,7 @@ class ExternalVideoService {
 			}
 			var music = snapshot.audioUpload() == null ? null : files.audio(job.id(), snapshot.audioUpload());
 			try {
-				movie.compose(job.id(), shots, music,
+				movie.compose(job.id(), shots, music, snapshot.consent().model().grid,
 						(ready, target) -> jobs.publish(active, owner, ready, target));
 			} catch (IOException | InterruptedException | RuntimeException failed) {
 				if (failed instanceof InterruptedException) Thread.currentThread().interrupt();

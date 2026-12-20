@@ -36,7 +36,7 @@ class ExternalVideoPlanTest {
 		var quote = quote(source, files, null);
 		assertNull(quote.unavailable());
 		assertEquals(source.scriptRevision(), quote.scriptRevision());
-		var approval = new Consent(UUID.randomUUID(), quote.revision(), Tier.STANDARD, List.of(0, 2), 18 * 84, true);
+		var approval = new Consent(UUID.randomUUID(), quote.revision(), Tier.OMNI_720P, List.of(0, 2), 1252, true);
 		var snapshot = approve(source, approval, quote);
 		assertEquals(List.of(3, 15), snapshot.chosen().stream().map(Cut::billableSeconds).toList());
 		assertFalse(snapshot.chosen().getFirst().prompt().contains("노래 내용"));
@@ -52,18 +52,18 @@ class ExternalVideoPlanTest {
 		var id = UUID.randomUUID();
 		var revision = menu.revision();
 		for (var invalid : List.of(
-				new Consent(id, revision, Tier.STANDARD, List.of(0), 252, false),
-				new Consent(id, revision, Tier.STANDARD, List.of(0, 0), 252, true),
-				new Consent(id, revision, Tier.STANDARD, List.of(0, 5), 252, true),
-				new Consent(id, revision, Tier.PRO, List.of(0), 252, true),
-				new Consent(id, revision, Tier.PRO, List.of(), 0, true)))
+				new Consent(id, revision, Tier.OMNI_720P, List.of(0), 209, false),
+				new Consent(id, revision, Tier.OMNI_720P, List.of(0, 0), 209, true),
+				new Consent(id, revision, Tier.OMNI_720P, List.of(0, 5), 209, true),
+				new Consent(id, revision, Tier.OMNI_1080P, List.of(0), 209, true),
+				new Consent(id, revision, Tier.OMNI_1080P, List.of(), 0, true)))
 			assertThrows(ResponseStatusException.class, () -> approve(source, invalid, menu));
-		var consent = new Consent(id, revision, Tier.PRO, List.of(0), 336, true);
+		var consent = new Consent(id, revision, Tier.OMNI_1080P, List.of(0), 313, true);
 		var job = new Job(UUID.randomUUID(), source.id(), approve(source, consent, menu), Phase.READY, 3, 0, null, null);
-		assertThrows(ResponseStatusException.class, () -> job.verify(2, revision, 336, true));
+		assertThrows(ResponseStatusException.class, () -> job.verify(2, revision, 313, true));
 		assertThrows(ResponseStatusException.class, () -> job.verify(3, revision, 0, true));
-		assertThrows(ResponseStatusException.class, () -> job.verify(3, revision, 336, false));
-		job.verify(3, revision, 336, true);
+		assertThrows(ResponseStatusException.class, () -> job.verify(3, revision, 313, false));
+		job.verify(3, revision, 313, true);
 	}
 
 	@Test void lostSubmissionsCannotBeAutomaticallyRetried() {
@@ -92,9 +92,9 @@ class ExternalVideoPlanTest {
 		assertEquals(15, chosen.billableSeconds());
 		assertTrue(ExternalVideoService.timing(chosen).contains("*30/15"));
 		assertDoesNotThrow(() -> approve(source, new Consent(UUID.randomUUID(), menu.revision(),
-				Tier.PRO, List.of(0), 15 * 112, true), menu));
+				Tier.OMNI_1080P, List.of(0), 1564, true), menu));
 		assertThrows(ResponseStatusException.class, () -> approve(source, new Consent(UUID.randomUUID(), menu.revision(),
-				Tier.PRO, List.of(0), 30 * 112, true), menu));
+				Tier.OMNI_1080P, List.of(0), 3128, true), menu));
 	}
 
 	@Test void freezesOnlyTheApprovedInstructionsAndKeepsTimingFromTheServer(@TempDir Path root) throws Exception {
@@ -102,7 +102,7 @@ class ExternalVideoPlanTest {
 		var menu = quote(source, files, null);
 		var chosen = List.of(0, 2);
 		var prompts = List.of("조용한 아침\nKeep the bridge still.", "Gentle waves.");
-		var consent = new Consent(UUID.randomUUID(), menu.revision(), Tier.STANDARD, chosen, 1512, true, prompts);
+		var consent = new Consent(UUID.randomUUID(), menu.revision(), Tier.OMNI_720P, chosen, 1252, true, prompts);
 		var snapshot = approve(source, consent, menu);
 		assertEquals(prompts, snapshot.chosen().stream().map(Cut::prompt).toList());
 		assertEquals(chosen, snapshot.chosen().stream().map(Cut::index).toList());
@@ -110,8 +110,25 @@ class ExternalVideoPlanTest {
 		assertNotEquals(menu.cuts().getFirst().prompt(), snapshot.chosen().getFirst().prompt());
 		for (var invalid : List.of(List.of("one"), List.of("a", " "), List.of("a", "x".repeat(1501)),
 				List.of("a", "bad\rheader"), List.of("a", "b", "c"))) {
-			var wrong = new Consent(UUID.randomUUID(), menu.revision(), Tier.STANDARD, chosen, 1512, true, invalid);
+			var wrong = new Consent(UUID.randomUUID(), menu.revision(), Tier.OMNI_720P, chosen, 1252, true, invalid);
 			assertThrows(ResponseStatusException.class, () -> approve(source, wrong, menu));
+		}
+	}
+
+	@Test void offersOnlyGoogleAndCalculatesOneRoundedTotalForAllCuts(@TempDir Path root) throws Exception {
+		var source = project(root);
+		var menu = quote(source, files, null);
+		assertEquals(List.of("OMNI_1080P", "OMNI_720P"), menu.models().stream().map(Option::id).toList());
+		assertEquals(List.of(104256, 69504), menu.models().stream().map(Option::usdMicrosPerSecond).toList());
+		assertEquals(3128, Tier.OMNI_1080P.usdMillis(30));
+		assertEquals(2086, Tier.OMNI_720P.usdMillis(30));
+		assertEquals(1043, Tier.OMNI_720P.usdMillis(15));
+		assertEquals(835, Tier.OMNI_1080P.usdMillis(8));
+		assertEquals(EditorResolution.FHD, Tier.OMNI_1080P.grid);
+		assertEquals(EditorResolution.HD, Tier.OMNI_720P.grid);
+		for (var old : List.of(Tier.STANDARD, Tier.PRO)) {
+			var consent = new Consent(UUID.randomUUID(), menu.revision(), old, List.of(0), 0, true);
+			assertThrows(ResponseStatusException.class, () -> approve(source, consent, menu));
 		}
 	}
 }

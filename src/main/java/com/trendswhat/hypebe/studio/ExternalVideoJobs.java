@@ -125,7 +125,7 @@ class ExternalVideoJobs {
 	}
 
 	// Each state change has a single winner. In particular, commit SUBMITTING before
-	// handing any data to fal, with no database lock held over the network call.
+	// sending any data to Google, with no database lock held over the network call.
 	Job move(Job job, long owner, Phase phase, int position, String ticket, String error) {
 		int count = db.sql("""
 				UPDATE studio_external_video v JOIN flow f ON f.id = v.source_id

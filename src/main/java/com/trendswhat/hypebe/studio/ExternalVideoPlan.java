@@ -10,26 +10,37 @@ import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
-/** Amounts are integer thousandths of a US dollar. No rounding per cut. */
+/** Video rates are in USD micros. Round the whole selected batch up to a millidollar once. */
 final class ExternalVideoPlan {
 	enum Tier {
-		STANDARD("standard", "Kling 3.0 Standard", 84),
-		PRO("pro", "Kling 3.0 Pro", 112);
+		OMNI_1080P("1080p", EditorResolution.FHD, 104256),
+		OMNI_720P("720p", EditorResolution.HD, 69504),
+		// Retained solely for previously stored snapshots. Do not transfer old requests to a new provider.
+		STANDARD(null, null, 0), PRO(null, null, 0);
 
-		final String endpoint;
+		final String resolution;
+		final EditorResolution grid;
 		final String label;
-		final int rate;
+		final int usdMicrosPerSecond;
 
-		Tier(String tier, String label, int rate) {
-			this.endpoint = "fal-ai/kling-video/v3/" + tier + "/image-to-video";
-			this.label = label;
-			this.rate = rate;
+		Tier(String resolution, EditorResolution grid, int rate) {
+			this.resolution = resolution;
+			this.grid = grid;
+			this.label = resolution == null ? "이전 영상" : "Gemini Omni 1.2 Flash · " + resolution;
+			this.usdMicrosPerSecond = rate;
 		}
 
-		Option option() { return new Option(name(), label, rate, "https://fal.ai/models/" + endpoint); }
+		boolean supported() { return resolution != null; }
+
+		int usdMillis(int seconds) { return Math.ceilDiv(Math.multiplyExact(usdMicrosPerSecond, seconds), 1000); }
+
+		Option option() {
+			return new Option(name(), label, usdMicrosPerSecond,
+					"https://aistudio.google.com/docs/pricing#gemini-omni-1.2-flash");
+		}
 	}
 
-	record Option(String id, String name, int usdMillisPerSecond, String pricingPage) {}
+	record Option(String id, String name, int usdMicrosPerSecond, String pricingPage) {}
 	record Cut(int index, String title, int seconds, int billableSeconds, String prompt, boolean upload) {}
 	record Quote(String revision, String scriptRevision, List<Option> models, List<Cut> cuts, String unavailable) {}
 	record Consent(UUID requestId, String revision, Tier model, List<Integer> cuts, int usdMillis, boolean confirmed,
@@ -49,11 +60,11 @@ final class ExternalVideoPlan {
 		if (shots.isEmpty() || shots.size() > Studio.MAX_CUTS ||
 				shots.getFirst().startSecond() != 0 || shots.getLast().endSecond() != Studio.TOTAL_SECONDS)
 			return unavailable("CHECK_LENGTH");
-		var version = new StringBuilder("kling-3.0/image-to-video/audio-off/v1")
+		var version = new StringBuilder("gemini-omni-1.2-flash/image-to-video/local-mix/v1")
 				.append('|').append(job.id()).append('|').append(job.generationRevision())
 				.append('|').append(job.audioUpload()).append('|').append(job.selection().audioMode())
 				.append('|').append(previous);
-		var models = Arrays.stream(Tier.values()).map(Tier::option).toList();
+		var models = Arrays.stream(Tier.values()).filter(Tier::supported).map(Tier::option).toList();
 		version.append('|').append(models);
 		var cuts = new ArrayList<Cut>();
 		for (int i = 0; i < shots.size(); i++) {
@@ -83,7 +94,7 @@ final class ExternalVideoPlan {
 	}
 
 	static Snapshot approve(Studio.Job job, Consent approval, Quote quote) {
-		if (approval.requestId() == null || approval.model() == null || !approval.confirmed() ||
+		if (approval.requestId() == null || approval.model() == null || !approval.model().supported() || !approval.confirmed() ||
 				quote.revision() == null || !quote.revision().equals(approval.revision()) ||
 				approval.cuts() == null || approval.cuts().isEmpty() || approval.cuts().size() > quote.cuts().size())
 			throw conflict();
@@ -91,7 +102,7 @@ final class ExternalVideoPlan {
 		// Comparing the complete ordered list rejects duplicates, invalid and reordered indexes.
 		if (!selected.stream().map(Cut::index).toList().equals(approval.cuts())) throw conflict();
 		int billable = selected.stream().mapToInt(Cut::billableSeconds).sum();
-		if (approval.usdMillis() != billable * approval.model().rate) throw conflict();
+		if (approval.usdMillis() != approval.model().usdMillis(billable)) throw conflict();
 		// Instructions are the only editable part of the provider payload. Keep timing and
 		// inputs server-owned, and freeze the text shown in the last confirmation screen.
 		if (approval.prompts() != null) {
