@@ -44,6 +44,24 @@ class StudioFiles {
 		copyProject(sourceId, id, StudioFiles::projectAsset);
 	}
 
+	// Only server-resolved UUIDs enter here. Never follow a symlink out of the project's tree.
+	void purgeProject(UUID id) throws IOException {
+		var directory = root.resolve(id.toString());
+		if (Files.notExists(directory, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return;
+		Files.walkFileTree(directory, new java.nio.file.SimpleFileVisitor<>() {
+			@Override public java.nio.file.FileVisitResult visitFile(Path path, java.nio.file.attribute.BasicFileAttributes attributes) throws IOException {
+				Files.delete(path);
+				return java.nio.file.FileVisitResult.CONTINUE;
+			}
+
+			@Override public java.nio.file.FileVisitResult postVisitDirectory(Path path, IOException error) throws IOException {
+				if (error != null) throw error;
+				Files.delete(path);
+				return java.nio.file.FileVisitResult.CONTINUE;
+			}
+		});
+	}
+
 	Path originalFootage(UUID id) {
 		return video(id).resolveSibling(".motion-source.mp4");
 	}

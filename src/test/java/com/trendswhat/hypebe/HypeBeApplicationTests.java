@@ -235,6 +235,31 @@ class HypeBeApplicationTests {
 	}
 
 	@Test
+	void batchTrashRequiresLoginJsonAndExplicitApprovalBeforeAnyWrite() throws Exception {
+		var path = "/api/flows/trash/";
+		var revision = "a".repeat(64);
+		mvc.perform(get(path + "preview")).andExpect(status().isUnauthorized());
+		mvc.perform(post(path + "empty").contentType(MediaType.APPLICATION_JSON)
+				.content("{\"confirmed\":true,\"revision\":\"" + revision + "\"}")).andExpect(status().isUnauthorized());
+		mvc.perform(post(path + "move").session(signedIn("owner")).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"ids\":[]}")).andExpect(status().isBadRequest());
+		mvc.perform(post(path + "move").session(signedIn("owner")).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"ids\":[null]}")).andExpect(status().isBadRequest());
+		mvc.perform(post(path + "move").session(signedIn("owner")).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"ids\":[\"../project\"]}")).andExpect(status().isBadRequest());
+		mvc.perform(post(path + "empty").session(signedIn("owner")).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"revision\":\"" + revision + "\"}")).andExpect(status().isBadRequest());
+		mvc.perform(post(path + "empty").session(signedIn("owner")).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"confirmed\":true}")).andExpect(status().isBadRequest());
+		mvc.perform(post(path + "empty").session(signedIn("owner")).contentType(MediaType.TEXT_PLAIN)
+				.content("{}")).andExpect(status().isUnsupportedMediaType());
+		for (String action : List.of("empty", "move"))
+			mvc.perform(post(path + action).session(signedIn("owner")).contentType(MediaType.APPLICATION_JSON)
+					.header(ORIGIN, "https://outside.example").content("{}")).andExpect(status().isForbidden());
+		verifyNoInteractions(db, flows);
+	}
+
+	@Test
 	void logoutInvalidatesSessionAndReturnsToFrontend() throws Exception {
 		var session = new MockHttpSession();
 		mvc.perform(post("/api/auth/logout").session(session).header(ORIGIN, "http://localhost:3003"))
