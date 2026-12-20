@@ -53,6 +53,10 @@ class StudioReferenceFallbackTest {
 		var cached = new Studio.Script(script.title(), null, List.of(first, result.cuts().get(1), third));
 		doReturn("verified-real-photo").when(files).photoFingerprint(flow, 1, result.cuts().get(1).photo());
 		assertEquals(generated, references.resolve(flow, cached, ignored -> true).orElseThrow().cuts().get(2).photo());
+		var retitled = new Studio.Cut("수정한 제목", third.place(), third.scene() + " 메모", third.motion(), null, null, 20, 30, false);
+		var edited = cached.withCuts(List.of(first, result.cuts().get(1), retitled));
+		assertEquals(generated, references.resolve(flow, edited, ignored -> true).orElseThrow().cuts().get(2).photo());
+		verify(images, never()).generate(retitled);
 		verify(images, times(1)).generate(third);
 		verify(images, never()).generate(first);
 		verify(images, never()).generate(second);

@@ -5,6 +5,9 @@ import java.sql.SQLException;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import com.trendswhat.hypebe.flow.service.FlowIdeas;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -44,9 +47,11 @@ class StudioRepository {
 	@Transactional
 	ScriptRequest requestScript(UUID id, long owner, Studio.Selection selection, String provider) {
 		var locked = db.sql("""
-				SELECT id FROM flow WHERE id = :id AND user_id = :owner AND deleted_at IS NULL FOR UPDATE
-				""").param("id", id.toString()).param("owner", owner).query(String.class).optional();
+				SELECT ideas FROM flow WHERE id = :id AND user_id = :owner AND deleted_at IS NULL FOR UPDATE
+				""").param("id", id.toString()).param("owner", owner)
+				.query((row, n) -> matchesCard(selection, row.getString("ideas"))).optional();
 		if (locked.isEmpty()) return ScriptRequest.MISSING;
+		if (!locked.get()) throw new ResponseStatusException(HttpStatus.CONFLICT);
 		var status = find(id, owner).orElseThrow().status();
 		if (status != null && status != Studio.Status.SCRIPT_FAILED) return ScriptRequest.ALREADY_QUEUED;
 		db.sql("""
@@ -62,10 +67,18 @@ class StudioRepository {
 				INSERT INTO flow_studio (flow_id, status, selection, script_provider)
 				VALUES (:id, 'SCRIPT_PENDING', :selection, :provider)
 				ON DUPLICATE KEY UPDATE selection = :selection, script_provider = :provider, status = 'SCRIPT_PENDING',
+				    provider_draft = NULL,
 				    next_run = CURRENT_TIMESTAMP(6), error_code = NULL, lease_until = NULL, lease_token = NULL
 				""").param("id", id.toString()).param("provider", provider)
 				.param("selection", json.writeValueAsString(selection)).update();
 		return ScriptRequest.QUEUED;
+	}
+
+	// Recheck under the same row lock as the usage counter and queue insert.
+	boolean matchesCard(Studio.Selection selection, String ideas) {
+		if (selection == null || ideas == null) return false;
+		var card = selection.savedCard(json.readValue(ideas, FlowIdeas.class).ideas());
+		return card.itinerary().equals(selection.itinerary());
 	}
 
 	boolean requestVideo(Studio.Job job, long owner, List<Studio.Asset> assets) {
@@ -228,18 +241,28 @@ class StudioRepository {
 				.param("token", job.leaseToken()).update() == 1;
 	}
 
+	Studio.Script providerDraft(UUID id) {
+		return db.sql("SELECT provider_draft FROM flow_studio WHERE flow_id = ? AND provider_draft IS NOT NULL")
+				.param(id.toString()).query(String.class).optional()
+				.map(value -> json.readValue(value, Studio.Script.class)).orElse(null);
+	}
+
 	boolean checkpointScript(Studio.Job job, Studio.Script script) {
 		return db.sql("""
 				UPDATE flow_studio s JOIN flow f ON f.id = s.flow_id
-				SET s.script = :script, s.error_code = NULL,
+				SET s.provider_draft = IF(:initial AND s.provider_draft IS NULL, CAST(:script AS JSON), s.provider_draft),
+				    s.script = :script, s.error_code = NULL,
 				    s.lease_until = DATE_ADD(CURRENT_TIMESTAMP(6), INTERVAL 10 MINUTE)
 				WHERE s.flow_id = :id AND f.deleted_at IS NULL AND s.status = 'SCRIPT_PENDING'
 				  AND s.lease_token = :token AND s.lease_until >= CURRENT_TIMESTAMP(6)
-				""").param("script", json.writeValueAsString(script)).param("id", job.id().toString())
+				""").param("initial", job.script() == null).param("script", json.writeValueAsString(script)).param("id", job.id().toString())
 				.param("token", job.leaseToken()).update() == 1;
 	}
 
 	boolean beginScriptSubmission(Studio.Job job) {
+		var approved = db.sql("SELECT ideas FROM flow WHERE id = ? AND deleted_at IS NULL")
+				.param(job.id().toString()).query((row, n) -> matchesCard(job.selection(), row.getString("ideas"))).optional();
+		if (!approved.orElse(false)) throw new ResponseStatusException(HttpStatus.CONFLICT);
 		return db.sql("""
 				UPDATE flow_studio s JOIN flow f ON f.id = s.flow_id
 				SET s.error_code = 'SCRIPT_SUBMITTING'

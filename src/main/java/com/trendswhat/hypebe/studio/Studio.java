@@ -13,11 +13,14 @@ import java.util.stream.IntStream;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.trendswhat.hypebe.flow.service.FlowIdeas;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 final class Studio {
 	static final int TOTAL_SECONDS = 30;
@@ -48,6 +51,13 @@ final class Studio {
 		Selection {
 			itinerary = itinerary == null ? List.of() : List.copyOf(itinerary);
 			direction = direction == null || direction.isBlank() ? null : direction.strip();
+		}
+
+		FlowIdeas.Idea savedCard(List<FlowIdeas.Idea> cards) {
+			if (cards == null) throw new ResponseStatusException(HttpStatus.CONFLICT);
+			return cards.stream().filter(card -> card.kind().name().equals(kind.name())
+					&& card.title().equals(title) && card.hook().equals(hook)).findFirst()
+					.orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT));
 		}
 	}
 

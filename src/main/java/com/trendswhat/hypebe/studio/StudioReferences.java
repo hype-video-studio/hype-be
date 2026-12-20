@@ -21,6 +21,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
+import com.trendswhat.hypebe.flow.service.TravelBrief;
 import org.springframework.stereotype.Component;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -153,8 +154,10 @@ class StudioReferences {
 	}
 
 	private Studio.Photo generate(UUID flow, int index, Studio.Cut cut) {
-		var key = Studio.digest(("%s\n%d\n%s\n%s\n%s".formatted(images.id(), index, cut.place(), cut.title(),
-				cut.scene())).getBytes(StandardCharsets.UTF_8));
+		// Use the actual provider input for reuse. A change to a local title or note
+		// must not cause another paid generation of the same picture.
+		var key = Studio.digest(("travel-v1\n%s\n%d\n%s\n%s".formatted(images.id(), index, cut.place(),
+				TravelBrief.cues(cut.scene() + " " + cut.motion()))).getBytes(StandardCharsets.UTF_8));
 		try {
 			var cached = files.generatedPhoto(flow, key);
 			return cached != null ? cached : files.saveLocalPhoto(flow, new ByteArrayInputStream(images.generate(cut)),

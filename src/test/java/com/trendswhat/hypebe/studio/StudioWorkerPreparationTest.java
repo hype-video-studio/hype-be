@@ -24,7 +24,8 @@ class StudioWorkerPreparationTest {
 	private final StudioReferences references = mock(StudioReferences.class);
 	private final ScriptGenerator writer = mock(ScriptGenerator.class);
 	private final StudioProviders providers = mock(StudioProviders.class);
-	private final StudioWorker worker = new StudioWorker(jobs, references, providers, mock(StudioFiles.class));
+	private final StudioWorker worker = new StudioWorker(jobs, references, providers, mock(StudioFiles.class),
+			mock(com.trendswhat.hypebe.flow.service.TravelDestinations.class));
 
 	@Test
 	void makesTheDraftAvailableBeforeLookingForPhotos() {

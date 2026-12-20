@@ -12,6 +12,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
+import com.trendswhat.hypebe.flow.service.TravelDestinations;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -42,21 +43,25 @@ class PlacePhotos {
 							+ "0254_%EA%B2%BD%EB%B3%B5%EA%B6%81%20%EA%B7%BC%EC%A0%95%EC%A0%84%20%28%EC%B8%A1%EB%A9%B4%EA%B4%80%29.jpg",
 					"https://www.kogl.or.kr/recommend/recommendDivView.do?division=img&recommendIdx=50535", "국가유산청")));
 	private final JdbcClient db;
+	private final TravelDestinations destinations;
 	private final String tourKey;
 	private final ObjectMapper json;
 	private final org.springframework.web.client.RestClient web = StudioHttp.client(Duration.ofSeconds(7))
 			.defaultHeader("User-Agent", "HypeStudio/1.0 (contact@trendswhat.com)").build();
 
-	PlacePhotos(JdbcClient db, ObjectMapper json, @Value("${DATA_GO_KR_SERVICE_KEY:}") String tourKey) {
+	PlacePhotos(JdbcClient db, ObjectMapper json, TravelDestinations destinations, @Value("${DATA_GO_KR_SERVICE_KEY:}") String tourKey) {
+		this.destinations = destinations;
 		this.db = db;
 		this.json = json;
 		this.tourKey = URLDecoder.decode(tourKey, StandardCharsets.UTF_8);
 	}
 
-	Stream<Studio.Photo> candidates(String place) {
+	Stream<Studio.Photo> candidates(String label) {
+		var archive = PUBLIC_ARCHIVE.get(normalized(label));
+		if (archive != null) return archive.stream();
+		var place = destinations.place(label);
 		var local = snapshot(place);
 		return Stream.<Supplier<List<Studio.Photo>>>of(() -> local, () -> tourApi(place),
-				() -> PUBLIC_ARCHIVE.getOrDefault(normalized(place), List.of()),
 				() -> commons(place)).flatMap(source -> source.get().stream()).distinct();
 	}
 

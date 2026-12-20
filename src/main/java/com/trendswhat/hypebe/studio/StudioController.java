@@ -18,6 +18,7 @@ import jakarta.validation.constraints.NotNull;
 import com.trendswhat.hypebe.auth.repository.Users;
 import com.trendswhat.hypebe.flow.repository.FlowRepository;
 import com.trendswhat.hypebe.flow.service.TravelDestinations;
+import com.trendswhat.hypebe.flow.service.TravelBrief;
 
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
@@ -82,18 +83,18 @@ class StudioController {
 		var owner = users.idForSubject(user.getSubject());
 		var job = load(id, owner);
 		if (job.status() == null || job.status() == SCRIPT_FAILED) {
+			TravelBrief.checkDirection(selection.direction());
 			destinations.require(job.prompt());
 			if (local != null) {
 				local.create(job, owner, selection);
 				return ResponseEntity.ok(studioView(load(id, owner)));
 			}
+			var flow = flows.findByIdAndOwner(id, owner).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+			var selected = selection.savedCard(flow.ideas());
+			var verifiedSelection = new Studio.Selection(selection.kind(), selected.title(), selected.hook(),
+					selection.audioMode(), selected.itinerary(), selection.direction());
 			var writer = providers.script();
 			if (writer == null || !writer.available()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
-			if (job.prompt().length() > 2_000) throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
-			var itinerary = flows.findByIdAndOwner(id, owner).map(FlowRepository.Flow::ideas).flatMap(ideas -> ideas.stream()
-					.filter(idea -> idea.kind().name().equals(selection.kind().name()) && idea.title().equals(selection.title()))
-					.findFirst()).map(idea -> idea.itinerary()).orElseGet(List::of);
-			var verifiedSelection = new Studio.Selection(selection.kind(), selection.title(), selection.hook(), selection.audioMode(), itinerary, selection.direction());
 			switch (jobs.requestScript(id, owner, verifiedSelection, writer.id())) {
 				case LIMIT_REACHED -> throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
 				case MISSING -> throw new ResponseStatusException(HttpStatus.NOT_FOUND);
@@ -137,6 +138,7 @@ class StudioController {
 		}
 		var musicStyle = job.selection().audioMode() == Studio.AudioMode.SILENT ? null : optionalText(edit.musicStyle());
 		var updated = new Studio.Script(edit.title().strip(), musicStyle, cuts, job.script().destination());
+		if (local == null) ProviderMedia.check(destinations, job.prompt(), updated);
 		var script = local == null ? references.resolve(id, updated) : local.resolve(id, updated);
 		boolean pendingPhotos = script.cuts().stream().anyMatch(cut -> cut.photo() == null);
 		boolean saved = pendingPhotos ? jobs.updateScriptAndPrepare(job, owner, script) : jobs.updateScript(job, owner, script);
@@ -190,6 +192,10 @@ class StudioController {
 			local.render(job, owner);
 			return ResponseEntity.ok(studioView(load(id, owner)));
 		}
+		ProviderMedia.check(destinations, job.prompt(), job.script());
+		ProviderMedia.checkImages(job.script());
+		if (job.usesGeneratedMusic() && job.selection().audioMode() == Studio.AudioMode.VOCAL)
+			ProviderMedia.project(job.script(), jobs.providerDraft(job.id()), true);
 		if (job.scriptEditable() && !references.complete(id, job.script())) {
 			throw new ResponseStatusException(HttpStatus.CONFLICT);
 		}
@@ -236,6 +242,8 @@ class StudioController {
 		var media = providers.video();
 		if (media == null || !media.available()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
 		if (!media.id().equals(request.provider())) throw new ResponseStatusException(HttpStatus.CONFLICT);
+		ProviderMedia.check(destinations, job.prompt(), base.script());
+		ProviderMedia.checkImages(base.script());
 		if (!Files.isRegularFile(versionFile(id, base)) || !hasVersionPhotos(id, base)) {
 			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
 		}
@@ -403,6 +411,7 @@ class StudioController {
 	List<StudioReferences.Choice> photoChoices(@PathVariable UUID id, @PathVariable int index,
 			@AuthenticationPrincipal OidcUser user) {
 		var job = editablePhoto(id, user, index);
+		if (local == null) destinations.require(job.prompt());
 		try {
 			return local == null ? references.choices(job, index) : local.choices(job, index);
 		} catch (IOException ex) {
@@ -474,8 +483,14 @@ class StudioController {
 				throw new ResponseStatusException(HttpStatus.CONFLICT);
 			return ResponseEntity.ok(studioView(load(id, owner)));
 		}
+		ProviderMedia.check(destinations, job.prompt(), job.script());
 		if (!jobs.queueReferenceRetry(job, owner)) throw new ResponseStatusException(HttpStatus.CONFLICT);
 		return ResponseEntity.accepted().body(studioView(load(id, owner)));
+	}
+
+	@org.springframework.web.bind.annotation.ExceptionHandler(ProviderMedia.Unsupported.class)
+	ResponseEntity<java.util.Map<String,String>> unsupportedProviderInput() {
+		return ResponseEntity.unprocessableContent().body(java.util.Map.of("code", "TRAVEL_MEDIA_REQUIRED"));
 	}
 
 	private static final class DuplicateReference extends RuntimeException {
@@ -514,6 +529,7 @@ class StudioController {
 	}
 
 	private StudioReferences.Choice findChoice(Studio.Job job, int index, String choiceId) {
+		if (local == null) destinations.require(job.prompt());
 		try {
 			var choice = local == null ? references.choice(job, index, choiceId)
 					: local.choices(job, index).stream().filter(c -> c.id().equals(choiceId)).findFirst().orElse(null);

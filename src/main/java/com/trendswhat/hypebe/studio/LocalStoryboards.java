@@ -36,10 +36,7 @@ class LocalStoryboards {
 
 	void create(Studio.Job job, long owner, Studio.Selection input) {
 		var flow = flows.findByIdAndOwner(job.id(), owner).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
-		if (flow.ideas() == null) throw new ResponseStatusException(HttpStatus.CONFLICT);
-		var selected = flow.ideas().stream().filter(i -> i.kind().name().equals(input.kind().name())
-						&& i.title().equals(input.title()) && i.hook().equals(input.hook())).findFirst()
-				.orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT));
+		var selected = input.savedCard(flow.ideas());
 		var route = verifiedRoute(selected, input.itinerary());
 		var revised = forRoute(selected, route);
 		var selection = new Studio.Selection(input.kind(), revised.title(), revised.hook(), input.audioMode(), route, input.direction());

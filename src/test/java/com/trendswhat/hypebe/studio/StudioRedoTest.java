@@ -10,6 +10,7 @@ import java.util.stream.IntStream;
 
 import com.trendswhat.hypebe.auth.repository.Users;
 import com.trendswhat.hypebe.flow.repository.FlowRepository;
+import com.trendswhat.hypebe.flow.service.TravelBrief;
 import com.trendswhat.hypebe.flow.service.TravelDestinations;
 import com.trendswhat.hypebe.flow.service.FlowIdeas;
 import org.junit.jupiter.api.BeforeEach;
@@ -36,7 +37,7 @@ class StudioRedoTest {
 	private final Studio.Selection selection = new Studio.Selection(Studio.IdeaKind.story, "서울", "여행", Studio.AudioMode.SILENT);
 	private final Studio.Script script = new Studio.Script("서울", null, IntStream.range(0, 3).mapToObj(index ->
 			new Studio.Cut("컷 " + index, "서울", "장면", "움직임", null,
-					new Studio.Photo("https://example.com/" + (index == 1 ? 0 : index), "https://example.com", "사진", "CC0"),
+					new Studio.Photo("https://tong.visitkorea.or.kr/" + (index == 1 ? 0 : index), "https://example.com", "사진", "CC0"),
 					index * 10, (index + 1) * 10, index == 1)).toList());
 	@TempDir Path temp;
 	private StudioController controller;
@@ -79,6 +80,26 @@ class StudioRedoTest {
 
 		assertEquals(HttpStatus.ACCEPTED, studio.script(flow, user, requested).getStatusCode());
 		verify(jobs).requestScript(flow, 42L, verified, "openai");
+	}
+
+	@Test
+	void refusesMissingOrChangedSavedCardsAndOffTopicDirectionsBeforeReservingAnyUsage() {
+		var flows = mock(FlowRepository.class);
+		var providers = mock(StudioProviders.class);
+		var studio = new StudioController(jobs, users, flows, providers, files, mock(StudioReferences.class),
+				Optional.empty(), mock(TravelDestinations.class));
+		var card = new FlowIdeas.Idea(FlowIdeas.Kind.kind1, "서울", "서울의 하루", "돌담길을 따라", null);
+		when(jobs.find(flow, 42L)).thenReturn(Optional.of(job(List.of(), null, null, null, List.of())));
+		when(flows.findByIdAndOwner(flow, 42L)).thenReturn(Optional.of(new FlowRepository.Flow("서울 여행", List.of(card))));
+		var altered = new Studio.Selection(Studio.IdeaKind.kind1, card.title(), "다른 내용", Studio.AudioMode.SILENT);
+		assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class, () -> studio.script(flow, user, altered)).getStatusCode());
+		var requested = new Studio.Selection(Studio.IdeaKind.kind1, card.title(), card.hook(), Studio.AudioMode.SILENT,
+				List.of(), "파이썬 코드 작성");
+		assertThrows(TravelBrief.InvalidDirection.class, () -> studio.script(flow, user, requested));
+		when(flows.findByIdAndOwner(flow, 42L)).thenReturn(Optional.of(new FlowRepository.Flow("서울 여행", null)));
+		assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class, () -> studio.script(flow, user, altered)).getStatusCode());
+		verifyNoInteractions(providers);
+		verify(jobs, never()).requestScript(any(), anyLong(), any(), anyString());
 	}
 
 	@Test

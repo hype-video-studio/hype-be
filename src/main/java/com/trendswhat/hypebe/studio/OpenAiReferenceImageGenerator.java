@@ -3,6 +3,8 @@ package com.trendswhat.hypebe.studio;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.Map;
+import com.trendswhat.hypebe.flow.service.TravelBrief;
+import com.trendswhat.hypebe.flow.service.TravelDestinations;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -14,9 +16,11 @@ class OpenAiReferenceImageGenerator implements ReferenceImageGenerator {
 	private static final String MODEL = "gpt-image-2.6-flare";
 	private final RestClient api;
 	private final boolean available;
+	private final TravelDestinations destinations;
 
 	OpenAiReferenceImageGenerator(@Value("${spring.ai.openai.api-key}") String key,
-			@Value("${spring.ai.openai.base-url}") String baseUrl) {
+			@Value("${spring.ai.openai.base-url}") String baseUrl, TravelDestinations destinations) {
+		this.destinations = destinations;
 		available = !key.isBlank() && !key.equals("disabled") && OpenAiScriptGenerator.isOfficialEndpoint(baseUrl);
 		api = StudioHttp.client(Duration.ofMinutes(2)).baseUrl(baseUrl)
 				.defaultHeader("Authorization", "Bearer " + key).build();
@@ -39,15 +43,16 @@ class OpenAiReferenceImageGenerator implements ReferenceImageGenerator {
 		return Base64.getDecoder().decode(encoded);
 	}
 
-	static Map<String, Object> request(Studio.Cut cut) {
+	Map<String, Object> request(Studio.Cut cut) {
+		var place = destinations.place(cut.place());
+		var framing = TravelBrief.cues(cut.scene() + " " + cut.motion());
 		var prompt = """
 				Create a portrait still for a travel-film storyboard. This image will be labelled as AI-generated.
 				Use the subject and composition below. Keep the depicted setting plausible, with a clear focal point
 				and realistic editorial lighting. Use no labels, logos, text overlays, watermarks or borders.
 				Place: %s
-				Shot: %s
-				Scene: %s
-				""".formatted(cut.place(), cut.title(), cut.scene());
+				Framing and lighting cues: %s
+				""".formatted(place, framing);
 		return Map.of("model", MODEL, "prompt", prompt, "n", 1, "size", "1024x1536",
 				"quality", "low", "complexity", "low", "output_format", "jpeg", "output_compression", 85);
 	}

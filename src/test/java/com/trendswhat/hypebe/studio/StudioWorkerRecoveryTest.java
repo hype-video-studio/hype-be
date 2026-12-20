@@ -91,7 +91,8 @@ class StudioWorkerRecoveryTest {
 				"openai", "current", "ace-step");
 		when(jobs.claim()).thenReturn(Optional.of(job));
 		when(jobs.checkpoint(eq(job), any())).thenReturn(true);
-		return new StudioWorker(jobs, mock(StudioReferences.class), providers, files);
+		return new StudioWorker(jobs, mock(StudioReferences.class), providers, files,
+				mock(com.trendswhat.hypebe.flow.service.TravelDestinations.class));
 	}
 
 	private Studio.Asset submitted() {

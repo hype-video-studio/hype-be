@@ -6,6 +6,9 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 
+import com.trendswhat.hypebe.flow.service.TravelBrief;
+import com.trendswhat.hypebe.flow.service.TravelDestinations;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -25,8 +28,11 @@ class StudioWorker {
 	private final StudioReferences references;
 	private final StudioProviders providers;
 	private final StudioFiles files;
+	private final TravelDestinations destinations;
 
-	StudioWorker(StudioRepository jobs, StudioReferences references, StudioProviders providers, StudioFiles files) {
+	StudioWorker(StudioRepository jobs, StudioReferences references, StudioProviders providers, StudioFiles files,
+			TravelDestinations destinations) {
+		this.destinations = destinations;
 		this.jobs = jobs;
 		this.references = references;
 		this.providers = providers;
@@ -48,9 +54,12 @@ class StudioWorker {
 				jobs.finish(job, SCRIPT_FAILED, null, "SCRIPT_RESPONSE_UNCERTAIN", 0);
 				return;
 			}
-			if (!jobs.beginScriptSubmission(job)) return;
 			try {
+				destinations.require(job.prompt());
+				TravelBrief.checkDirection(job.selection().direction());
+				if (!jobs.beginScriptSubmission(job)) return;
 				script = writeDraft(job);
+				ProviderMedia.check(destinations, job.prompt(), script);
 				if (!jobs.checkpointScript(job, script)) return;
 			} catch (RuntimeException ex) {
 				log.warn("Script generation failed for flow {} ({})", job.id(), ex.getClass().getSimpleName());
@@ -59,6 +68,7 @@ class StudioWorker {
 			}
 		}
 		try {
+			if (job.script() != null) ProviderMedia.check(destinations, job.prompt(), script);
 			references.resolve(job.id(), script, progress -> jobs.checkpointScript(job, progress))
 					.ifPresent(resolved -> jobs.finish(job, REVIEW, resolved, null, 0));
 		} catch (RuntimeException ex) {
@@ -139,13 +149,19 @@ class StudioWorker {
 
 	private void submit(Studio.Job job, List<Studio.Asset> assets, int index,
 			Studio.Asset asset, GenerationProvider adapter) {
+		// Validate even a job queued before the current policy. Do this before
+		// marking a charge as potentially in flight.
+		ProviderMedia.check(destinations, job.prompt(), job.script());
+		if (adapter instanceof MediaGenerator) ProviderMedia.checkImages(job.script());
+		var approved = ProviderMedia.project(job.script(), jobs.providerDraft(job.id()),
+				adapter instanceof MusicGenerator && job.selection().audioMode() == Studio.AudioMode.VOCAL);
 		assets.set(index, asset.withStatus(SUBMITTING, null, null));
 		if (!jobs.checkpoint(job, assets)) return;
 		String ticket;
 		try {
 			ticket = adapter instanceof MediaGenerator video
-					? video.submitSegment(job.id(), asset.segment(), job.script().cuts())
-					: ((MusicGenerator) adapter).submit(job.script(), job.selection().audioMode());
+					? video.submitSegment(job.id(), asset.segment(), approved.cuts())
+					: ((MusicGenerator) adapter).submit(approved, job.selection().audioMode());
 		} catch (MediaGenerator.QueueFull ex) {
 			defer(job, assets, index, asset, "QUEUE_FULL", 30, 10, ex.retryAfterSeconds());
 			return;
