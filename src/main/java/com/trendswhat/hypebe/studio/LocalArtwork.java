@@ -135,6 +135,8 @@ class LocalArtwork {
 		return script.withCuts(List.copyOf(cuts));
 	}
 
+	boolean lookupEnabled() { return lookup; }
+
 	List<StudioReferences.Choice> choices(Studio.Job job, int index) throws IOException {
 		var cut = job.script().cuts().get(index);
 		var photos = new ArrayList<Studio.Photo>();

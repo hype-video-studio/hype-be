@@ -419,7 +419,23 @@ class StudioController {
 		var job = editablePhoto(id, user, index);
 		if (local == null) destinations.require(job.prompt());
 		try {
-			return local == null ? references.choices(job, index) : local.choices(job, index);
+			if (local == null) return references.choices(job, index);
+			var saved = local.choices(job, index);
+			if (!local.lookupEnabled()) return saved;
+			try {
+				destinations.require(job.prompt());
+				destinations.place(job.script().cuts().get(index).place());
+			} catch (TravelDestinations.Required unregistered) {
+				return saved;
+			}
+			// An explicit search only reads licensed sources. Never generate another paid image here.
+			var options = new java.util.LinkedHashMap<String, StudioReferences.Choice>();
+			for (var item : saved) {
+				if (!item.photo().url().startsWith("urn:hype:card:")) options.put(item.id(), item);
+			}
+			for (var item : references.choices(job, index)) options.putIfAbsent(item.id(), item);
+			for (var item : saved) options.putIfAbsent(item.id(), item);
+			return List.copyOf(options.values());
 		} catch (IOException ex) {
 			throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
 		}
@@ -559,8 +575,10 @@ class StudioController {
 	private StudioReferences.Choice findChoice(Studio.Job job, int index, String choiceId) {
 		if (local == null) destinations.require(job.prompt());
 		try {
-			var choice = local == null ? references.choice(job, index, choiceId)
-					: local.choices(job, index).stream().filter(c -> c.id().equals(choiceId)).findFirst().orElse(null);
+			var choice = local == null || local.lookupEnabled() ? references.choice(job, index, choiceId) : null;
+			if (choice == null && local != null) {
+				choice = local.choices(job, index).stream().filter(c -> c.id().equals(choiceId)).findFirst().orElse(null);
+			}
 			if (choice == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 			return choice;
 		} catch (IOException ex) {

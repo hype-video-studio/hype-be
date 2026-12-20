@@ -191,6 +191,8 @@ class LocalStoryboards {
 		}
 	}
 
+	boolean lookupEnabled() { return artwork.lookupEnabled(); }
+
 	List<StudioReferences.Choice> choices(Studio.Job job, int index) throws IOException {
 		return artwork.choices(job, index);
 	}
