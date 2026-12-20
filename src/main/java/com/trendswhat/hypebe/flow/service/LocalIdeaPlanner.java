@@ -6,6 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.regex.Pattern;
 import java.util.stream.IntStream;
 
@@ -19,11 +20,11 @@ import static com.trendswhat.hypebe.flow.service.FlowIdeas.*;
 @ConditionalOnProperty(name = "studio.script.provider", havingValue = "local")
 class LocalIdeaPlanner {
 	private final LocalPlaces library;
-	private final CityPromotionCatalog catalog;
+	private final TravelDestinations destinations;
 
-	LocalIdeaPlanner(LocalPlaces library, CityPromotionCatalog catalog) {
+	LocalIdeaPlanner(LocalPlaces library, TravelDestinations destinations) {
 		this.library = library;
-		this.catalog = catalog;
+		this.destinations = destinations;
 	}
 
 	private static final Map<String, List<String>> TITLES = Map.of(
@@ -52,39 +53,18 @@ class LocalIdeaPlanner {
 	private static final Pattern WATER = Pattern.compile("바다|해변|해수욕장|바위|해안|등대|해변|전망대|항$|포$|폭포|수변|동백섬");
 
 	FlowIdeas plan(String prompt) {
-		var compact = prompt.replaceAll("\\s+", "");
-		var matches = LocalPlaceNames.mentioned(prompt, library.all().stream().map(LocalPlaces.Place::label).toList(),
-				name -> library.find(name).orElseThrow().city());
-		var namedCities = matches.stream().flatMap(name -> library.find(name).stream()).map(LocalPlaces.Place::city).toList();
-		var regions = library.all().stream().map(LocalPlaces.Place::city).distinct()
-				.filter(city -> compact.contains(city) || namedCities.contains(city))
-				.sorted(Comparator.comparingInt(city -> compact.contains(city) ? compact.indexOf(city) : Integer.MAX_VALUE)).toList();
-		var choices = new LinkedHashSet<String>();
-		var titles = List.<String>of();
-		String region;
-		if (!regions.isEmpty()) {
-			region = String.join(" · ", regions);
-			for (int i = 0; i < 12; i++) {
-				for (String city : regions) {
-					var cityStops = library.all().stream().filter(p -> p.city().equals(city)).toList();
-					if (i < cityStops.size()) choices.add(cityStops.get(i).label());
-				}
-			}
-			if (regions.size() == 1) titles = TITLES.getOrDefault(region, List.of());
-		} else {
-			var hint = catalog.localHint(prompt);
-			region = hint.map(h -> h.area()).orElse("");
-			if (hint.isPresent()) {
-				var local = catalog.localCandidates(hint.get());
-				matches = LocalPlaceNames.mentioned(prompt, local, name -> hint.get().area());
-				choices.addAll(matches.stream().limit(4).toList());
-				choices.addAll(local.stream().filter(place -> !choices.contains(place)).limit(12 - choices.size()).toList());
-			}
-		}
-		if (choices.size() < 4) return LocalScenePlans.plan(prompt);
-		if (titles.isEmpty()) titles = List.of(region + ", 한눈에 담기", region + ", 걸음의 속도로", region + ", 마지막 빛까지");
-		var stops = List.copyOf(choices);
-		var anchors = matches.stream().filter(choices::contains).limit(4).toList();
+		return tryPlan(prompt).orElseThrow(TravelDestinations.Required::new);
+	}
+
+	Optional<FlowIdeas> tryPlan(String prompt) {
+		return destinations.resolve(prompt).map(destination -> plan(prompt, destination));
+	}
+
+	private FlowIdeas plan(String prompt, TravelDestinations.Destination destination) {
+		var region = destination.name();
+		var titles = TITLES.getOrDefault(region, List.of(region + ", 한눈에 담기", region + ", 걸음의 속도로", region + ", 마지막 빛까지"));
+		var stops = destination.stops();
+		var anchors = destination.anchors();
 		if (anchors.isEmpty()) {
 			var focus = primaryStop(prompt, stops);
 			if (focus != null) anchors = List.of(focus);

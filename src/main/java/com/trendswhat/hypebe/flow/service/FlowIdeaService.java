@@ -15,13 +15,19 @@ public class FlowIdeaService {
 	private final TourismIdeaGenerator generator;
 	private final CityPromotionCatalog cityPromotions;
 	private final Optional<LocalIdeaPlanner> local;
+	private final TravelDestinations destinations;
 
 	FlowIdeaService(FlowRepository flows, TourismIdeaGenerator generator, CityPromotionCatalog cityPromotions,
-			Optional<LocalIdeaPlanner> local) {
+			Optional<LocalIdeaPlanner> local, TravelDestinations destinations) {
+		this.destinations = destinations;
 		this.local = local;
 		this.flows = flows;
 		this.generator = generator;
 		this.cityPromotions = cityPromotions;
+	}
+
+	public void requireDestination(String prompt) {
+		destinations.require(prompt);
 	}
 
 	@Transactional
@@ -30,6 +36,7 @@ public class FlowIdeaService {
 				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
 		var replacement = upgrade(flow);
 		if (flow.ideas() != null && replacement.isEmpty()) return new FlowIdeas(flow.ideas());
+		if (local.isEmpty()) requireDestination(flow.prompt());
 		var result = replacement.orElseGet(() -> generator.generate(flow.prompt()));
 		flows.saveIdeas(id, ownerId, result);
 		return result;
@@ -44,7 +51,7 @@ public class FlowIdeaService {
 		if (local.isPresent()) {
 			boolean oldTemplate = flow.ideas() != null && flow.ideas().stream().allMatch(i -> i.treatment() == null)
 					&& flow.ideas().stream().anyMatch(i -> i.title().endsWith("여행의 첫인상"));
-			return oldTemplate ? local.map(planner -> planner.plan(flow.prompt())) : Optional.empty();
+			return oldTemplate ? local.flatMap(planner -> planner.tryPlan(flow.prompt())) : Optional.empty();
 		}
 		return flow.ideas() != null && flow.ideas().stream().allMatch(idea -> idea.itinerary().isEmpty())
 				? cityPromotions.ideasFor(flow.prompt()) : Optional.empty();

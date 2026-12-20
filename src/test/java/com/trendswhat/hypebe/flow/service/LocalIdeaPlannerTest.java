@@ -9,51 +9,34 @@ import static org.mockito.Mockito.*;
 
 class LocalIdeaPlannerTest {
 	private final LocalPlaces places = new LocalPlaces();
-	private final LocalIdeaPlanner planner = new LocalIdeaPlanner(places, mock(CityPromotionCatalog.class));
+	private final LocalIdeaPlanner planner = new LocalIdeaPlanner(places, new TravelDestinations(places, mock(CityPromotionCatalog.class)));
 
 	LocalIdeaPlannerTest() throws IOException {}
 
-	@Test void everydayStoriesStayOnTopicAcrossAllThreeChoices() {
-		for (String subject : List.of("비 오는 날 집에서 즐기는 따뜻한 차 한 잔", "창가에서 내리는 핸드드립 커피", "내 반려견의 하루", "새 키보드 조립")) {
-			var ideas = planner.plan(subject).ideas();
-			assertEquals(3, ideas.stream().map(FlowIdeas.Idea::title).distinct().count());
-			assertEquals(3, ideas.stream().map(FlowIdeas.Idea::hook).distinct().count());
-			for (var idea : ideas) {
-				assertTrue(idea.treatment().placeholders());
-				assertTrue(idea.treatment().photos().isEmpty());
-				assertEquals(4, idea.itinerary().stream().distinct().count());
-				assertTrue(idea.treatment().choices().containsAll(idea.itinerary()));
-				assertFalse(idea.toString().matches(".*(어디일까요|여행자|첫 여행|관광지|첫 번째 정거장|가까이 본 풍경|걷는 사람의 시선).*"));
-				if (subject.contains("차 한 잔")) {
-					assertTrue(idea.title().contains("차"));
-					assertTrue(idea.itinerary().stream().anyMatch(s -> s.contains("찻") || s.contains("차")));
-					assertTrue(idea.toString().contains("빗"));
-				}
-			}
+	@Test void requiresADestinationRatherThanFillingAnUnrelatedTopicWithGenericScenes() {
+		for (var topic : List.of("주말에 집에서 화분을 돌보는 조용한 아침", "비 오는 날 집에서 즐기는 따뜻한 차 한 잔",
+				"내 반려견의 하루", "서울에서 집에서 화분을 돌보는 아침", "자동차 경주", "경주마 훈련",
+				"전주곡 연주", "서울우유 만들기", "부산물 처리", "모르는 경우도 있어", "안목을 높이는 방법",
+				"아무 여행 영상", "여행지 추천", "가족과 산책", "주말 여행", "가".repeat(2000))) {
+			assertThrows(TravelDestinations.Required.class, () -> planner.plan(topic), topic);
 		}
 	}
 
-	@Test void aVehicleIsNotABeverageAndLongTitlesKeepTheSubject() {
-		var vehicle = planner.plan("주차장에서 자동차 정비하는 방법");
-		assertFalse(vehicle.toString().contains("찻잔"));
-		for (var i : planner.plan("🎨".repeat(900) + " 그림 그리기").ideas()) {
-			assertTrue(i.title().length() <= 100);
-			assertTrue(i.title().contains("그림"));
-			assertTrue(i.itinerary().stream().allMatch(stop -> stop.length() <= 60));
+	@Test void acceptsNamedDestinationsIncludingGalleryAliasesAndMixedThemes() {
+		for (var input : List.of("경주, 바다에서 월정교까지", "강릉 안목해변, 파도 앞 커피 한 잔", "부산 흰여울길의 오후",
+				"제주 성산일출봉의 첫 햇살", "전주 한옥마을, 처마 아래 하룻밤", "경주여행", "서울 야경",
+				"제주도", "광안리에서", "부산광역시 관광", "월정교", "해운대", "첨성대", "경복궁")) {
+			var ideas = planner.plan(input);
+			assertEquals(3, ideas.ideas().size(), input);
+			assertTrue(ideas.ideas().stream().noneMatch(i -> i.treatment().placeholders()), input);
 		}
 	}
 
-	@Test void sceneGuidanceSurvivesStorageWithoutChangingOlderTravelChoices() {
+	@Test void storedDirectionRemainsReadableAndNewTravelChoicesDoNotUseGenericShots() {
 		var mapper = new ObjectMapper();
-		var tea = planner.plan("집에서 홍차를 우리는 오후");
-		var stored = mapper.readValue(mapper.writeValueAsString(tea), FlowIdeas.class);
-		assertEquals(tea, stored);
-		for (var card : stored.ideas()) {
-			assertEquals(12, card.treatment().shots().size());
-			assertTrue(card.treatment().shots().keySet().containsAll(card.treatment().choices()));
-			assertEquals(4, card.itinerary().stream().map(card.treatment().shots()::get).map(FlowIdeas.Shot::scene).distinct().count());
-			assertEquals(4, card.itinerary().stream().map(card.treatment().shots()::get).map(FlowIdeas.Shot::motion).distinct().count());
-		}
+		var shots = java.util.Map.of("찻잎", new FlowIdeas.Shot("찻잎을 덜어요.", "가까이 다가가요."));
+		var previous = new FlowIdeas.Treatment("기존 기획", "전환", "이유", List.of("찻잎"), java.util.Map.of(), true, shots);
+		assertEquals(previous, mapper.readValue(mapper.writeValueAsString(previous), FlowIdeas.Treatment.class));
 		var travel = planner.plan("강릉 안목해변에서 커피 한 잔");
 		var json = mapper.writeValueAsString(travel);
 		assertFalse(json.contains("\"shots\""));
@@ -86,7 +69,7 @@ class LocalIdeaPlannerTest {
 		}
 	}
 
-	@Test void specificPlaceAndMoodSurvivePlanningAndUnmatchedTopicsStayHonest() {
+	@Test void specificPlaceAndMoodSurvivePlanning() {
 		var night = planner.plan("야경을 담은 부산 광안리 쇼츠").ideas();
 		assertEquals("빛과 여운", night.getFirst().treatment().style());
 		assertTrue(night.stream().allMatch(idea -> idea.itinerary().getFirst().equals("광안리해수욕장")));
@@ -95,10 +78,7 @@ class LocalIdeaPlannerTest {
 		var heritage = planner.plan("첨성대와 함께 역사 산책").ideas();
 		assertEquals("경주 첨성대", heritage.getFirst().itinerary().getFirst());
 		assertEquals("걷는 사람의 시선", heritage.getFirst().treatment().style());
-		var other = planner.plan("내 반려견의 하루").ideas().getFirst();
-		assertTrue(other.treatment().placeholders());
-		assertTrue(other.treatment().photos().isEmpty());
-		assertTrue(other.title().contains("반려견"));
+
 	}
 
 	@Test void followsOrderedNamesAndIgnoresContainedMatches() {
@@ -110,7 +90,6 @@ class LocalIdeaPlannerTest {
 		assertEquals(List.of("해운대 블루라인파크", "월정교"), line.itinerary().subList(0, 2));
 		var beach = planner.plan("강릉 안목해변에서 경포대로").ideas().getFirst();
 		assertEquals(List.of("안목해변", "강릉 경포대"), beach.itinerary().subList(0, 2));
-		assertTrue(planner.plan("모르는 경우도 있어").ideas().getFirst().treatment().placeholders());
 		assertEquals("우도", planner.plan("제주 우도 여행").ideas().getFirst().itinerary().getFirst());
 	}
 
@@ -120,7 +99,7 @@ class LocalIdeaPlannerTest {
 		when(city.localHint(anyString())).thenReturn(java.util.Optional.of(hint));
 		when(city.localCandidates(hint)).thenReturn(List.of("가", "나", "다", "라", "마", "바", "사",
 				"아", "자", "차", "카", "타", "영일대해수욕장", "호미곶 해맞이광장", "호미곶 등대"));
-		var idea = new LocalIdeaPlanner(places, city).plan("포항 호미곶과 영일대").ideas().getFirst();
+		var idea = new LocalIdeaPlanner(places, new TravelDestinations(places, city)).plan("포항 호미곶과 영일대").ideas().getFirst();
 		assertEquals(List.of("호미곶 해맞이광장", "영일대해수욕장"), idea.itinerary().subList(0, 2));
 		assertEquals(12, idea.treatment().choices().size());
 		assertTrue(idea.treatment().photos().isEmpty());

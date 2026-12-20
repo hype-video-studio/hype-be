@@ -10,6 +10,7 @@ import com.trendswhat.hypebe.flow.service.FlowIdeas;
 import org.springframework.dao.CannotAcquireLockException;
 import static org.mockito.Mockito.verifyNoInteractions;
 import com.trendswhat.hypebe.flow.repository.FlowRepository;
+import com.trendswhat.hypebe.flow.service.CityPromotionCatalog;
 import com.trendswhat.hypebe.flow.repository.FlowRepository.RecentFlow;
 
 import org.junit.jupiter.api.Test;
@@ -73,6 +74,9 @@ class HypeBeApplicationTests {
 	private TourismIdeaGenerator generator;
 
 	@MockitoBean
+	private CityPromotionCatalog catalog;
+
+	@MockitoBean
 	private JdbcClient db;
 
 	@Test
@@ -106,14 +110,38 @@ class HypeBeApplicationTests {
 		var result = mvc.perform(post("/api/flows").session(signedIn("owner"))
 						.contentType(MediaType.APPLICATION_JSON)
 						.content("""
-								{"prompt":"  여행 영상  "}
+								{"prompt":"  경주 여행 영상  "}
 								"""))
 				.andExpect(status().isCreated())
 				.andReturn();
 
 		var id = ArgumentCaptor.forClass(UUID.class);
-		verify(flows).insert(id.capture(), eq("여행 영상"), eq(42L));
+		verify(flows).insert(id.capture(), eq("경주 여행 영상"), eq(42L));
 		jsonPath("$.id").value(id.getValue().toString()).match(result);
+	}
+
+	@Test
+	void rejectsNonTravelAtBothWriteBoundariesBeforeTouchingAnyProject() throws Exception {
+		for (var request : List.of(post("/api/flows"), put("/api/flows/{id}/prompt", UUID.randomUUID()))) {
+			mvc.perform(request.session(signedIn("owner")).contentType(MediaType.APPLICATION_JSON)
+					.content("""
+							{"prompt":"주말에 집에서 화분을 돌보는 조용한 아침","previous":"경주 야경"}
+							"""))
+					.andExpect(status().isUnprocessableContent())
+					.andExpect(jsonPath("$.code").value("TRAVEL_DESTINATION_REQUIRED"));
+		}
+		verifyNoInteractions(flows, generator);
+	}
+
+	@Test
+	void doesNotSendAnOldUnplannedNonTravelTopicToTheModel() throws Exception {
+		var id = UUID.randomUUID();
+		when(users.idForSubject("owner")).thenReturn(42L);
+		when(flows.lockForGeneration(id, 42L)).thenReturn(Optional.of(new FlowRepository.Flow("집에서 차 한 잔", null)));
+		mvc.perform(post("/api/flows/{id}/ideas", id).session(signedIn("owner")).contentType(MediaType.APPLICATION_JSON))
+				.andExpect(status().isUnprocessableContent())
+				.andExpect(jsonPath("$.code").value("TRAVEL_DESTINATION_REQUIRED"));
+		verifyNoInteractions(generator);
 	}
 
 	@Test

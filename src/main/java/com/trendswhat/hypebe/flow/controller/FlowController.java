@@ -71,6 +71,7 @@ class FlowController {
 		if (input.prompt() == null || input.prompt().isBlank()) {
 			throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
 		}
+		ideas.requireDestination(input.prompt().strip());
 		var id = UUID.randomUUID();
 		flows.insert(id, input.prompt().strip(), users.idForSubject(user.getSubject()));
 		return new CreatedFlow(id);
@@ -103,6 +104,7 @@ class FlowController {
 	@PutMapping(value = "/api/flows/{id}/prompt", consumes = MediaType.APPLICATION_JSON_VALUE)
 	@ResponseStatus(HttpStatus.NO_CONTENT)
 	void revise(@PathVariable UUID id, @Valid @RequestBody Revision request, @AuthenticationPrincipal OidcUser user) {
+		ideas.requireDestination(request.prompt().strip());
 		if (!flows.revise(id, users.idForSubject(user.getSubject()), request.prompt().strip(), request.previous())) {
 			throw new ResponseStatusException(HttpStatus.CONFLICT);
 		}

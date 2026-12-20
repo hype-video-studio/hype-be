@@ -17,13 +17,28 @@ final class LocalPlaceNames {
 	private static final Set<String> GENERAL = Set.of("해수욕장", "한옥마을", "박물관", "문화마을", "수목원",
 			"해안도로", "미술관", "관광단지", "전망대", "둘레길", "시립박물관", "해변공원", "문화공원", "미디어", "생태공원");
 
+	static List<String> terms(String prompt) {
+		var names = new LinkedHashSet<String>();
+		for (var word : prompt.toLowerCase(Locale.ROOT).split("[^가-힣a-z]+")) {
+			if (word.length() < 2) continue;
+			names.add(word);
+			String stem = word.replaceFirst("(?<=..)(에서의|에서|으로|의|부터|까지|처럼|에는|와|과|로|에|를|을|은|는|도|만|강)$", "")
+					.replaceFirst("(?<=..)(여행지?|야경|산책|관광|홍보|영상|쇼츠|투어|특별자치도|특별시|광역시|시|군|구)$", "");
+			names.add(stem);
+		}
+		return List.copyOf(names);
+	}
+
 	static List<String> mentioned(String prompt, List<String> labels, Function<String, String> areaOf) {
 		var text = compact(prompt.replaceAll("(?<=[가-힣])(?<!제주)(?<!제주도)우도", "··"));
+		var terms = terms(prompt);
 		var hits = new ArrayList<Hit>();
 		for (String label : labels) {
 			String area = areaOf.apply(label);
 			for (String alias : aliases(label, area)) {
 				if (alias.length() < 2 || alias.equals(area) || GENERAL.contains(alias)) continue;
+				if (alias.length() == 2 && !terms.contains(alias) && !terms.contains(area + alias)
+						&& !terms.contains(area + "도" + alias)) continue;
 				int pos = text.indexOf(alias);
 				while (pos != -1) {
 					hits.add(new Hit(pos, pos + alias.length(), label));
@@ -51,7 +66,9 @@ final class LocalPlaceNames {
 		if (!name.equals(full)) result.add(name);
 		if (!local.equals(name)) result.add(local);
 		if (local.endsWith("해수욕장")) result.add(local.substring(0, local.length() - 4));
-		if (local.endsWith("해변") && local.length() >= 4) result.add(local.substring(0, local.length() - 2));
+		// 안목 on its own usually means judgement, not the beach in Gangneung.
+		if (local.endsWith("해변") && local.length() >= 4 && !local.equals("안목해변"))
+			result.add(local.substring(0, local.length() - 2));
 		// Some names in the tourism directory combine a landmark with an attraction or district.
 		String first = label.split(" ", 2)[0];
 		if (first.length() >= 3 && first.length() != label.length() && !first.startsWith(area)) result.add(compact(first));

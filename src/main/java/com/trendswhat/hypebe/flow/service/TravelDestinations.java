@@ -1,0 +1,72 @@
+package com.trendswhat.hypebe.flow.service;
+
+import java.util.Comparator;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Optional;
+import java.util.regex.Pattern;
+
+import org.springframework.stereotype.Service;
+
+/** Resolve a place before any project write or generation request. No network lookups. */
+@Service
+public class TravelDestinations {
+	private final LocalPlaces gallery;
+	private final CityPromotionCatalog catalog;
+
+	public TravelDestinations(LocalPlaces gallery, CityPromotionCatalog catalog) {
+		this.gallery = gallery;
+		this.catalog = catalog;
+	}
+
+	record Destination(String name, List<String> stops, List<String> anchors) {}
+	public static final class Required extends RuntimeException {}
+
+	public void require(String prompt) {
+		resolve(prompt).orElseThrow(Required::new);
+	}
+
+	// A city alone is enough. In a sentence, require a landmark or a destination-related context
+	// so homonyms such as 자동차 경주 and 스포츠 경기 do not generate a trip.
+	private static final Pattern TRAVEL = Pattern.compile(
+			"여행|관광|홍보|명소|가볼\\s*만|나들이|산책|둘레길|투어|코스|탐방|축제|기행|방문|구경|여정|드라이브|"
+			+ "당일치기|풍경|경치|전경|야경|노을|일출|일몰|일출봉|바다|바닷|해안|해변|해수욕|파도|갈대밭|"
+			+ "단풍|벚꽃|골목|거리|마을|유적|문화재|사찰|한옥|시장|맛집|카페|먹거리|기차|박물관|미술관|"
+			+ "궁궐|공원|정원|수목원|자연|둘러|걷는|걸어|풍광|핫플|여름휴가|여행지|도심|도시|해돋이|해넘이");
+	private static final Pattern SIMPLE = Pattern.compile(
+			"(?:\\s|\\p{P}|\\d+초|소개|홍보|영상|숏폼|릴스|쇼츠|브이로그|만들어\\s*(?:줘|주세요)|부탁해|추천|"
+			+ "하루|아침|오후|저녁|밤|봄|여름|가을|겨울|감성|풍경|주말|광역시|특별시|특별자치도|시|도|군|구|비\\s*오는\\s*날|의|에서|를|을)");
+
+	Optional<Destination> resolve(String prompt) {
+		var terms = LocalPlaceNames.terms(prompt);
+		var matches = LocalPlaceNames.mentioned(prompt, gallery.all().stream().map(LocalPlaces.Place::label).toList(),
+				name -> gallery.find(name).orElseThrow().city());
+		var namedCities = matches.stream().flatMap(name -> gallery.find(name).stream()).map(LocalPlaces.Place::city).toList();
+		var regions = gallery.all().stream().map(LocalPlaces.Place::city).distinct()
+				.filter(city -> terms.contains(city) || namedCities.contains(city))
+				.sorted(Comparator.comparingInt(city -> terms.contains(city) ? terms.indexOf(city) : Integer.MAX_VALUE)).toList();
+		var choices = new LinkedHashSet<String>();
+		String region;
+		if (!regions.isEmpty()) {
+			region = String.join(" · ", regions);
+			for (int i = 0; i < 12; i++) {
+				for (String city : regions) {
+					var cityStops = gallery.all().stream().filter(p -> p.city().equals(city)).toList();
+					if (i < cityStops.size()) choices.add(cityStops.get(i).label());
+				}
+			}
+		} else {
+			var hint = catalog.localHint(prompt);
+			if (hint.isEmpty()) return Optional.empty();
+			region = hint.get().area();
+			var local = catalog.localCandidates(hint.get());
+			matches = LocalPlaceNames.mentioned(prompt, local, name -> region);
+			choices.addAll(matches.stream().limit(4).toList());
+			choices.addAll(local.stream().filter(place -> !choices.contains(place)).limit(12 - choices.size()).toList());
+		}
+		if (choices.size() < 3) return Optional.empty();
+		if (matches.isEmpty() && !TRAVEL.matcher(prompt).find() && regions.size() < 2
+				&& !SIMPLE.matcher(prompt.replace(region, "")).replaceAll("").isBlank()) return Optional.empty();
+		return Optional.of(new Destination(region, List.copyOf(choices), matches.stream().limit(4).toList()));
+	}
+}

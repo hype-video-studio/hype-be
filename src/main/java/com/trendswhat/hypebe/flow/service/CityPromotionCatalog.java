@@ -140,15 +140,27 @@ public class CityPromotionCatalog {
 
 	Optional<SearchHint> localHint(String prompt) {
 		var places = areas();
-		var words = prompt.replaceAll("[^가-힣]+", " ").strip().split("\\s+");
+		var words = LocalPlaceNames.terms(prompt);
 		for (var word : words) {
-			var area = resolve(word.replaceFirst("(에서|으로|의|를|을|로|에)$", ""), places);
+			var area = resolve(word, places);
 			if (area.isPresent()) {
 				var local = area.get();
 				return Optional.of(new SearchHint(local.label(), List.of(), local.code(), local.district()));
 			}
 		}
-		return Optional.empty();
+		// A landmark such as 도담삼봉 can stand alone. Only accept a unique locality.
+		var names = words.stream().filter(word -> word.length() >= 3 && word.length() <= 80).toList();
+		if (names.isEmpty()) return Optional.empty();
+		var matches = db.sql("""
+				SELECT DISTINCT region_code, SUBSTRING_INDEX(SUBSTRING_INDEX(TRIM(address), ' ', 2), ' ', -1) AS district
+				FROM tourism_places WHERE image_license = 'Type1' AND address LIKE '% %'
+				  AND REPLACE(TRIM(SUBSTRING_INDEX(SUBSTRING_INDEX(title, ' [', 1), '(', 1)), ' ', '') IN (:names)
+				LIMIT 2
+				""").param("names", names).query((row, index) -> {
+					var district = row.getString("district");
+					return new SearchHint(DISTRICT_SUFFIX.matcher(district).replaceFirst(""), List.of(), row.getString("region_code"), district);
+				}).list();
+		return matches.size() == 1 ? Optional.of(matches.getFirst()) : Optional.empty();
 	}
 
 	List<String> localCandidates(SearchHint area) {

@@ -13,6 +13,7 @@ import javax.imageio.ImageIO;
 
 import com.trendswhat.hypebe.auth.repository.Users;
 import com.trendswhat.hypebe.flow.repository.FlowRepository;
+import com.trendswhat.hypebe.flow.service.TravelDestinations;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.http.HttpStatus;
@@ -80,7 +81,8 @@ class StudioPhotoRecoveryTest {
 		var job = new Studio.Job(flow, "여행", Studio.Status.REVIEW, null, script,
 				List.of(), null, null, null, null, null, null, null);
 		when(jobs.find(flow, 42L)).thenReturn(Optional.of(job));
-		return new StudioController(jobs, users, mock(FlowRepository.class), mock(StudioProviders.class), files, mock(StudioReferences.class));
+		return new StudioController(jobs, users, mock(FlowRepository.class), mock(StudioProviders.class), files, mock(StudioReferences.class),
+				java.util.Optional.empty(), mock(TravelDestinations.class));
 	}
 
 	private static OidcUser owner() {

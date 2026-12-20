@@ -10,6 +10,7 @@ import java.util.stream.IntStream;
 
 import com.trendswhat.hypebe.auth.repository.Users;
 import com.trendswhat.hypebe.flow.repository.FlowRepository;
+import com.trendswhat.hypebe.flow.service.TravelDestinations;
 import com.trendswhat.hypebe.flow.service.FlowIdeas;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -50,7 +51,8 @@ class StudioRedoTest {
 		when(media.maximumSeconds()).thenReturn(12);
 		when(media.maximumReferences()).thenReturn(5);
 		var providers = new StudioProviders(List.of(), List.of(media), List.of(), "openai", "agnes", "ace-step");
-		controller = new StudioController(jobs, users, mock(FlowRepository.class), providers, files, mock(StudioReferences.class));
+		controller = new StudioController(jobs, users, mock(FlowRepository.class), providers, files, mock(StudioReferences.class),
+				java.util.Optional.empty(), mock(TravelDestinations.class));
 		var image = Files.writeString(temp.resolve("reference.jpg"), "saved reference");
 		when(files.photo(eq(flow), anyInt(), any())).thenReturn(image);
 		when(files.video(flow, null)).thenReturn(Files.writeString(temp.resolve("video.mp4"), "old video"));
@@ -64,7 +66,8 @@ class StudioRedoTest {
 		when(writer.id()).thenReturn("openai");
 		when(writer.available()).thenReturn(true);
 		var providers = new StudioProviders(List.of(writer), List.of(media), List.of(), "openai", "agnes", "ace-step");
-		var studio = new StudioController(jobs, users, flows, providers, files, mock(StudioReferences.class));
+		var studio = new StudioController(jobs, users, flows, providers, files, mock(StudioReferences.class),
+				java.util.Optional.empty(), mock(TravelDestinations.class));
 		var stops = List.of("부산 용두산공원", "광안리해수욕장", "태종대");
 		var card = new FlowIdeas.Idea(FlowIdeas.Kind.kind1, "부산 여행", "부산의 하루", "세 곳을 따라가는 영상", null, stops);
 		var requested = new Studio.Selection(Studio.IdeaKind.kind1, card.title(), card.hook(), Studio.AudioMode.SILENT, List.of("다른 장소"));
@@ -181,7 +184,8 @@ class StudioRedoTest {
 		when(music.estimateUsd(30)).thenReturn(new BigDecimal("0.0444"), new BigDecimal("0.075"), null);
 		when(media.estimateUsd(30)).thenReturn(new BigDecimal("1.50"));
 		var providers = new StudioProviders(List.of(), List.of(media), List.of(music), "openai", "agnes", "ace-step");
-		var studio = new StudioController(jobs, users, mock(FlowRepository.class), providers, files, mock(StudioReferences.class));
+		var studio = new StudioController(jobs, users, mock(FlowRepository.class), providers, files, mock(StudioReferences.class),
+				java.util.Optional.empty(), mock(TravelDestinations.class));
 		var audio = new Studio.Selection(selection.kind(), selection.title(), selection.hook(), Studio.AudioMode.INSTRUMENTAL);
 		var draft = new Studio.Job(flow, "서울", Studio.Status.REVIEW, audio, script, List.of(), null, null, null,
 				"{}", "[]", "openai", "{}");

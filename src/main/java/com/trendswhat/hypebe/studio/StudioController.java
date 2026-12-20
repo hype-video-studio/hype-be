@@ -17,6 +17,7 @@ import jakarta.validation.constraints.NotNull;
 
 import com.trendswhat.hypebe.auth.repository.Users;
 import com.trendswhat.hypebe.flow.repository.FlowRepository;
+import com.trendswhat.hypebe.flow.service.TravelDestinations;
 
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
@@ -56,15 +57,11 @@ class StudioController {
 	private final StudioFiles files;
 	private final StudioReferences references;
 	private final LocalStoryboards local;
+	private final TravelDestinations destinations;
 
 	StudioController(StudioRepository jobs, Users users, FlowRepository flows, StudioProviders providers,
-			StudioFiles files, StudioReferences references) {
-		this(jobs, users, flows, providers, files, references, java.util.Optional.empty());
-	}
-
-	@org.springframework.beans.factory.annotation.Autowired
-	StudioController(StudioRepository jobs, Users users, FlowRepository flows, StudioProviders providers,
-			StudioFiles files, StudioReferences references, java.util.Optional<LocalStoryboards> local) {
+			StudioFiles files, StudioReferences references, java.util.Optional<LocalStoryboards> local, TravelDestinations destinations) {
+		this.destinations = destinations;
 		this.local = local.orElse(null);
 		this.jobs = jobs;
 		this.users = users;
@@ -85,6 +82,7 @@ class StudioController {
 		var owner = users.idForSubject(user.getSubject());
 		var job = load(id, owner);
 		if (job.status() == null || job.status() == SCRIPT_FAILED) {
+			destinations.require(job.prompt());
 			if (local != null) {
 				local.create(job, owner, selection);
 				return ResponseEntity.ok(studioView(load(id, owner)));
