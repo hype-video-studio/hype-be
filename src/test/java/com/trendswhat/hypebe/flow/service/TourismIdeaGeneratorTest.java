@@ -1,0 +1,85 @@
+package com.trendswhat.hypebe.flow.service;
+
+import java.io.IOException;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Optional;
+
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.openai.responses.OpenAiResponsesChatModel;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.json.JsonMapper;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class TourismIdeaGeneratorTest {
+	private final CityPromotionCatalog catalog = mock(CityPromotionCatalog.class);
+	private final JdbcClient db = mock(JdbcClient.class);
+	private final JsonMapper json = JsonMapper.builder().build();
+	private final IdeaUsage usage = mock(IdeaUsage.class);
+	private final OpenAiResponsesChatModel model = mock(OpenAiResponsesChatModel.class);
+	private final LocalPlaces places = new LocalPlaces();
+	private final TravelDestinations destinations = new TravelDestinations(places, catalog);
+	private final TourismIdeaGenerator generator = new TourismIdeaGenerator(db, json, catalog, Optional.empty(),
+			destinations, usage, model);
+	private final String topic = "경주 월정교 주말 야경 여행, 개인 메모는 기기에 보관";
+	private final FlowIdeas cards = new FlowIdeas(Arrays.stream(FlowIdeas.Kind.values()).map(kind ->
+			new FlowIdeas.Idea(kind, "월정교", "월정교 야경", "남천이 비추는 다리",
+					new FlowIdeas.Lyrics("남천", "포크", List.of("다리", "물결", "밤")))).toList());
+
+	TourismIdeaGeneratorTest() throws IOException {}
+
+	private void verifiedLandmark() {
+		when(catalog.exactLandmark(topic, Optional.empty())).thenReturn(Optional.of(
+				new CityPromotionCatalog.Landmark("월정교", "경상북도 경주시", "남천을 가로지르는 다리")));
+	}
+
+	@Test
+	void reservesTheOwnerOnceAndSendsOnlyCatalogEvidenceAndFixedTravelConditions() {
+		verifiedLandmark();
+		when(model.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(
+				new Generation(new AssistantMessage(json.writeValueAsString(cards))))));
+		var result = generator.generate(topic, 42L);
+		var prompt = ArgumentCaptor.forClass(Prompt.class);
+		var ordered = inOrder(usage, model);
+		ordered.verify(usage).reserve(42L);
+		ordered.verify(model).call(prompt.capture());
+		verifyNoMoreInteractions(usage, model);
+		var data = prompt.getValue().getUserMessage().getText();
+		assertTrue(data.contains("경주") && data.contains("월정교") && data.contains("주말") && data.contains("야경"));
+		assertFalse(data.contains("개인 메모") || data.contains("기기에 보관"));
+		assertTrue(result.ideas().stream().allMatch(card -> card.itinerary().equals(List.of("월정교"))));
+	}
+
+	@Test
+	void doesNotCallOrChargeForLocalPlansVerifiedCityCardsOrRejectedPrompts() {
+		var local = new TourismIdeaGenerator(db, json, catalog, Optional.of(new LocalIdeaPlanner(places, destinations)),
+				destinations, usage, model);
+		assertEquals(3, local.generate("경주 여행", 42L).ideas().size());
+		when(catalog.ideasFor("경주 홍보영상")).thenReturn(Optional.of(cards));
+		assertEquals(cards, generator.generate("경주 홍보영상", 42L));
+		assertThrows(TravelDestinations.Required.class, () -> generator.generate("경주 여행, 소스 코드 작성", 42L));
+		verifyNoInteractions(db, usage, model);
+	}
+
+	@Test
+	void missingServiceAndExhaustedAllowanceStopBeforeCallingModel() {
+		var disabled = new TourismIdeaGenerator(db, json, catalog, "disabled", Optional.empty(), destinations, usage);
+		assertEquals(HttpStatus.SERVICE_UNAVAILABLE, assertThrows(ResponseStatusException.class,
+				() -> disabled.generate(topic, 42L)).getStatusCode());
+		verifyNoInteractions(usage);
+		verifiedLandmark();
+		doThrow(new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS)).when(usage).reserve(42L);
+		assertEquals(HttpStatus.TOO_MANY_REQUESTS, assertThrows(ResponseStatusException.class,
+				() -> generator.generate(topic, 42L)).getStatusCode());
+		verifyNoInteractions(model);
+	}
+}

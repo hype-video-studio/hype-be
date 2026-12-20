@@ -37,7 +37,7 @@ public class FlowIdeaService {
 		var replacement = upgrade(flow);
 		if (flow.ideas() != null && replacement.isEmpty()) return new FlowIdeas(flow.ideas());
 		if (local.isEmpty()) requireDestination(flow.prompt());
-		var result = replacement.orElseGet(() -> generator.generate(flow.prompt()));
+		var result = replacement.orElseGet(() -> generator.generate(flow.prompt(), ownerId));
 		flows.saveIdeas(id, ownerId, result);
 		return result;
 	}

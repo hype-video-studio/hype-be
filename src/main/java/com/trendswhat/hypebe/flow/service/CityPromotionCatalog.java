@@ -104,6 +104,17 @@ public class CityPromotionCatalog {
 		return local.size() == 1 ? Optional.of(local.getFirst()) : Optional.empty();
 	}
 
+	Optional<String> registeredName(String value) {
+		return db.sql("""
+				SELECT title FROM tourism_places WHERE CHAR_LENGTH(title) BETWEEN 2 AND 160
+				  AND (title = :value OR ((LOCATE('(', title) > 0 OR LOCATE('[', title) > 0)
+				    AND TRIM(REGEXP_REPLACE(title, :annotations, '')) = :value))
+				ORDER BY content_id LIMIT 10
+				""").param("value", value).param("annotations", PARENS.pattern()).query(String.class).list().stream()
+				.flatMap(title -> java.util.stream.Stream.of(title, PARENS.matcher(title).replaceAll("").strip()))
+				.filter(value::equals).findFirst();
+	}
+
 	private List<Landmark> exactTitle(String title, String area) {
 		return db.sql("""
 				SELECT title, address, LEFT(COALESCE(overview, ''), 500) AS overview FROM tourism_places

@@ -21,9 +21,29 @@ public class TravelDestinations {
 
 	record Destination(String name, List<String> stops, List<String> anchors) {}
 	public static final class Required extends RuntimeException {}
+	private static final List<String> ARCHIVE_PLACES = List.of("광화문광장 터널분수", "광화문광장 세종대왕동상", "경복궁 근정전");
 
 	public void require(String prompt) {
 		resolve(prompt).orElseThrow(Required::new);
+	}
+
+	public TravelBrief brief(String prompt) {
+		return TravelBrief.from(resolve(prompt).orElseThrow(Required::new), prompt);
+	}
+
+	// A valid topic can contain commentary. A place sent to a provider must be
+	// an exact registered label, not a sentence containing a valid place.
+	public String place(String text) {
+		if (text == null || text.isBlank() || text.length() > 100 || !TravelBrief.allowed(text)) throw new Required();
+		var value = text.strip();
+		for (var name : ARCHIVE_PLACES) {
+			if (value.equals(name) || value.equals(name.replace(" ", ""))) return value;
+		}
+		for (var entry : gallery.all()) {
+			if (entry.label().equals(value) || entry.title().equals(value)) return value;
+			if ((entry.city() + " " + entry.label()).equals(value)) return entry.city() + " " + entry.label();
+		}
+		return catalog.registeredName(value).orElseThrow(Required::new);
 	}
 
 	// A city alone is enough. In a sentence, require a landmark or a destination-related context
@@ -39,6 +59,7 @@ public class TravelDestinations {
 			+ "하루|아침|오후|저녁|밤|봄|여름|가을|겨울|감성|풍경|주말|광역시|특별시|특별자치도|시|도|군|구|비\\s*오는\\s*날|의|에서|를|을)");
 
 	Optional<Destination> resolve(String prompt) {
+		if (prompt == null || prompt.isBlank() || prompt.length() > 2000 || !TravelBrief.allowed(prompt)) return Optional.empty();
 		var terms = LocalPlaceNames.terms(prompt);
 		var matches = LocalPlaceNames.mentioned(prompt, gallery.all().stream().map(LocalPlaces.Place::label).toList(),
 				name -> gallery.find(name).orElseThrow().city());

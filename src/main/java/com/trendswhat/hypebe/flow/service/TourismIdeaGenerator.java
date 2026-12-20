@@ -16,19 +16,18 @@ import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.openai.responses.HostedTool;
 import org.springframework.ai.openai.responses.OpenAiResponsesChatModel;
 import org.springframework.ai.openai.responses.OpenAiResponsesChatOptions;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.json.JsonMapper;
 
 @Service
 public class TourismIdeaGenerator {
 	private static final Logger log = LoggerFactory.getLogger(TourismIdeaGenerator.class);
 	private static final String IDEA_MODEL = "gpt-6.1-terra";
-	private static final String SEARCH_SCHEMA = """
-			{"type":"object","additionalProperties":false,"required":["region","keywords"],"properties":{
-			  "region":{"type":"string"},"keywords":{"type":"array","items":{"type":"string"},"maxItems":6}}}
-			""";
 	private static final String IDEA_SCHEMA = """
 			{"type":"object","additionalProperties":false,"required":["ideas"],"properties":{
 			  "ideas":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"object","additionalProperties":false,
@@ -44,49 +43,55 @@ public class TourismIdeaGenerator {
 	private final JdbcClient db;
 	private final JsonMapper json;
 	private final CityPromotionCatalog cityPromotions;
+	private final TravelDestinations destinations;
+	private final IdeaUsage usage;
 
+	@Autowired
 	TourismIdeaGenerator(JdbcClient db, JsonMapper json, CityPromotionCatalog cityPromotions, @Value("${OPENAI_API_KEY:disabled}") String key,
-			Optional<LocalIdeaPlanner> local) {
+			Optional<LocalIdeaPlanner> local, TravelDestinations destinations, IdeaUsage usage) {
+		this(db, json, cityPromotions, local, destinations, usage,
+				local.isPresent() || key.isBlank() || key.equals("disabled") ? null
+				: OpenAiResponsesChatModel.builder().options(OpenAiResponsesChatOptions.builder()
+						.apiKey(key).model(IDEA_MODEL)
+						.timeout(Duration.ofSeconds(90)).maxRetries(0).build()).build());
+	}
+
+	TourismIdeaGenerator(JdbcClient db, JsonMapper json, CityPromotionCatalog cityPromotions, Optional<LocalIdeaPlanner> local,
+			TravelDestinations destinations, IdeaUsage usage, OpenAiResponsesChatModel model) {
+		this.usage = usage;
+		this.destinations = destinations;
 		this.db = db;
 		this.json = json;
 		this.cityPromotions = cityPromotions;
 		this.local = local;
-		this.model = local.isPresent() ? null : OpenAiResponsesChatModel.builder().options(OpenAiResponsesChatOptions.builder()
-				.apiKey(key).model(IDEA_MODEL)
-				.timeout(Duration.ofSeconds(90)).maxRetries(0).build()).build();
+		this.model = model;
 	}
 
 	record Search(String region, List<String> keywords) {}
 
-	public FlowIdeas generate(String prompt) {
+	public FlowIdeas generate(String prompt, long owner) {
 		if (local.isPresent()) return local.get().plan(prompt);
+		var brief = destinations.brief(prompt);
 		long started = System.nanoTime();
 		var cityIdeas = cityPromotions.ideasFor(prompt);
 		if (cityIdeas.isPresent()) {
 			log.info("Tourism ideas from verified DB routes in {} ms", elapsedMillis(started));
 			return cityIdeas.get();
 		}
+		if (model == null) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
 		var hint = cityPromotions.searchHint(prompt);
 		var landmark = cityPromotions.exactLandmark(prompt, hint);
-		var search = landmark.map(place -> new Search("", List.of(place.title())))
-				.or(() -> hint.map(value -> new Search(value.area(), value.keywords())))
-				.orElseGet(() -> json.readValue(call("""
-				# Tourism database search
-				Extract Korean search terms from the user's travel request. Return JSON matching the supplied schema.
-
-				## Fields
-				- `region`: One explicitly requested Korean region, or an empty string if ambiguous or multiple.
-				- `keywords`: Up to six Korean nouns for named places, festivals, activities, seasons or interests.
-				  For example, a trip with children may suggest 어린이, 가족 or 체험. Use an empty array if none apply.
-				""", prompt,
-				requestOptions(SEARCH_SCHEMA).build()), Search.class));
+		// Database names and a vocabulary of travel themes replace the free-text
+		// keyword extraction request. No provider receives the submitted paragraph.
+		var search = new Search(hint.map(CityPromotionCatalog.SearchHint::area).orElse(brief.area()),
+				java.util.stream.Stream.concat(brief.landmarks().stream(), brief.themes().stream()).distinct().limit(6).toList());
 
 		var places = landmark.map(place -> List.<Map<String, Object>>of(Map.of("title", place.title(),
 				"address", place.address(), "overview", place.overview())))
 				.orElseGet(() -> evidence(search, hint));
 		boolean liveSearch = landmark.isEmpty()
 				&& (CityPromotionCatalog.needsFreshSources(prompt) || !hasEnoughEvidence(prompt, search, places));
-		var context = Map.of("todayKst", LocalDate.now(ZoneId.of("Asia/Seoul")).toString(), "request", prompt,
+		var context = Map.of("todayKst", LocalDate.now(ZoneId.of("Asia/Seoul")).toString(), "request", brief,
 				"tourismCandidates", liveSearch ? places.stream().limit(4).toList() : places,
 				"confirmedLandmark", landmark.map(CityPromotionCatalog.Landmark::title).orElse(""));
 		var options = requestOptions(IDEA_SCHEMA);
@@ -95,9 +100,10 @@ public class TourismIdeaGenerator {
 					.hostedTools(new HostedTool.WebSearch("low", List.of("go.kr", "visitkorea.or.kr")))
 					.toolChoice("required").maxToolCalls(1);
 		}
+		usage.reserve(owner);
 		String result = call("""
 				# Goal
-				Pitch three distinct, real tourism subjects for Korean promotional videos relevant to the user's request.
+				Pitch three distinct, real tourism subjects for Korean promotional videos from the verified area, landmarks and themes in request.
 				Use the supplied todayKst as the reference date and honor any travel period specified in request.
 
 				## Research
@@ -130,8 +136,7 @@ public class TourismIdeaGenerator {
 		if (cards.ideas().stream().anyMatch(idea -> idea.topic() == null || idea.topic().isBlank() || idea.lyrics() == null)) {
 			throw new IllegalArgumentException("Generated cards must include a topic and lyrics");
 		}
-		log.info("Tourism ideas in {} ms (AI keyword extraction: {}, web search: {})",
-				elapsedMillis(started), landmark.isEmpty() && hint.isEmpty(), liveSearch);
+		log.info("Tourism ideas in {} ms (web search: {})", elapsedMillis(started), liveSearch);
 		return landmark.map(place -> new FlowIdeas(cards.ideas().stream().map(idea -> new FlowIdeas.Idea(
 				idea.kind(), idea.topic(), idea.title(), idea.hook(), idea.lyrics(), List.of(place.title()))).toList())).orElse(cards);
 	}
