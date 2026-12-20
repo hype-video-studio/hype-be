@@ -78,6 +78,21 @@ class StudioRepository {
 		return owner.isPresent() && reserveDailyRequest(owner.get());
 	}
 
+	/** Authorize exactly the still-editable revision before an explicit, uncached alternative. */
+	@Transactional
+	boolean reservePhotoChoice(Studio.Job job, long owner) {
+		var current = db.sql("""
+				SELECT f.user_id FROM flow f JOIN flow_studio s ON f.id = s.flow_id
+				WHERE s.flow_id = :id AND f.user_id = :owner AND f.deleted_at IS NULL
+				  AND s.script_provider IN ('local', 'local-openai') AND s.render_id IS NULL
+				  AND s.status = :status AND s.script = CAST(:previous AS JSON) AND s.assets <=> CAST(:assets AS JSON)
+				FOR UPDATE
+				""").param("id", job.id().toString()).param("owner", owner).param("status", job.status().name())
+				.param("previous", job.savedScript()).param("assets", job.savedAssets()).query(Long.class).optional();
+		if (current.isEmpty()) throw new ResponseStatusException(HttpStatus.CONFLICT);
+		return reserveDailyRequest(owner);
+	}
+
 	private boolean reserveDailyRequest(long owner) {
 		db.sql("""
 				INSERT INTO studio_script_usage (owner_id, usage_day) VALUES (:owner, UTC_DATE())
@@ -224,6 +239,8 @@ class StudioRepository {
     }
 
     private boolean saveScript(Studio.Job job, long owner, Studio.Script script, Studio.Status next) {
+		String phase = next == Studio.Status.SCRIPT_PENDING && job.localPipeline() ? "PHOTO_LOOKUP"
+				: job.pendingImageDecision(script) ? job.errorCode() : null;
 		return db.sql("""
 				UPDATE flow_studio s JOIN flow f ON s.flow_id = f.id
 				SET s.script = :script, s.previous_photo = NULL, s.status = :next, s.assets = NULL, s.error_code = :phase,
@@ -232,7 +249,7 @@ class StudioRepository {
 				  AND s.script = CAST(:previous AS JSON) AND s.assets <=> CAST(:assets AS JSON)
 				""").param("script", json.writeValueAsString(script)).param("previous", job.savedScript())
 				.param("assets", job.savedAssets()).param("next", next.name())
-				.param("phase", next == Studio.Status.SCRIPT_PENDING && job.localPipeline() ? "PHOTO_LOOKUP" : null)
+				.param("phase", phase)
 				.param("id", job.id().toString()).param("owner", owner).param("status", job.status().name()).update() == 1;
 	}
 

@@ -29,6 +29,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.core.oidc.user.OidcUser;
+import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -148,10 +149,18 @@ class StudioController {
 					? saved.photo() : null;
 			var lyric = job.selection().audioMode() == Studio.AudioMode.VOCAL ? optionalText(change.lyric()) : null;
 			boolean connected = index > 0 && Objects.requireNonNullElse(change.continuePrevious(), saved.continuePrevious());
-			if (connected && !saved.continuePrevious() && place.equals(cuts.getLast().place())) photo = null;
-			cuts.add(new Studio.Cut(change.title().strip(), place, change.scene().strip(), change.motion().strip(),
+			var cut = new Studio.Cut(change.title().strip(), place, change.scene().strip(), change.motion().strip(),
 					lyric, photo, saved.startSecond(), saved.endSecond(), connected,
-					place.equals(saved.place()) ? saved.placeEnglish() : null));
+					place.equals(saved.place()) ? saved.placeEnglish() : null);
+			if (connected && !saved.continuePrevious() && cut.continuesMotionFrom(cuts.getLast()))
+				cut = cut.withPhoto(null);
+			// Relight a newly directed scene, without changing a user's photo or charging on a simple retitle.
+			if (local != null && local.lookupEnabled() && photo != null && !photo.pinned()
+					&& (!saved.scene().equals(cut.scene()) || !saved.motion().equals(cut.motion()))
+					&& ShotLight.forCut(cut).specified() && ShotLight.forCut(cut) != ShotLight.forCut(saved)) {
+				cut = cut.withPhoto(null);
+			}
+			cuts.add(cut);
 		}
 		var musicStyle = job.selection().audioMode() == Studio.AudioMode.SILENT ? null : optionalText(edit.musicStyle());
 		var updated = new Studio.Script(edit.title().strip(), musicStyle, cuts, job.script().destination());
@@ -159,7 +168,7 @@ class StudioController {
 		else if (job.selection().audioMode() == Studio.AudioMode.INSTRUMENTAL && !LocalMusic.supports(musicStyle))
 			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
 		var script = local == null ? references.resolve(id, updated) : local.resolve(id, updated);
-		boolean pendingPhotos = needsPhotoWork(job.script(), script);
+		boolean pendingPhotos = needsPhotoWork(job, script);
 		boolean saved = pendingPhotos ? jobs.updateScriptAndPrepare(job, owner, script) : jobs.updateScript(job, owner, script);
 		if (!saved) throw new ResponseStatusException(HttpStatus.CONFLICT);
 		return studioView(load(id, owner));
@@ -181,7 +190,7 @@ class StudioController {
 		}
 		if (script.equals(job.script())) return studioView(job);
 		if (local != null) script = local.resolve(id, script);
-		boolean pendingPhotos = needsPhotoWork(job.script(), script);
+		boolean pendingPhotos = needsPhotoWork(job, script);
 		boolean saved = pendingPhotos ? jobs.updateScriptAndPrepare(job, owner, script) : jobs.updateScript(job, owner, script);
 		if (!saved) throw new ResponseStatusException(HttpStatus.CONFLICT);
 		return studioView(load(id, owner));
@@ -436,31 +445,93 @@ class StudioController {
 		return file(path, MediaType.IMAGE_JPEG);
 	}
 
+	record PhotoMenu(List<StudioReferences.Choice> choices, String csrf, String timeOfDay,
+			String alternativeId, boolean generationAvailable) {}
+
+	@GetMapping(value = "/photos/{index}/choices", params = "quick=true")
+	ResponseEntity<PhotoMenu> savedPhotoChoices(@PathVariable UUID id, @PathVariable int index,
+			@AuthenticationPrincipal OidcUser user, CsrfToken csrf) {
+		var job = editablePhoto(id, user, index);
+		var generated = local == null ? null : references.generatedChoice(job, index);
+		var choices = photoChoices(job, index, true, generated);
+		var light = ShotLight.forCut(job.script().cuts().get(index));
+		boolean enabled = local != null && local.lookupEnabled() && job.localPipeline()
+				&& references.imageGenerationAvailable();
+		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new PhotoMenu(
+				choices, csrf.getToken(), light.label(), generated == null ? null : generated.id(), enabled));
+	}
+
 	@GetMapping("/photos/{index}/choices")
 	List<StudioReferences.Choice> photoChoices(@PathVariable UUID id, @PathVariable int index,
 			@AuthenticationPrincipal OidcUser user) {
 		var job = editablePhoto(id, user, index);
-		if (local == null) destinations.require(job.prompt());
+		var generated = local == null ? null : references.generatedChoice(job, index);
+		return photoChoices(job, index, false, generated);
+	}
+
+	private List<StudioReferences.Choice> photoChoices(Studio.Job job, int index, boolean quick,
+			StudioReferences.Choice generated) {
+		var cut = job.script().cuts().get(index);
+		var light = ShotLight.forCut(cut);
+		var options = new java.util.LinkedHashMap<String, StudioReferences.Choice>();
 		try {
-			if (local == null) return references.choices(job, index);
-			var saved = local.choices(job, index);
-			if (!local.lookupEnabled()) return saved;
-			try {
-				destinations.require(job.prompt());
-				destinations.place(job.script().cuts().get(index).place());
-			} catch (TravelDestinations.Required unregistered) {
-				return saved;
+			if (local != null) {
+				if (generated != null) options.put(generated.id(), generated);
+				for (var item : local.choices(job, index)) {
+					if (!item.photo().titleCard()) options.putIfAbsent(item.id(), item.forLight(light));
+				}
+				if (!local.lookupEnabled()) return List.copyOf(options.values());
+				if (!quick) {
+					try {
+						destinations.require(job.prompt());
+						destinations.place(cut.place());
+					} catch (TravelDestinations.Required unregistered) {
+						return List.copyOf(options.values());
+					}
+				}
+			} else destinations.require(job.prompt());
+			// Both GETs are read-only with respect to the project and never submit billable work.
+			var candidates = quick ? references.cachedChoices(job, index) : references.choices(job, index);
+			for (var item : candidates) {
+				if (!item.photo().titleCard()) options.putIfAbsent(item.id(), item.forLight(light));
 			}
-			// An explicit search only reads licensed sources. Never generate another paid image here.
-			var options = new java.util.LinkedHashMap<String, StudioReferences.Choice>();
-			for (var item : saved) {
-				if (!item.photo().url().startsWith("urn:hype:card:")) options.put(item.id(), item);
-			}
-			for (var item : references.choices(job, index)) options.putIfAbsent(item.id(), item);
-			for (var item : saved) options.putIfAbsent(item.id(), item);
 			return List.copyOf(options.values());
 		} catch (IOException ex) {
 			throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+		}
+	}
+
+	private final java.util.Set<String> generatingPhotos = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+	@PostMapping(value = "/photos/{index}/generate", consumes = MediaType.APPLICATION_JSON_VALUE)
+	StudioReferences.Choice generatePhoto(@PathVariable UUID id, @PathVariable int index,
+			@AuthenticationPrincipal OidcUser user, @Valid @RequestBody PhotoChoiceRequest request) {
+		var job = editablePhoto(id, user, index);
+		if (!job.scriptRevision().equals(request.revision())) throw new ResponseStatusException(HttpStatus.CONFLICT);
+		if (local == null || !local.lookupEnabled() || !job.localPipeline())
+			throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+		var cut = job.script().cuts().get(index);
+		// No place, model, prompt, endpoint or arbitrary reference may be specified by the requester.
+		destinations.require(job.prompt());
+		destinations.place(cut.place());
+		if (job.script().cuts().size() > Studio.MAX_CUTS || !TravelBrief.allowed(cut.scene())
+				|| !TravelBrief.allowed(cut.motion()) || !TravelBrief.allowed(cut.title()))
+			throw new ProviderMedia.Unsupported();
+		var active = id + "/" + index;
+		if (!generatingPhotos.add(active)) throw new ResponseStatusException(HttpStatus.CONFLICT);
+		try {
+			var cached = references.generatedChoice(job, index);
+			if (cached != null) return cached;
+			if (!references.imageGenerationAvailable()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+			if (!jobs.reservePhotoChoice(job, users.idForSubject(user.getSubject())))
+				throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
+			var result = references.createChoice(job, index);
+			if (result == null) throw new ResponseStatusException(HttpStatus.BAD_GATEWAY);
+			var current = editablePhoto(id, user, index);
+			if (!request.revision().equals(current.scriptRevision())) throw new ResponseStatusException(HttpStatus.CONFLICT);
+			return result;
+		} finally {
+			generatingPhotos.remove(active);
 		}
 	}
 
@@ -480,6 +551,7 @@ class StudioController {
 		if ("previous".equals(choiceId)) {
 			var previous = jobs.previousPhoto(job, index)
 					.orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT));
+			if (previous.titleCard()) throw new ResponseStatusException(HttpStatus.CONFLICT);
 			var hash = files.photoFingerprint(id, index, previous);
 			if (hash == null || (previous.contentHash() != null && !hash.equals(previous.contentHash()))) {
 				throw new ResponseStatusException(HttpStatus.CONFLICT);
@@ -490,7 +562,7 @@ class StudioController {
 		if (!choice.photo().contentHash().equals(files.photoFingerprint(id, index, choice.photo()))) {
 			throw new ResponseStatusException(HttpStatus.CONFLICT);
 		}
-		return replacePhoto(job, users.idForSubject(user.getSubject()), index, choice.photo());
+		return replacePhoto(job, users.idForSubject(user.getSubject()), index, choice.photo().picked());
 	}
 
 	@PutMapping(value = "/photos/{index}/upload", consumes = {MediaType.IMAGE_JPEG_VALUE, MediaType.IMAGE_PNG_VALUE,
@@ -513,7 +585,10 @@ class StudioController {
 
 	// Retitling a cut, uploading a different image or moving an existing gap should not
 	// silently submit another paid request for a previously unsuccessful place.
-	private boolean needsPhotoWork(Studio.Script previous, Studio.Script updated) {
+	private boolean needsPhotoWork(Studio.Job job, Studio.Script updated) {
+		// A different edit must not replay a paid request whose outcome is unknown.
+		if (job.pendingImageDecision(updated)) return false;
+		var previous = job.script();
 		var gaps = new ArrayList<String>();
 		if (local != null) {
 			for (var cut : previous.cuts()) if (cut.photo() == null) gaps.add(cut.place());
@@ -582,7 +657,7 @@ class StudioController {
 		cuts.set(index, cuts.get(index).withPhoto(photo));
 		var script = job.script().withCuts(List.copyOf(cuts)).clearDisconnectedPhotoReuse();
 		if (local != null) script = local.resolve(job.id(), script);
-		boolean pendingPhotos = needsPhotoWork(job.script(), script);
+		boolean pendingPhotos = needsPhotoWork(job, script);
 		boolean saved = jobs.replacePhoto(job, owner, script, index, pendingPhotos);
 		if (!saved) throw new ResponseStatusException(HttpStatus.CONFLICT);
 		return studioView(load(job.id(), owner));
@@ -598,11 +673,13 @@ class StudioController {
 	private StudioReferences.Choice findChoice(Studio.Job job, int index, String choiceId) {
 		if (local == null) destinations.require(job.prompt());
 		try {
+			var generated = local == null ? null : references.generatedChoice(job, index);
+			if (generated != null && generated.id().equals(choiceId)) return generated;
 			var choice = local == null || local.lookupEnabled() ? references.choice(job, index, choiceId) : null;
 			if (choice == null && local != null) {
 				choice = local.choices(job, index).stream().filter(c -> c.id().equals(choiceId)).findFirst().orElse(null);
 			}
-			if (choice == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+			if (choice == null || choice.photo().titleCard()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 			return choice;
 		} catch (IOException ex) {
 			throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
