@@ -45,6 +45,19 @@ class TripodTests(unittest.TestCase):
         abrupt = np.roll(frame, 21, axis=1)
         self.assertIsNone(camera.path_for(gray, [frame, frame, abrupt, abrupt, frame]))
 
+    def test_smoothing_the_static_mask_does_not_leave_the_original_silhouette(self):
+        # A narrow limb against a textured background, visible only in the first sample.
+        clear = self.backdrop() // 3 + 140
+        poses = np.repeat(np.eye(3)[None, :2], 4, axis=0)
+        for width in (3, 48):
+            with self.subTest(width=width):
+                photo = clear.copy()
+                person = np.s_[260:500, 222:222 + width]
+                photo[person] = 20
+                mask = camera.detail_mask(photo, [photo, clear, clear, clear], poses)
+                self.assertLess(mask[person].max(), .01)
+                self.assertGreater(mask[:180].mean(), .75)
+
     def test_still_detail_is_locked_but_a_crossing_subject_remains_visible(self):
         ref = self.backdrop()
         samples = []

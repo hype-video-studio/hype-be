@@ -48,6 +48,15 @@ class StationaryDetail(unittest.TestCase):
             self.assertLess(after, before * .6)
             self.assertLessEqual(cv2.absdiff(out, original)[311:461, 93:362].max(), 1)
 
+    def test_revealed_background_has_no_outline_of_the_departing_subject(self):
+        original = self.source.copy()
+        body = np.s_[250:590, 180:235]
+        original[body] = 8
+        frames = [original, self.source, self.source, self.source]
+        _, render = wan.reference_detail(Image.fromarray(original), frames)
+        clear = render(3, self.source)
+        self.assertLessEqual(cv2.absdiff(clear, self.source)[body].max(), 1)
+
     def test_untracked_images_and_hard_cuts_keep_generated_frames(self):
         still = self.first
         blank = np.full_like(still, 164)

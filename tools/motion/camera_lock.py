@@ -122,7 +122,10 @@ def detail_mask(photo, samples, path):
     stable *= 1. - soft(13., 33., error / (1. + contrast * .007))
     structure = soft(5., 20., blur(contrast, 7.))
     safe = cv.erode(stable, np.ones((3, 3), "uint8"))
-    return blur(safe * structure, 2.8)
+    # A wide feather hides seams, but it can also paint the outline of a
+    # departing subject back over the revealed background. Require local
+    # agreement with the plate even on the feathered edge.
+    return blur(safe * structure, 2.8) * soft(.25, .70, blur(safe, 1.1))
 
 
 class LockedCamera:

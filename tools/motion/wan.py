@@ -295,7 +295,10 @@ def stationary_detail(cv, picture, samples):
     score = confidence(variation / (1. + contrast * .009), 6., 24.)
     score *= confidence(error / (1. + contrast * .005), 14., 38.)
     # A single shared mask avoids toggling the original texture on and off.
-    confidence_map = blur(cv.erode(score, np.ones((3, 3), "uint8")), 2.1)
+    safe = cv.erode(score, np.ones((3, 3), "uint8"))
+    # Limit feathering to the stationary side of a moving edge. Otherwise
+    # the first frame's silhouette can be baked into every generated frame.
+    confidence_map = blur(safe, 2.1) * confidence(1. - blur(safe, 1.1), .30, .75)
     if np.count_nonzero((confidence_map > .5) & (edge > 14)) < .008 * w * h:
         return None
     alpha = cv.resize(confidence_map * .79, size)
