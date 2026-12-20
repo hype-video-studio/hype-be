@@ -11,20 +11,26 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import com.trendswhat.hypebe.flow.service.TravelDestinations;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.util.HtmlUtils;
 import org.springframework.web.util.UriComponentsBuilder;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 @Component
 class PlacePhotos {
+	private static final Pattern ANNOTATIONS = Pattern.compile("\\s*(?:\\[[^\\]]*\\]|\\([^)]*\\))");
 	private static final String TOUR_LICENSE = "https://www.kogl.or.kr/info/licenseType1.do";
 	private static final Set<String> TOUR_HOSTS = Set.of("tong.visitkorea.or.kr");
 	private static final Set<String> WIKI_HOSTS = Set.of("upload.wikimedia.org", "thumb.wikimedia.org");
@@ -46,23 +52,45 @@ class PlacePhotos {
 	private final TravelDestinations destinations;
 	private final String tourKey;
 	private final ObjectMapper json;
-	private final org.springframework.web.client.RestClient web = StudioHttp.client(Duration.ofSeconds(7))
-			.defaultHeader("User-Agent", "HypeStudio/1.0 (contact@trendswhat.com)").build();
+	private final RestClient web;
 
+	@Autowired
 	PlacePhotos(JdbcClient db, ObjectMapper json, TravelDestinations destinations, @Value("${DATA_GO_KR_SERVICE_KEY:}") String tourKey) {
+		this(db, json, destinations, tourKey, StudioHttp.client(Duration.ofSeconds(7))
+				.defaultHeader("User-Agent", "HypeStudio/1.0 (contact@trendswhat.com)").build());
+	}
+
+	PlacePhotos(JdbcClient db, ObjectMapper json, TravelDestinations destinations, String tourKey, RestClient web) {
 		this.destinations = destinations;
 		this.db = db;
 		this.json = json;
 		this.tourKey = URLDecoder.decode(tourKey, StandardCharsets.UTF_8);
+		this.web = web;
 	}
 
 	Stream<Studio.Photo> candidates(String label) {
 		var archive = PUBLIC_ARCHIVE.get(normalized(label));
 		if (archive != null) return archive.stream();
-		var place = destinations.place(label);
-		var local = snapshot(place);
-		return Stream.<Supplier<List<Studio.Photo>>>of(() -> local, () -> tourApi(place),
-				() -> commons(place)).flatMap(source -> source.get().stream()).distinct();
+		return realPhotos(destinations.place(label), () -> {});
+	}
+
+	/** Called with a destination already verified by the workflow. Sources run as their results are needed. */
+	Stream<Studio.Photo> realPhotos(String verifiedName, Runnable markFailure) {
+		var archive = PUBLIC_ARCHIVE.getOrDefault(normalized(verifiedName), List.of());
+		return Stream.<Supplier<List<Studio.Photo>>>of(() -> archive,
+				() -> snapshotOrReport(verifiedName, markFailure),
+				() -> tourApi(verifiedName, markFailure),
+				() -> commons(verifiedName, markFailure))
+				.flatMap(source -> source.get().stream()).distinct();
+	}
+
+	private List<Studio.Photo> snapshotOrReport(String name, Runnable markFailure) {
+		try {
+			return snapshot(name);
+		} catch (DataAccessException | JacksonException unavailable) {
+			markFailure.run();
+			return List.of();
+		}
 	}
 
 	private static Studio.Photo openArchivePhoto(String image, String source, String credit) {
@@ -70,27 +98,47 @@ class PlacePhotos {
 	}
 
 	List<Studio.Photo> snapshot(String place) {
-		var matches = snapshotMatches(normalized(place), "");
-		var exact = matches.size() == 1 ? matches.getFirst() : List.<Studio.Photo>of();
-		var parts = place.strip().split("\\s+", 2);
-		if (parts.length == 2 && parts[0].matches("[가-힣]{2,12}")) {
-			var region = "(^|[[:space:]])" + parts[0]
-					+ "(특별자치시|특별자치도|특별시|광역시|시|군|구|도)?([[:space:]]|$)";
-			var regional = snapshotMatches(normalized(parts[1]), region);
-			if (regional.size() == 1) {
-				return regional.getFirst();
-			}
+		var matches = snapshotMatches(normalized(place), "", false);
+		if (!matches.isEmpty()) return unique(matches);
+		var regional = RegionalName.from(place);
+		if (regional != null) {
+			matches = snapshotMatches(normalized(regional.name()), regional.addressPattern(), false);
+			if (!matches.isEmpty()) return unique(matches);
+			matches = snapshotMatches(normalized(baseName(regional.name())), regional.addressPattern(), true);
+			if (!matches.isEmpty()) return unique(matches);
 		}
-		return exact;
+		return unique(snapshotMatches(normalized(baseName(place)), "", true));
 	}
 
-	private List<List<Studio.Photo>> snapshotMatches(String name, String region) {
+	private static List<Studio.Photo> unique(List<List<Studio.Photo>> matches) {
+		return matches.size() == 1 ? matches.getFirst() : List.of();
+	}
+
+	private List<List<Studio.Photo>> snapshotMatches(String name, String region, boolean ignoreAnnotations) {
 		return db.sql("""
 				SELECT content_id, image_url, image_license, images FROM tourism_places
-				WHERE REPLACE(title, ' ', '') = :name
+				WHERE REPLACE(CASE WHEN :ignoreAnnotations THEN REGEXP_REPLACE(title, :annotations, '') ELSE title END,
+					' ', '') = :name
 					AND (:region = '' OR REGEXP_LIKE(COALESCE(address, ''), :region))
 				ORDER BY content_id LIMIT 2
-				""").param("name", name).param("region", region).query(this::tourRow).list();
+				""").param("name", name).param("region", region).param("ignoreAnnotations", ignoreAnnotations)
+				.param("annotations", ANNOTATIONS.pattern()).query(this::tourRow).list();
+	}
+
+	private static String baseName(String place) {
+		return ANNOTATIONS.matcher(place).replaceAll("").strip();
+	}
+
+	private record RegionalName(String area, String name) {
+		static RegionalName from(String label) {
+			var parts = label.strip().split("\\s+", 2);
+			return parts.length == 2 && parts[0].matches("[가-힣]{2,12}") ? new RegionalName(parts[0], parts[1]) : null;
+		}
+
+		String addressPattern() {
+			return "(^|\\s)" + area
+					+ "(통합특별시|특별자치시|특별자치도|특별시|광역시|시|군|구|도)?(\\s|$)";
+		}
 	}
 
 	private List<Studio.Photo> tourRow(java.sql.ResultSet row, int index) throws java.sql.SQLException {
@@ -102,37 +150,63 @@ class PlacePhotos {
 		return photos;
 	}
 
-	private List<Studio.Photo> tourApi(String place) {
+	private List<Studio.Photo> tourApi(String place, Runnable markFailure) {
 		if (tourKey.isBlank()) return List.of();
+		var photos = new ArrayList<Studio.Photo>();
 		try {
-			var results = new ArrayList<JsonNode>();
-			for (var item : tourItems("searchKeyword2", "keyword", place)) {
-				if (normalized(item.path("title").asText("")).equals(normalized(place))) results.add(item);
+			var regional = RegionalName.from(place);
+			var results = matchingTourItems(place, place, null);
+			if (results.isEmpty() && regional != null) {
+				results = matchingTourItems(baseName(regional.name()), regional.name(), regional);
 			}
-			if (results.size() != 1) return List.of();
+			if (results.isEmpty() && !baseName(place).equals(place)) {
+				results = matchingTourItems(baseName(place), place, null);
+			}
+			if (results.size() != 1) return photos;
 			var match = results.getFirst();
 			long id = match.path("contentid").asLong(0);
-			if (id <= 0) return List.of();
-			var photos = new ArrayList<Studio.Photo>();
+			if (id <= 0) throw new RestClientException("Invalid TourAPI place id");
 			if ("Type1".equals(match.path("cpyrhtDivCd").asText(""))) {
 				tourPhoto(match.path("firstimage").asText(""), id).ifPresent(photos::add);
 			}
 			photos.addAll(tourDetails(tourItems("detailImage2", "contentId", Long.toString(id)), id));
-			return photos;
-		} catch (RestClientException ignored) {
-			return List.of();
+		} catch (RestClientException unavailable) {
+			markFailure.run();
 		}
+		return photos;
+	}
+
+	private List<JsonNode> matchingTourItems(String keyword, String name, RegionalName regional) {
+		var exact = new ArrayList<JsonNode>();
+		var aliases = new ArrayList<JsonNode>();
+		var address = regional == null ? null : Pattern.compile(regional.addressPattern());
+		for (var item : tourItems("searchKeyword2", "keyword", keyword)) {
+			if (address != null && !address.matcher(item.path("addr1").asText("")).find()) continue;
+			var title = item.path("title").asText("");
+			if (normalized(title).equals(normalized(name))) exact.add(item);
+			else if (normalized(baseName(title)).equals(normalized(baseName(name)))) aliases.add(item);
+		}
+		return exact.isEmpty() ? aliases : exact;
 	}
 
 	private JsonNode tourItems(String operation, String parameter, String value) {
 		var uri = UriComponentsBuilder.fromUriString("https://apis.data.go.kr/B551011/KorService2/" + operation)
 				.queryParam("serviceKey", "{key}").queryParam(parameter, "{value}")
 				.queryParam("MobileOS", "ETC").queryParam("MobileApp", "Hype")
-				.queryParam("_type", "json").queryParam("numOfRows", 20);
+				.queryParam("_type", "json").queryParam("numOfRows", 100);
 		if (operation.equals("detailImage2")) uri.queryParam("imageYN", "Y").queryParam("subImageYN", "Y");
 		var response = web.get().uri(uri.encode().buildAndExpand(tourKey, value).toUri()).retrieve().body(JsonNode.class);
 		if (response == null) throw new RestClientException("Empty TourAPI response");
-		return response.path("response").path("body").path("items").path("item");
+		var envelope = response.path("response");
+		var code = envelope.path("header").path("resultCode").asText("");
+		if (!Set.of("0", "00", "0000").contains(code)) throw new RestClientException("TourAPI reported an error");
+		var body = envelope.path("body");
+		var items = body.path("items").path("item");
+		var total = body.path("totalCount").asInt(-1);
+		if (total == 0) return items;
+		if (!items.isArray() || total < 0 || (operation.equals("searchKeyword2") && items.size() < total))
+			throw new RestClientException("Incomplete TourAPI results");
+		return items;
 	}
 
 	private static List<Studio.Photo> tourDetails(JsonNode results, long id) {
@@ -145,14 +219,17 @@ class PlacePhotos {
 		return photos;
 	}
 
-	private List<Studio.Photo> commons(String place) {
+	private List<Studio.Photo> commons(String place, Runnable markFailure) {
 		var photos = new ArrayList<Studio.Photo>();
 		String searchName = place;
 		var names = new LinkedHashSet<String>();
 		names.add(normalized(place));
 		String category = "";
 		try {
-			var page = wikipediaPage(place.matches(".*[가-힣].*") ? "ko.wikipedia.org" : "en.wikipedia.org", place);
+			var host = place.matches(".*[가-힣].*") ? "ko.wikipedia.org" : "en.wikipedia.org";
+			var page = wikipediaPage(host, place);
+			if (page.isMissingNode() && !baseName(place).equals(place))
+				page = wikipediaPage(host, baseName(place));
 			searchName = page.path("langlinks").path(0).path("title").asText(place);
 			names.add(normalized(searchName));
 			names.add(normalized(page.path("title").asText("")));
@@ -166,7 +243,7 @@ class PlacePhotos {
 					var commonsTitle = entity.path("sitelinks").path("commonswiki").path("title").asText("");
 					if (!commonsTitle.isBlank()) category = commonsTitle.startsWith("Category:")
 							? commonsTitle : "Category:" + commonsTitle;
-				} catch (RestClientException ignored) { }
+				} catch (RestClientException unavailable) { markFailure.run(); }
 			}
 			var file = page.path("pageimage").asText("");
 			if (!file.isBlank()) {
@@ -174,10 +251,15 @@ class PlacePhotos {
 						.encode().buildAndExpand("File:" + file).toUri();
 				licensedCommonsPhoto(fetch(uri)).ifPresent(photos::add);
 			}
-		} catch (RestClientException ignored) { }
+		} catch (RestClientException unavailable) { markFailure.run(); }
 		try {
-			photos.addAll(searchCommons(searchName, names, category));
-		} catch (RestClientException ignored) { }
+			photos.addAll(searchCommons(searchName, names, category, ""));
+			var regional = RegionalName.from(place);
+			if (photos.isEmpty() && regional != null) {
+				var name = baseName(regional.name());
+				photos.addAll(searchCommons(name, Set.of(normalized(name)), "", regional.area()));
+			}
+		} catch (RestClientException unavailable) { markFailure.run(); }
 		return photos;
 	}
 
@@ -187,23 +269,23 @@ class PlacePhotos {
 				.queryParam("ids", item).queryParam("props", "aliases|sitelinks")
 				.queryParam("languages", "en|ko").queryParam("sitefilter", "commonswiki")
 				.encode().build().toUri();
-		var data = web.get().uri(uri).retrieve().body(JsonNode.class);
-		if (data == null) throw new RestClientException("Empty Wikidata response");
-		return data.path("entities").path(item);
+		var entity = mediaWiki(uri).path("entities").path(item);
+		if (entity.isMissingNode()) throw new RestClientException("Invalid Wikidata response");
+		return entity;
 	}
 
-	private List<Studio.Photo> searchCommons(String place, Set<String> names, String category) {
+	private List<Studio.Photo> searchCommons(String place, Set<String> names, String category, String locality) {
 		if (normalized(place).length() < 3) return List.of();
 		var query = commonsQuery()
 				.queryParam("generator", "search").queryParam("gsrsearch", "{query}")
 				.queryParam("gsrnamespace", 6).queryParam("gsrlimit", 30);
 		if (!category.isBlank()) query.replaceQueryParam("prop", "imageinfo|categories")
 				.queryParam("clcategories", "{category}").queryParam("cllimit", "max");
-		var uri = query.encode().buildAndExpand(java.util.Map.of("query", "\"" + place.replace("\"", "") + "\"",
-				"category", category)).toUri();
-		var data = web.get().uri(uri).retrieve().body(JsonNode.class);
+		var terms = "\"" + place.replace("\"", "") + "\"";
+		if (!locality.isBlank()) terms += " \"" + locality + "\"";
+		var uri = query.encode().buildAndExpand(Map.of("query", terms, "category", category)).toUri();
+		var data = mediaWiki(uri);
 		var photos = new ArrayList<Studio.Photo>();
-		if (data == null) return photos;
 		for (var file : data.path("query").path("pages")) {
 			var info = file.path("imageinfo").path(0);
 			var name = normalized(file.path("title").asText("").replaceFirst("^File:", "").replace('_', ' '));
@@ -211,6 +293,7 @@ class PlacePhotos {
 			boolean named = names.stream().filter(alias -> alias.length() >= 3).anyMatch(name::contains);
 			boolean described = names.stream().filter(alias -> alias.length() >= 3).anyMatch(description::contains);
 			boolean exactCategory = !category.isBlank() && file.path("categories").size() > 0;
+			if (!locality.isBlank() && !description.contains(normalized(locality))) continue;
 			if (!described || (!named && !exactCategory)) continue;
 			licensedCommonsPhoto(file).ifPresent(photos::add);
 		}
@@ -252,13 +335,24 @@ class PlacePhotos {
 				.queryParam("pilicense", "free").queryParam("titles", "{title}")
 				.encode().buildAndExpand(place).toUri();
 		var page = fetch(uri);
-		return page.path("pageprops").has("disambiguation") ? tools.jackson.databind.node.MissingNode.getInstance() : page;
+		if (page.has("missing") || page.path("pageprops").has("disambiguation")
+				|| !normalized(place).equals(normalized(page.path("title").asText(""))))
+			return tools.jackson.databind.node.MissingNode.getInstance();
+		return page;
 	}
 
 	private JsonNode fetch(URI uri) {
+		var pages = mediaWiki(uri).path("query").path("pages");
+		if (!pages.isArray() || pages.isEmpty()) throw new RestClientException("Invalid photo page response");
+		return pages.path(0);
+	}
+
+	private JsonNode mediaWiki(URI uri) {
 		var data = web.get().uri(uri).retrieve().body(JsonNode.class);
-		if (data == null) throw new RestClientException("Empty photo response");
-		return data.path("query").path("pages").path(0);
+		if (data == null || !data.isObject() || data.has("error")
+				|| !(data.has("query") || data.has("entities") || data.path("batchcomplete").asBoolean(false)))
+			throw new RestClientException("Photo source reported an error");
+		return data;
 	}
 
 	private static Optional<Studio.Photo> tourPhoto(String url, long id) {
