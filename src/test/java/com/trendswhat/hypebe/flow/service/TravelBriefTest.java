@@ -37,6 +37,8 @@ class TravelBriefTest {
 		}
 		assertThrows(TravelBrief.InvalidDirection.class, () -> TravelBrief.checkDirection("가".repeat(301)));
 		assertDoesNotThrow(() -> TravelBrief.checkDirection(null));
+		assertDoesNotThrow(() -> TravelBrief.checkDirection("카페 창가에서 천천히 줌인"));
+		assertThrows(TravelBrief.InvalidDirection.class, () -> TravelBrief.checkDirection("서울 맛집 순위를 알려줘"));
 		assertDoesNotThrow(() -> TravelBrief.checkDirection("첫 장면은 넓게\n마지막 장면은 천천히 줌인"));
 		verifyNoInteractions(catalog);
 	}

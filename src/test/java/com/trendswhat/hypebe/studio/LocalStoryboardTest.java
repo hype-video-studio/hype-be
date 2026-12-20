@@ -9,6 +9,71 @@ import org.springframework.web.server.ResponseStatusException;
 import static org.junit.jupiter.api.Assertions.*;
 
 class LocalStoryboardTest {
+	@Test void replacingAStreetDoesNotKeepAnUnrelatedFoodHook() {
+		var route = List.of("장충동 족발 골목", "세종마을 음식문화거리", "왕십리맛골목");
+		var original = new FlowIdeas.Idea(FlowIdeas.Kind.kind1, "서울", "산책", "장충동 족발 골목 · 메뉴판을 담아요.", null,
+				route, new FlowIdeas.Treatment("걷는 사람의 시선", "전환", "이유", route, Map.of(), false));
+		var changed = LocalStoryboards.forRoute(original, List.of("경복궁", route.get(1), route.get(2)));
+		assertEquals("경복궁 · 장소를 알아볼 수 있는 특징을 담아요.", changed.hook());
+	}
+
+	@Test void shortThemedRoutesAreFourShotsOfOnlyTheChosenPlaces() {
+		var sequence = List.of("간판", "창가", "커피잔", "골목").stream().map(text -> new FlowIdeas.Shot(text, "구도 " + text)).toList();
+		for (var places : List.of(List.of("강릉커피거리"), List.of("상수동 카페거리", "성수동 카페거리"))) {
+			var treatment = new FlowIdeas.Treatment("카페거리", "전환", "이유", places, Map.of(), false, Map.of(), sequence);
+			var idea = new FlowIdeas.Idea(FlowIdeas.Kind.kind1, "거리", "서울 카페거리", "간판", null, places, treatment);
+			var route = LocalStoryboards.verifiedRoute(idea, places);
+			assertEquals(places, route);
+			var input = new Studio.Selection(Studio.IdeaKind.kind1, idea.title(), idea.hook(), Studio.AudioMode.SILENT, route,
+					"두 번째 컷은 천천히 확대");
+			var cuts = LocalStoryboards.draft(idea, input).cuts();
+			assertEquals(List.of(places.getFirst(), places.getFirst(), places.getLast(), places.getLast()),
+					cuts.stream().map(Studio.Cut::place).toList());
+			assertEquals(4, cuts.stream().map(Studio.Cut::scene).distinct().count());
+			assertEquals("두 번째 컷은 천천히 확대", cuts.get(1).motion());
+			assertEquals(30, cuts.getLast().endSecond());
+		}
+	}
+
+	@Test void replacingTheOnlyPlaceUsesFourFreshShots() {
+		var cafe = "상수동 카페거리";
+		var palace = "경복궁";
+		var sequence = List.of("카페 간판", "카페 창가", "커피잔", "카페 골목").stream()
+				.map(text -> new FlowIdeas.Shot(text, "구도 " + text)).toList();
+		var treatment = new FlowIdeas.Treatment("거리", "전환", "이유", List.of(cafe, palace), Map.of(), false, Map.of(), sequence);
+		var idea = new FlowIdeas.Idea(FlowIdeas.Kind.kind1, "서울", "상수동", cafe + " · 카페 간판", null, List.of(cafe), treatment);
+		var route = LocalStoryboards.verifiedRoute(idea, List.of(palace));
+		var revised = LocalStoryboards.forRoute(idea, route);
+		var selection = new Studio.Selection(Studio.IdeaKind.kind1, revised.title(), revised.hook(), Studio.AudioMode.SILENT, route,
+				"두 번째 컷은 천천히 확대");
+		var cuts = LocalStoryboards.draft(revised, selection).cuts();
+		assertEquals(List.of(palace, palace, palace, palace), cuts.stream().map(Studio.Cut::place).toList());
+		assertEquals(List.of(6, 14, 22, 30), cuts.stream().map(Studio.Cut::endSecond).toList());
+		assertEquals("두 번째 컷은 천천히 확대", cuts.get(1).motion());
+		assertFalse(revised.hook().contains("카페"));
+		for (var previous : sequence) {
+			assertTrue(cuts.stream().noneMatch(cut -> cut.scene().contains(previous.scene()) || cut.motion().contains(previous.scene())));
+		}
+		assertEquals(4, cuts.stream().map(Studio.Cut::scene).distinct().count());
+		assertEquals(sequence, idea.treatment().sequence());
+	}
+
+	@Test void reorderingPlacesKeepsEachPairOfShotsWithItsPlace() {
+		var original = List.of("상수동 카페거리", "경복궁");
+		var sequence = List.of("카페 간판", "커피잔", "궁궐 입구", "처마").stream()
+				.map(text -> new FlowIdeas.Shot(text, "구도 " + text)).toList();
+		var treatment = new FlowIdeas.Treatment("거리", "전환", "이유", original, Map.of(), false, Map.of(), sequence);
+		var idea = new FlowIdeas.Idea(FlowIdeas.Kind.kind1, "서울", "상수동", "상수동 카페거리 · 카페 간판", null, original, treatment);
+		var route = LocalStoryboards.verifiedRoute(idea, original.reversed());
+		var revised = LocalStoryboards.forRoute(idea, route);
+		var selection = new Studio.Selection(Studio.IdeaKind.kind1, revised.title(), revised.hook(), Studio.AudioMode.SILENT, route);
+		var cuts = LocalStoryboards.draft(revised, selection).cuts();
+		assertEquals(List.of("경복궁", "경복궁", "상수동 카페거리", "상수동 카페거리"), cuts.stream().map(Studio.Cut::place).toList());
+		assertEquals(List.of("궁궐 입구", "처마", "카페 간판", "커피잔"), cuts.stream().map(Studio.Cut::scene).toList());
+		assertEquals(List.of("구도 궁궐 입구", "구도 처마", "구도 카페 간판", "구도 커피잔"), cuts.stream().map(Studio.Cut::motion).toList());
+		assertEquals("경복궁 · 궁궐 입구", revised.hook());
+	}
+
 	@Test void appliesSpecificDirectionsOnlyToTheirShotsAndPreservesTheOriginalSelection() {
 		var route = List.of("월정교", "경주 불국사", "경주 대릉원 일원", "경주 첨성대");
 		var idea = new FlowIdeas.Idea(FlowIdeas.Kind.kind1, "경주", "천년의 길", "밤의 다리", null, route);

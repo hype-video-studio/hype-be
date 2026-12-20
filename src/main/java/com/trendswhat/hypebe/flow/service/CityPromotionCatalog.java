@@ -154,6 +154,12 @@ public class CityPromotionCatalog {
 		var words = LocalPlaceNames.terms(prompt);
 		var location = localArea(words, places);
 		if (location.isPresent()) return location;
+		// A registered multi-word landmark can be used without its city, e.g. 성수동 카페거리.
+		var name = prompt.replaceAll("\\s+", "");
+		if (name.length() >= 3 && name.length() <= 80 && !words.contains(name)) {
+			var whole = localLandmark(List.of(name));
+			if (whole.isPresent()) return whole;
+		}
 		return localLandmark(words);
 	}
 
@@ -231,16 +237,19 @@ public class CityPromotionCatalog {
 				.param("names", names).query(String.class).list();
 	}
 
-	List<String> localCandidates(SearchHint area) {
+	record Candidate(String name, String category) {}
+
+	List<Candidate> localCandidates(SearchHint area) {
 		return db.sql("""
-				SELECT title FROM tourism_places WHERE region_code = :region
+				SELECT title, COALESCE(category_3, '') AS category FROM tourism_places WHERE region_code = :region
 				  AND (:district = '' OR SUBSTRING_INDEX(SUBSTRING_INDEX(TRIM(address), ' ', 2), ' ', -1) = :district)
 				  AND (:cityOnly = FALSE OR SUBSTRING_INDEX(TRIM(address), ' ', 2) LIKE '%구')
 				  AND image_license = 'Type1' AND CHAR_LENGTH(title) BETWEEN 2 AND 80
 				ORDER BY content_id
 				""").param("region", area.code()).param("district", area.district())
-				.param("cityOnly", area.area().equals("광주") && area.district().isEmpty()).query(String.class).list().stream()
-				.map(title -> PARENS.matcher(title).replaceAll("").strip()).filter(title -> !title.isBlank())
+				.param("cityOnly", area.area().equals("광주") && area.district().isEmpty())
+				.query((row, index) -> new Candidate(PARENS.matcher(row.getString("title")).replaceAll("").strip(),
+						row.getString("category"))).list().stream().filter(place -> !place.name().isBlank())
 				.distinct().toList();
 	}
 

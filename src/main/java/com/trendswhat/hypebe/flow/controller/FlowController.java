@@ -1,5 +1,7 @@
 package com.trendswhat.hypebe.flow.controller;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.trendswhat.hypebe.flow.service.TravelDestinations;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -77,11 +79,23 @@ class FlowController {
 		return new CreatedFlow(id);
 	}
 
+	record DisplayFlow(String prompt, List<FlowIdeas.Idea> ideas,
+			@JsonInclude(JsonInclude.Include.NON_NULL) DestinationErrors.Rejection topicIssue) {}
+
 	@GetMapping("/api/flows/{id}")
-	FlowRepository.Flow get(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user) {
-		return flows.findByIdAndOwner(id, users.idForSubject(user.getSubject()))
+	DisplayFlow get(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user) {
+		var flow = flows.findByIdAndOwner(id, users.idForSubject(user.getSubject()))
 				.map(ideas::forDisplay)
 				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+		DestinationErrors.Rejection notice = null;
+		if (flow.ideas() != null) {
+			try {
+				ideas.checkSavedTopic(flow.prompt());
+			} catch (TravelDestinations.Required error) {
+				notice = DestinationErrors.rejection(error);
+			}
+		}
+		return new DisplayFlow(flow.prompt(), flow.ideas(), notice);
 	}
 
 	@PostMapping(value = "/api/flows/{id}/ideas", consumes = MediaType.APPLICATION_JSON_VALUE)

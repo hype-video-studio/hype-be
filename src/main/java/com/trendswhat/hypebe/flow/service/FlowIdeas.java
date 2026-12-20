@@ -9,13 +9,19 @@ public record FlowIdeas(List<Idea> ideas) {
 	public record Shot(String scene, String motion) {}
 	public record Treatment(String style, String transition, String reason, List<String> choices,
 			Map<String, Long> photos, boolean placeholders,
-			@JsonInclude(JsonInclude.Include.NON_EMPTY) Map<String, Shot> shots) {
+			@JsonInclude(JsonInclude.Include.NON_EMPTY) Map<String, Shot> shots,
+			@JsonInclude(JsonInclude.Include.NON_EMPTY) List<Shot> sequence) {
 		public Treatment(String style, String transition, String reason, List<String> choices,
 				Map<String, Long> photos, boolean placeholders) {
 			this(style, transition, reason, choices, photos, placeholders, Map.of());
 		}
+		public Treatment(String style, String transition, String reason, List<String> choices,
+				Map<String, Long> photos, boolean placeholders, Map<String, Shot> shots) {
+			this(style, transition, reason, choices, photos, placeholders, shots, List.of());
+		}
 		public Treatment {
 			shots = shots == null ? Map.of() : Map.copyOf(shots);
+			sequence = sequence == null ? List.of() : List.copyOf(sequence);
 		}
 	}
 	public record Idea(Kind kind, String topic, String title, String hook, Lyrics lyrics, List<String> itinerary,

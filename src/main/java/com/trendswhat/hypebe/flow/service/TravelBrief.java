@@ -55,11 +55,14 @@ public record TravelBrief(String area, List<String> landmarks, List<String> them
 	public static final class InvalidDirection extends RuntimeException {}
 
 	public static void checkDirection(String direction) {
-		if (direction != null && (direction.length() > 300 || !allowed(direction))) throw new InvalidDirection();
+		if (direction != null && (direction.length() > 300 || !allowed(direction)
+				|| TravelTheme.requestsListing(direction))) throw new InvalidDirection();
 	}
 
 	static TravelBrief from(TravelDestinations.Destination destination, String text) {
-		var labels = new ArrayList<>(THEMES.stream().filter(text::contains).limit(8).toList());
+		var labels = new ArrayList<>(java.util.stream.Stream.concat(
+				destination.themes().stream().map(theme -> theme.label), THEMES.stream().filter(text::contains))
+				.distinct().limit(8).toList());
 		DATES.matcher(text).results().limit(2).map(match -> match.group().replaceAll("\\s", "")).forEach(labels::add);
 		return new TravelBrief(destination.name(), destination.anchors(), List.copyOf(labels),
 				destination.stops().stream().limit(12).toList());

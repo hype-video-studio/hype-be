@@ -13,6 +13,87 @@ class LocalIdeaPlannerTest {
 
 	LocalIdeaPlannerTest() throws IOException {}
 
+	private static List<CityPromotionCatalog.Candidate> directory(List<String> names) {
+		return names.stream().map(name -> new CityPromotionCatalog.Candidate(name, "")).toList();
+	}
+
+	@Test void neverTurnsBusinessSearchesOrUnavailableThemesIntoAnOrdinaryCityTour() {
+		for (var prompt : List.of("서울 맛집", "경복궁 주변 맛집", "부산맛집 추천", "서울 여행 브런치 맛 집", "해운대 횟집 투어",
+				"전주 한옥마을 식당 순위", "경주 여행 카페 추천", "부산 여행 숙소 예약", "제주 호텔 비교", "서울 쇼핑몰 투어",
+				"서울 바다", "전주 기차여행", "서울 폭포와 박물관", "경주 월정교에서 시작하는 바다와 카페거리 여행")) {
+			assertThrows(TravelDestinations.Required.class, () -> planner.plan(prompt), prompt);
+			assertTrue(planner.tryPlan(prompt).isEmpty(), prompt);
+		}
+	}
+
+	@Test void searchesTheRegionalCatalogBeforeCuttingTheListDownToTwelvePlaces() {
+		var catalog = mock(CityPromotionCatalog.class);
+		var seoul = new CityPromotionCatalog.SearchHint("서울", List.of(), "11", "");
+		when(catalog.localHint("서울")).thenReturn(java.util.Optional.of(seoul));
+		var food = List.of("장충동 족발 골목", "서울 삼각지 대구탕 골목", "서울 동대문 닭한마리 골목", "세종마을 음식문화거리", "왕십리맛골목");
+		var candidates = new java.util.ArrayList<>(List.of("문구완구시장", "역사문화공원", "서울숲", "서울광장", "명동성당",
+				"도서관", "전망대", "왕궁", "기차역", "강변공원", "동물원", "도심 미술관", "상수동 카페거리", "성수동 카페거리"));
+		candidates.addAll(food);
+		when(catalog.localCandidates(seoul)).thenReturn(directory(candidates));
+		var destinations = new TravelDestinations(places, catalog);
+		var local = new LocalIdeaPlanner(places, destinations);
+		var rejected = assertThrows(TravelDestinations.Required.class, () -> destinations.require("서울 맛집"));
+		assertEquals(TravelDestinations.Issue.DINING, rejected.issue);
+		assertEquals("서울 먹거리 골목", rejected.suggestion);
+		assertEquals("서울 카페거리", assertThrows(TravelDestinations.Required.class, () -> destinations.require("서울 카페 추천")).suggestion);
+		assertDoesNotThrow(() -> destinations.require(rejected.suggestion));
+		assertThrows(TravelDestinations.Required.class, () -> destinations.brief("서울 맛집"));
+		var plans = local.plan("서울 먹거리 골목").ideas();
+		assertEquals(3, plans.stream().map(FlowIdeas.Idea::itinerary).distinct().count());
+		for (var plan : plans) {
+			assertTrue(plan.title().contains("먹거리"));
+			assertTrue(food.containsAll(plan.itinerary()), plan.itinerary().toString());
+			assertEquals(4, plan.itinerary().stream().distinct().count());
+			assertTrue(plan.treatment().choices().containsAll(plan.itinerary()));
+			assertTrue(plan.itinerary().stream().noneMatch(plan.treatment().photos()::containsKey));
+			assertTrue(plan.itinerary().stream().allMatch(plan.treatment().shots()::containsKey));
+		}
+		for (var plan : local.plan("서울 카페거리").ideas()) {
+			assertEquals(2, plan.itinerary().size());
+			assertEquals(4, plan.treatment().sequence().size());
+			assertTrue(plan.itinerary().containsAll(List.of("상수동 카페거리", "성수동 카페거리")));
+			assertTrue(plan.itinerary().getFirst().contains("카페거리"));
+		}
+	}
+
+	@Test void keepsEveryRequestedThemeAndNamedStopInEveryTreatment() {
+		for (var card : planner.plan("서울 경복궁과 한옥 산책").ideas()) {
+			assertEquals("경복궁", card.itinerary().getFirst());
+			assertTrue(card.itinerary().stream().anyMatch(name -> name.contains("한옥")));
+		}
+		for (var card : planner.plan("강릉 기차여행과 카페거리").ideas()) {
+			assertTrue(card.itinerary().containsAll(List.of("정동진역", "강릉커피거리")));
+		}
+		for (var card : planner.plan("서울 야경").ideas()) assertTrue(card.title().contains("야경"));
+		for (var card : planner.plan("강릉 안목해변, 파도 앞 커피 한 잔").ideas())
+			assertTrue(card.itinerary().containsAll(List.of("안목해변", "강릉커피거리")));
+		for (var card : planner.plan("서울 맛집 말고 경복궁 야경").ideas())
+			assertEquals("경복궁", card.itinerary().getFirst());
+		for (var card : planner.plan("경주, 바다에서 월정교까지").ideas())
+			assertTrue(card.itinerary().containsAll(List.of("월정교", "경주 문무대왕릉")));
+	}
+
+	@Test void doesNotConfuseNamesThatShareOnlyASuffixOrAWord() {
+		var catalog = mock(CityPromotionCatalog.class);
+		var seoul = new CityPromotionCatalog.SearchHint("서울", List.of(), "11", "");
+		when(catalog.localHint("서울")).thenReturn(java.util.Optional.of(seoul));
+		when(catalog.localCandidates(seoul)).thenReturn(List.of(
+				new CityPromotionCatalog.Candidate("삼성해맞이공원", "NA040100"),
+				new CityPromotionCatalog.Candidate("신선경과 류인호 묘역", "HS010800"),
+				new CityPromotionCatalog.Candidate("폭포책방 아름인도서관", "VE090300"),
+				new CityPromotionCatalog.Candidate("화랑대 철도공원", "VE030100"),
+				new CityPromotionCatalog.Candidate("홍제천인공폭포", "NA050100")));
+		var local = new LocalIdeaPlanner(places, new TravelDestinations(places, catalog));
+		assertThrows(TravelDestinations.Required.class, () -> local.plan("서울 해변"));
+		for (var plan : local.plan("서울 기차여행").ideas()) assertEquals(List.of("화랑대 철도공원"), plan.itinerary());
+		for (var plan : local.plan("서울 폭포").ideas()) assertEquals(List.of("홍제천인공폭포"), plan.itinerary());
+	}
+
 	@Test void requiresADestinationRatherThanFillingAnUnrelatedTopicWithGenericScenes() {
 		for (var topic : List.of("주말에 집에서 화분을 돌보는 조용한 아침", "비 오는 날 집에서 즐기는 따뜻한 차 한 잔",
 				"내 반려견의 하루", "서울에서 집에서 화분을 돌보는 아침", "자동차 경주", "경주마 훈련",
@@ -100,7 +181,7 @@ class LocalIdeaPlannerTest {
 		var city = mock(CityPromotionCatalog.class);
 		var hint = new CityPromotionCatalog.SearchHint("경주", List.of(), "47", "경주시");
 		when(city.localHint("경주")).thenReturn(java.util.Optional.of(hint));
-		when(city.localCandidates(hint)).thenReturn(List.of("경주 황리단길", "경주 대릉원 일원"));
+		when(city.localCandidates(hint)).thenReturn(directory(List.of("경주 황리단길", "경주 대릉원 일원")));
 		var planner = new LocalIdeaPlanner(places, new TravelDestinations(places, city));
 		for (var idea : planner.plan("경주 황리단길").ideas()) {
 			assertEquals("경주 황리단길", idea.itinerary().getFirst());
@@ -122,8 +203,8 @@ class LocalIdeaPlannerTest {
 		var city = mock(CityPromotionCatalog.class);
 		var hint = new CityPromotionCatalog.SearchHint("포항", List.of(), "37", "포항시");
 		when(city.localHint(anyString())).thenReturn(java.util.Optional.of(hint));
-		when(city.localCandidates(hint)).thenReturn(List.of("가", "나", "다", "라", "마", "바", "사",
-				"아", "자", "차", "카", "타", "영일대해수욕장", "호미곶 해맞이광장", "호미곶 등대"));
+		when(city.localCandidates(hint)).thenReturn(directory(List.of("가", "나", "다", "라", "마", "바", "사",
+				"아", "자", "차", "카", "타", "영일대해수욕장", "호미곶 해맞이광장", "호미곶 등대")));
 		var idea = new LocalIdeaPlanner(places, new TravelDestinations(places, city)).plan("포항 호미곶과 영일대").ideas().getFirst();
 		assertEquals(List.of("호미곶 해맞이광장", "영일대해수욕장"), idea.itinerary().subList(0, 2));
 		assertEquals(12, idea.treatment().choices().size());

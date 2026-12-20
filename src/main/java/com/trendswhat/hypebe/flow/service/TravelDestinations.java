@@ -1,8 +1,10 @@
 package com.trendswhat.hypebe.flow.service;
 
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
@@ -19,8 +21,20 @@ public class TravelDestinations {
 		this.catalog = catalog;
 	}
 
-	record Destination(String name, List<String> stops, List<String> anchors) {}
-	public static final class Required extends RuntimeException {}
+	record Destination(String name, List<String> stops, List<String> anchors, List<TravelTheme> themes, Map<String, String> categories) {
+		boolean matches(TravelTheme theme, String name) { return theme.matches(name, categories.get(name)); }
+	}
+	public enum Issue { DESTINATION, DINING, CAFE, BUSINESS, NO_MATCH }
+	public static final class Required extends RuntimeException {
+		public final Issue issue;
+		public final String suggestion;
+
+		public Required() { this(Issue.DESTINATION, null); }
+		Required(Issue issue, String suggestion) {
+			this.issue = issue;
+			this.suggestion = suggestion;
+		}
+	}
 	private static final List<String> ARCHIVE_PLACES = List.of("광화문광장 터널분수", "광화문광장 세종대왕동상", "경복궁 근정전");
 
 	public void require(String prompt) {
@@ -60,6 +74,10 @@ public class TravelDestinations {
 
 	Optional<Destination> resolve(String prompt) {
 		if (prompt == null || prompt.isBlank() || prompt.length() > 2000 || !TravelBrief.allowed(prompt)) return Optional.empty();
+		String compact = TravelTheme.compact(prompt);
+		var issue = TravelTheme.unsupported(compact);
+		if (issue == Issue.BUSINESS) throw new Required(issue, null);
+		var themes = TravelTheme.requested(compact);
 		var terms = LocalPlaceNames.terms(prompt);
 		var matches = LocalPlaceNames.mentioned(prompt, gallery.all().stream().map(LocalPlaces.Place::label).toList(),
 				name -> gallery.find(name).orElseThrow().city());
@@ -68,34 +86,83 @@ public class TravelDestinations {
 				.filter(city -> terms.contains(city) || namedCities.contains(city))
 				.sorted(Comparator.comparingInt(city -> terms.contains(city) ? terms.indexOf(city) : Integer.MAX_VALUE)).toList();
 		var choices = new LinkedHashSet<String>();
+		var categories = new HashMap<String, String>();
 		String region;
 		if (!regions.isEmpty()) {
 			region = String.join(" · ", regions);
-			// A gallery city can have other named landmarks in the tourism directory.
-			// Keep the actual named stop when no bundled photo covers it.
-			if (regions.size() == 1 && matches.isEmpty() && !simpleTopic(TRAVEL.matcher(prompt).replaceAll(""), region)) {
-				matches = catalog.localHint(region).map(hint -> named(prompt, terms, hint, catalog.localCandidates(hint))).orElseGet(List::of);
-				choices.addAll(matches.stream().limit(4).toList());
-			}
 			for (int i = 0; i < 12; i++) {
 				for (String city : regions) {
 					var cityStops = gallery.all().stream().filter(p -> p.city().equals(city)).toList();
 					if (i < cityStops.size()) choices.add(cityStops.get(i).label());
 				}
 			}
+			// The bundled photos are only a sample. Search the full directory before selecting the
+			// twelve editable stops, including for cities that already have pictures.
+			boolean findName = regions.size() == 1 && matches.isEmpty() && !simpleTopic(TRAVEL.matcher(prompt).replaceAll(""), region);
+			if (findName || !themes.isEmpty() || issue != null) {
+				for (String city : regions) {
+					var hint = catalog.localHint(city);
+					if (hint.isEmpty()) continue;
+					var local = names(hint.get(), categories);
+					if (findName && issue == null) matches = named(prompt, terms, hint.get(), local);
+					if (!themes.isEmpty() || issue != null) choices.addAll(local);
+				}
+			}
 		} else {
 			var hint = catalog.localHint(prompt);
-			if (hint.isEmpty()) return Optional.empty();
+			if (hint.isEmpty()) {
+				if (issue != null) throw new Required(issue, null);
+				return Optional.empty();
+			}
 			region = hint.get().area();
-			var local = catalog.localCandidates(hint.get());
+			var local = names(hint.get(), categories);
 			matches = named(prompt, terms, hint.get(), local);
-			choices.addAll(matches.stream().limit(4).toList());
-			choices.addAll(local.stream().filter(place -> !choices.contains(place)).limit(12 - choices.size()).toList());
+			choices.addAll(local);
 		}
-		if (choices.size() < 3) return Optional.empty();
-		if (matches.isEmpty() && regions.size() < 2 && !simpleTopic(prompt, region) && !TRAVEL.matcher(prompt).find())
+		if (issue != null) {
+			var alternative = issue == Issue.DINING ? TravelTheme.FOOD : TravelTheme.CAFE;
+			boolean available = regions.size() < 2 && choices.stream().anyMatch(alternative::matches);
+			throw new Required(issue, available ? region + " " + alternative.label : null);
+		}
+		if (matches.isEmpty() && themes.isEmpty() && regions.size() < 2 && !simpleTopic(prompt, region) && !TRAVEL.matcher(prompt).find())
 			return Optional.empty();
-		return Optional.of(new Destination(region, List.copyOf(choices), matches.stream().limit(4).toList()));
+		var anchors = matches.stream().limit(4).toList();
+		var ranked = new LinkedHashSet<>(anchors);
+		for (var theme : themes) {
+			if (ranked.stream().anyMatch(name -> theme.matches(name, categories.get(name)))) continue;
+			ranked.add(choices.stream().filter(name -> theme.matches(name, categories.get(name))).findFirst().orElseThrow(() -> new Required(Issue.NO_MATCH, null)));
+		}
+		if (ranked.size() > 4) throw new Required(Issue.NO_MATCH, null);
+		if (!themes.isEmpty()) {
+			for (var place : choices) {
+				if (ranked.size() >= 12) break;
+				if (themes.stream().anyMatch(theme -> theme.matches(place, categories.get(place)))) ranked.add(place);
+			}
+		}
+		ranked.addAll(choices);
+		if (ranked.size() < 3 && themes.isEmpty()) return Optional.empty();
+		// Keep all of a gallery city's existing photo choices available for manual swaps.
+		var stops = new LinkedHashSet<>(ranked.stream().limit(12).toList());
+		for (var photo : gallery.all()) {
+			if (regions.contains(photo.city())) stops.add(photo.label());
+		}
+		categories.keySet().retainAll(stops);
+		return Optional.of(new Destination(region, List.copyOf(stops), anchors, themes, Map.copyOf(categories)));
+	}
+
+	private List<String> names(CityPromotionCatalog.SearchHint area, Map<String, String> categories) {
+		var labels = new LinkedHashSet<String>();
+		var bundled = new HashMap<String, String>();
+		for (var photo : gallery.all()) {
+			if (photo.city().equals(area.area()))
+				bundled.put(photo.label().split("\\(", 2)[0], photo.label());
+		}
+		for (var spot : catalog.localCandidates(area)) {
+			var label = bundled.getOrDefault(spot.name(), spot.name());
+			categories.putIfAbsent(label, spot.category());
+			labels.add(label);
+		}
+		return List.copyOf(labels);
 	}
 
 	private static boolean simpleTopic(String prompt, String region) {

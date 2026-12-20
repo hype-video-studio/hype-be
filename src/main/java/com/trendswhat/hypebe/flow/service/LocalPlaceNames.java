@@ -23,7 +23,9 @@ final class LocalPlaceNames {
 			if (word.length() < 2) continue;
 			names.add(word);
 			String stem = word.replaceFirst("(?<=..)(에서의|에서|으로|의|부터|까지|처럼|에는|와|과|로|에|를|을|은|는|도|만|강)$", "")
-					.replaceFirst("(?<=..)(여행지?|야경|산책|관광|홍보|영상|쇼츠|투어|특별자치도|특별시|광역시|시|군|구)$", "");
+					.replaceFirst("(?<=..)(여행지?|야경|산책|관광|홍보|영상|쇼츠|투어|추천)$", "")
+					.replaceFirst("(?<=..)(맛집|식당|먹거리골목|카페거리|커피거리|카페|바다|박물관|미술관|기차|폭포|수목원|사찰|궁궐|한옥|벚꽃)$", "")
+					.replaceFirst("(?<=..)(특별자치도|특별시|광역시|시|군|구)$", "");
 			names.add(stem);
 			if (stem.equals("제주도") || stem.equals("강원도")) names.add(stem.substring(0, 2));
 		}

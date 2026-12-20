@@ -67,6 +67,10 @@ class TourismIdeaGeneratorTest {
 		when(catalog.ideasFor("경주 홍보영상")).thenReturn(Optional.of(cards));
 		assertEquals(cards, generator.generate("경주 홍보영상", 42L));
 		assertThrows(TravelDestinations.Required.class, () -> generator.generate("경주 여행, 소스 코드 작성", 42L));
+		for (var prompt : List.of("서울 맛집", "서울 카페 추천", "서울 박물관", "부산 광안리 호텔 예약")) {
+			assertThrows(TravelDestinations.Required.class, () -> generator.generate(prompt, 42L));
+			assertThrows(TravelDestinations.Required.class, () -> local.generate(prompt, 42L));
+		}
 		verifyNoInteractions(db, usage, model);
 	}
 

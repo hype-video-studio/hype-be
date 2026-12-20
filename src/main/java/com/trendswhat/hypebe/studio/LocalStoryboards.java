@@ -49,15 +49,41 @@ class LocalStoryboards {
 		var route = request.isEmpty() ? idea.itinerary() : request;
 		if (!allowed.containsAll(route) || route.size() != idea.itinerary().size() || route.stream().distinct().count() != route.size())
 			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
-		if (route.size() < Studio.MIN_CUTS) return List.of("첫 장면", "여행의 시작", "가장 기억나는 순간", "마지막 풍경");
+		if (route.size() < Studio.MIN_CUTS && !hasSequence(idea, route))
+			return List.of("첫 장면", "여행의 시작", "가장 기억나는 순간", "마지막 풍경");
 		return route;
+	}
+
+	private static boolean hasSequence(FlowIdeas.Idea idea, List<String> route) {
+		return !route.isEmpty() && route.size() < Studio.MIN_CUTS && idea.treatment() != null
+				&& idea.treatment().sequence().size() == 4;
 	}
 
 	// The original title and hook identify the saved choice. Only use the verified route for the editor.
 	static FlowIdeas.Idea forRoute(FlowIdeas.Idea idea, List<String> route) {
 		var original = idea.itinerary();
 		if (idea.treatment() == null || original.size() != route.size() || route.isEmpty() || original.equals(route)) return idea;
+		var treatment = idea.treatment();
 		var hook = idea.hook().replace(original.getFirst(), route.getFirst());
+		if (hasSequence(idea, route)) {
+			var sequence = new ArrayList<FlowIdeas.Shot>();
+			int shotsPerPlace = treatment.sequence().size() / route.size();
+			for (int i = 0; i < route.size(); i++) {
+				int previous = original.indexOf(route.get(i));
+				int start = i * shotsPerPlace;
+				if (previous >= 0) {
+					int previousStart = previous * shotsPerPlace;
+					sequence.addAll(treatment.sequence().subList(previousStart, previousStart + shotsPerPlace));
+				} else {
+					sequence.addAll(REPLACEMENT_SHOTS.subList(start, start + shotsPerPlace));
+				}
+			}
+			hook = route.getFirst() + " · " + sequence.getFirst().scene();
+			treatment = new FlowIdeas.Treatment(treatment.style(), treatment.transition(), treatment.reason(),
+					treatment.choices(), treatment.photos(), treatment.placeholders(), treatment.shots(), sequence);
+		} else if (!original.getFirst().equals(route.getFirst()) && idea.hook().startsWith(original.getFirst() + " · ")) {
+			hook = route.getFirst() + " · " + REPLACEMENT_SHOTS.getFirst().scene();
+		}
 		var title = idea.title();
 		var focus = !route.getFirst().equals(original.getFirst()) ? route.getFirst()
 				: !route.getLast().equals(original.getLast()) ? route.getLast() : null;
@@ -72,19 +98,28 @@ class LocalStoryboards {
 			}).toList();
 			lyrics = new FlowIdeas.Lyrics(title, lyrics.genre(), lines);
 		}
-		return new FlowIdeas.Idea(idea.kind(), idea.topic(), title, hook, lyrics, route, idea.treatment());
+		return new FlowIdeas.Idea(idea.kind(), idea.topic(), title, hook, lyrics, route, treatment);
 	}
 
+	private static final List<FlowIdeas.Shot> REPLACEMENT_SHOTS = List.of(
+			new FlowIdeas.Shot("장소를 알아볼 수 있는 특징을 담아요.", "눈높이에서 천천히 시야를 넓혀요."),
+			new FlowIdeas.Shot("표면의 질감이나 무늬를 가까이 담아요.", "가까이 다가가 화면을 잠시 고정해요."),
+			new FlowIdeas.Shot("빛이나 색이 달라지는 부분을 찾아요.", "시선을 한 지점에 두고 짧게 멈춰요."),
+			new FlowIdeas.Shot("장소의 전체 모습을 한눈에 보여 주세요.", "천천히 물러나면서 마지막 2초에 여백을 남겨요."));
+
 	static Studio.Script draft(FlowIdeas.Idea idea, Studio.Selection selection) {
-		var route = selection.itinerary();
+		var places = selection.itinerary();
 		var treatment = idea.treatment();
+		// The editable itinerary holds unique places. A close-up plan has multiple shots per place.
+		boolean closeUps = hasSequence(idea, places);
+		var route = closeUps ? List.of(places.getFirst(), places.getFirst(), places.getLast(), places.getLast()) : places;
 		var marks = route.size() == 4 ? List.of(0, 6, 14, 22, 30) : LocalMovie.boundaries(route.size());
 		var style = treatment == null ? "" : treatment.style();
 		var cuts = new ArrayList<Studio.Cut>();
 		for (int i = 0; i < route.size(); i++) {
 			String place = route.get(i);
 			boolean last = i == route.size() - 1;
-			var shot = treatment == null ? null : treatment.shots().get(place);
+			var shot = closeUps ? treatment.sequence().get(i) : treatment == null ? null : treatment.shots().get(place);
 			String scene = shot != null ? shot.scene() : switch (style) {
 				case "걷는 사람의 시선" -> i == 0 ? "눈높이에서 시작해 시선이 향하는 방향을 보여 주세요."
 						: last ? "발걸음을 멈추고 돌아본 풍경으로 마무리해요."

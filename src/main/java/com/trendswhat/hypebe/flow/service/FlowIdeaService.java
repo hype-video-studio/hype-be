@@ -30,6 +30,13 @@ public class FlowIdeaService {
 		destinations.require(prompt);
 	}
 
+	// Old local business searches may have saved a generic city tour. Preserve the cards
+	// and the project until the owner explicitly submits a revised topic.
+	public void checkSavedTopic(String prompt) {
+		if (local.isPresent() && TravelTheme.unsupported(TravelTheme.compact(prompt)) != null)
+			requireDestination(prompt);
+	}
+
 	@Transactional
 	public FlowIdeas getOrGenerate(UUID id, long ownerId) {
 		var flow = flows.lockForGeneration(id, ownerId)
