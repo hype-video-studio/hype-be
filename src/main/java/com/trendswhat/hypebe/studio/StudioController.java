@@ -93,7 +93,7 @@ class StudioController {
 			var itinerary = flows.findByIdAndOwner(id, owner).map(FlowRepository.Flow::ideas).flatMap(ideas -> ideas.stream()
 					.filter(idea -> idea.kind().name().equals(selection.kind().name()) && idea.title().equals(selection.title()))
 					.findFirst()).map(idea -> idea.itinerary()).orElseGet(List::of);
-			var verifiedSelection = new Studio.Selection(selection.kind(), selection.title(), selection.hook(), selection.audioMode(), itinerary);
+			var verifiedSelection = new Studio.Selection(selection.kind(), selection.title(), selection.hook(), selection.audioMode(), itinerary, selection.direction());
 			switch (jobs.requestScript(id, owner, verifiedSelection, writer.id())) {
 				case LIMIT_REACHED -> throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
 				case MISSING -> throw new ResponseStatusException(HttpStatus.NOT_FOUND);
@@ -369,7 +369,7 @@ class StudioController {
 	private boolean replaceAudio(Studio.Job job, long owner, String upload, boolean mute) {
 		var selection = job.selection();
 		if (mute) selection = new Studio.Selection(selection.kind(), selection.title(), selection.hook(),
-				Studio.AudioMode.SILENT, selection.itinerary());
+				Studio.AudioMode.SILENT, selection.itinerary(), selection.direction());
 		var assets = job.assets().stream()
 				.filter(asset -> asset.segment() != null || (!mute && upload == null)).toList();
 		var status = job.status() == VIDEO_UNCERTAIN ? VIDEO_FAILED : job.status();

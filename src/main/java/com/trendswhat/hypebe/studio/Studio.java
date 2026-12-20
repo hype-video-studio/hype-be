@@ -35,13 +35,19 @@ final class Studio {
 			@NotBlank @Size(max = 160) String title,
 			@NotBlank @Size(max = 500) String hook,
 			@NotNull AudioMode audioMode,
-			@Size(max = MAX_CUTS) List<@NotBlank @Size(max = 100) String> itinerary) {
+			@Size(max = MAX_CUTS) List<@NotBlank @Size(max = 100) String> itinerary,
+			@JsonInclude(JsonInclude.Include.NON_EMPTY) @Size(max = 300) String direction) {
+		Selection(IdeaKind kind, String title, String hook, AudioMode audioMode, List<String> itinerary) {
+			this(kind, title, hook, audioMode, itinerary, null);
+		}
+
 		Selection(IdeaKind kind, String title, String hook, AudioMode audioMode) {
 			this(kind, title, hook, audioMode, List.of());
 		}
 
 		Selection {
 			itinerary = itinerary == null ? List.of() : List.copyOf(itinerary);
+			direction = direction == null || direction.isBlank() ? null : direction.strip();
 		}
 	}
 

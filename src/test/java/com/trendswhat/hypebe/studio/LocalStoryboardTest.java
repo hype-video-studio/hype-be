@@ -9,6 +9,27 @@ import org.springframework.web.server.ResponseStatusException;
 import static org.junit.jupiter.api.Assertions.*;
 
 class LocalStoryboardTest {
+	@Test void appliesSpecificDirectionsOnlyToTheirShotsAndPreservesTheOriginalSelection() {
+		var route = List.of("월정교", "경주 불국사", "경주 대릉원 일원", "경주 첨성대");
+		var idea = new FlowIdeas.Idea(FlowIdeas.Kind.kind1, "경주", "천년의 길", "밤의 다리", null, route);
+		var note = "첫 장면은 월정교에서 가까이, 2번 컷은 처마를 보여 줘. 마지막은 첨성대로 마무리. 전체는 천천히.";
+		var chosen = new Studio.Selection(Studio.IdeaKind.kind1, idea.title(), idea.hook(), Studio.AudioMode.SILENT, route, "  " + note);
+		var mapper = new tools.jackson.databind.ObjectMapper();
+		var restored = mapper.readValue(mapper.writeValueAsString(chosen), Studio.Selection.class);
+		assertEquals(note, restored.direction());
+		var cuts = LocalStoryboards.draft(idea, restored).cuts();
+		assertTrue(cuts.getFirst().motion().contains("월정교"));
+		assertTrue(cuts.get(1).motion().contains("처마"));
+		assertFalse(cuts.get(2).motion().contains("처마"));
+		assertTrue(cuts.getLast().motion().contains("마무리"));
+		assertTrue(cuts.stream().allMatch(cut -> cut.motion().contains("천천히")));
+		assertEquals(route, cuts.stream().map(Studio.Cut::place).toList());
+		assertTrue(cuts.stream().allMatch(cut -> cut.lyric() == null));
+		var old = new Studio.Selection(chosen.kind(), chosen.title(), chosen.hook(), chosen.audioMode(), route);
+		assertFalse(mapper.writeValueAsString(old).contains("direction"));
+		assertEquals(old, mapper.readValue(mapper.writeValueAsString(old), Studio.Selection.class));
+	}
+
 	@Test void switchingASceneUsesTheSavedShotDescriptionAndMotionForThatChoice() {
 		var initial = List.of("창가", "찻잎", "찻빛", "찻잔");
 		var choices = List.of("창가", "찻잎", "찻빛", "찻잔", "물결");

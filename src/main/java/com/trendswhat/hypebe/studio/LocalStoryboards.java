@@ -41,7 +41,7 @@ class LocalStoryboards {
 				.orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT));
 		var route = verifiedRoute(selected, input.itinerary());
 		var revised = forRoute(selected, route);
-		var selection = new Studio.Selection(input.kind(), revised.title(), revised.hook(), input.audioMode(), route);
+		var selection = new Studio.Selection(input.kind(), revised.title(), revised.hook(), input.audioMode(), route, input.direction());
 		var script = resolve(job.id(), draft(revised, selection));
 		projects.draft(job, owner, flow, selection, script);
 	}
@@ -101,6 +101,8 @@ class LocalStoryboards {
 			var motion = shot != null ? shot.motion() : i == 0 ? idea.hook() : last ? "마지막 2초 동안 여백을 남겨요."
 					: i == 1 ? "첫 장면의 중심을 따라가다 화면을 잠시 고정해요."
 					: treatment == null ? "천천히 확대하며 다음 장면으로 연결해요." : treatment.transition();
+			if (selection.direction() != null)
+				motion = directedMotion(selection.direction(), route, i, motion);
 			String lyric = null;
 			if (selection.audioMode() == Studio.AudioMode.VOCAL && idea.lyrics() != null)
 				lyric = idea.lyrics().lines().get(Math.min(2, i * 3 / route.size()));
@@ -109,6 +111,37 @@ class LocalStoryboards {
 		}
 		return new Studio.Script(limit(idea.title(), 100), selection.audioMode() == Studio.AudioMode.SILENT ? null
 				: "기본 연주곡 · 96 BPM", List.copyOf(cuts));
+	}
+
+	// A named or numbered cue goes only to its own shot. General notes stay on the
+	// storyboard, with an unscoped camera instruction shared across the shots.
+	private static String directedMotion(String direction, List<String> route, int index, String fallback) {
+		var specific = new ArrayList<String>();
+		var common = new ArrayList<String>();
+		for (String part : direction.split("[,，.!?。;\\n]+|(?<=하고)\\s+")) {
+			var text = part.strip();
+			if (text.isEmpty()) continue;
+			int target = -1;
+			if (text.matches(".*(마지막|엔딩|마무리|끝\\s*(컷|장면)).*")) target = route.size() - 1;
+			else if (text.matches(".*(첫|시작|오프닝).*")) target = 0;
+			else {
+				var number = java.util.regex.Pattern.compile("(?<![0-9])([1-8])\\s*(?:번|컷|장면)").matcher(text);
+				if (number.find()) target = Integer.parseInt(number.group(1)) - 1;
+				else for (int i = 0; i < route.size(); i++) {
+					var place = route.get(i);
+					if (text.contains(place) || (place.contains(" ") && text.contains(place.substring(place.indexOf(' ') + 1)))) {
+						target = i;
+						break;
+					}
+				}
+			}
+			if (target == index) specific.add(text);
+			if (target < 0 && text.matches(".*(천천히|느리게|빠르게|가까이|넓게|움직|고정|줌|확대|축소|카메라|구도|속도).*"))
+				common.add(text);
+		}
+		var instructions = specific.isEmpty() ? new ArrayList<>(List.of(fallback)) : specific;
+		instructions.addAll(common);
+		return limit(String.join(" · ", instructions), 550);
 	}
 
 	private static String limit(String value, int max) {
