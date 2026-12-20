@@ -46,6 +46,25 @@ New video plans keep independent cuts in separate requests and group consecutive
 
 Completed assets are put in the studio volume as soon as the provider returns a result. Retries read the existing task ID after a transient retrieval error. If the submit outcome is unknown, confirm the request was unaccepted in the provider's history before reopening submission. An accepted external request can outlive a project deletion. Daily script requests are limited per owner.
 
+## Travel photo selection
+
+A storyboard can carry ordered lighting directions and per-cut overrides. For example, a day in Gyeongju can progress from morning through daylight and sunset to night. The writer receives the ordered labels. If the output loses a requested phase, the server repairs recognized lighting cues without repeating the writing request. A continuous shot can share a photo only when the location and lighting are compatible.
+
+Local photo preparation first checks supplied photos and the bundled gallery. Missing shots use the public archive, licensed tourism records, TourAPI when configured, then Wikimedia Commons. Separate landmarks can search concurrently, up to three at a time. Lighting checks use the filename and a reduced image sample. They estimate visual compatibility and cannot certify the capture hour. If lookup fails, the editor offers recovery. A successful lookup with no suitable match can fall back to one or more billable OpenAI image requests. Automatic submissions use saved checkpoints. Reviewers can distinguish existing photos, uploads and generated images.
+
+Under `/api/flows/{id}/studio` the editor uses the following operations.
+
+| Request | Result |
+| --- | --- |
+| `GET /photos/{index}/choices?quick=true` | Returns the owner's local and cached choices, target light, configuration status, any existing alternative and a session-bound CSRF value. The response is marked `no-store`. |
+| `GET /photos/{index}/choices` | Searches for eligible photos. Neither read invokes paid generation. |
+| `POST /photos/{index}/generate` | An explicit request in the local editor. Send the CSRF header and saved script revision. The server derives location and approved visual attributes from the cut and checks ownership, editability, daily usage and concurrent requests. An existing matching result is reused. |
+| `PUT /photos/{index}/choices/{choiceId}` | Applies a reviewed candidate using the current script revision. The preceding request leaves the active shot intact. |
+
+The two candidate lists exclude old text cards. Existing cards in saved work remain visible until explicitly replaced. The gallery's [72 source records](src/main/resources/studio/places/index.tsv) identify the place, Korea Tourism Organization identifier and original photo URL. Credit the Korea Tourism Organization (한국관광공사) under [공공누리 제1유형](https://www.kogl.or.kr/info/licenseType1.do). See the [Gyeongju footage and soundtrack credits](src/main/resources/studio/credits.txt) for the included sample.
+
+For regression coverage, run `./gradlew test`. The security tests exercise authenticated reads, same-session generation, missing and foreign CSRF values, and ownership checks with a simulated provider. The search, lighting, script and billing tests use fixtures.
+
 ## Existing databases
 
 The default Flyway location uses the dev V7–V9 migrations. Use it for a new database, a database that has reached V6, or a database that has applied that dev history.
