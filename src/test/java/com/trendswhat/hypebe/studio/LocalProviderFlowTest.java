@@ -66,7 +66,6 @@ class LocalProviderFlowTest {
 		assertEquals("openai", view.getBody().creation().scriptSource());
 		controller.script(id, user, selection, "openai");
 		verify(jobs).requestScript(id, 42L, selection, Studio.LOCAL_OPENAI);
-		verify(local, never()).create(any(), anyLong(), any());
 	}
 
 	@Test void providerCannotBeUsedForAnArbitraryStopOrWithAnUninstalledOption() {
@@ -80,14 +79,11 @@ class LocalProviderFlowTest {
 		assertFalse(controller.view(id, user).creation().openAiScript());
 		assertThrows(ResponseStatusException.class, () -> controller.script(id, user, selection.withoutScore(), "openai"));
 		verify(jobs, never()).requestScript(any(), anyLong(), any(), any());
-		verify(local, never()).create(any(), anyLong(), any());
 	}
 
-	@Test void explicitBasicAndLegacyRequestsSkipTheProvider() {
-		controller.script(id, user, selection, "local");
-		verify(local).create(any(), eq(42L), eq(selection));
-		controller.script(id, user, selection);
-		verify(local).create(any(), eq(42L), eq(selection.withoutScore()));
+	@Test void oldTabsAndRemovedTemplateRequestsCannotTriggerGenerationOrCharges() {
+		assertThrows(ResponseStatusException.class, () -> controller.script(id, user, selection, "local"));
+		assertThrows(ResponseStatusException.class, () -> controller.script(id, user, selection));
 		verify(jobs, never()).requestScript(any(), anyLong(), any(), any());
 	}
 

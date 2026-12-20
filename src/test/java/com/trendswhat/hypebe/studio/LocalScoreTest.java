@@ -26,7 +26,7 @@ class LocalScoreTest {
 	private final StudioRepository jobs = mock(StudioRepository.class);
 	private final LocalRenditions renditions = new LocalRenditions(null, null, files, jobs, null, music);
 	private final LocalStoryboards boards = new LocalStoryboards(null, movie, files, new StudioTranscodeSlots(),
-			mock(LocalProjects.class), null, renditions, music);
+			mock(LocalProjects.class), renditions, music);
 	private final Studio.Selection choice = new Studio.Selection(Studio.IdeaKind.kind1, "부산", "바다의 노을", Studio.AudioMode.INSTRUMENTAL);
 	private final Studio.Photo photo = new Studio.Photo("urn:hype:card:1", null, "Hype", "장소 카드");
 	private final Studio.Script script = new Studio.Script("부산의 노을", "해 질 무렵", List.of(

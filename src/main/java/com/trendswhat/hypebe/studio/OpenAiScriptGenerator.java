@@ -1,18 +1,16 @@
 package com.trendswhat.hypebe.studio;
 
-import java.net.URI;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 
 import com.trendswhat.hypebe.flow.service.CityPromotionCatalog;
+import com.trendswhat.hypebe.flow.service.OpenAiTravelChat;
 import com.trendswhat.hypebe.flow.service.TravelBrief;
 import com.trendswhat.hypebe.flow.service.TravelDestinations;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.content.Media;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.stereotype.Component;
 import org.springframework.util.MimeTypeUtils;
@@ -21,20 +19,16 @@ import tools.jackson.databind.ObjectMapper;
 @Component
 class OpenAiScriptGenerator implements ScriptGenerator {
 	private static final Logger log = LoggerFactory.getLogger(OpenAiScriptGenerator.class);
-	private final ChatClient chat;
+	private final OpenAiTravelChat chat;
 	private final ObjectMapper json;
 	private final CityPromotionCatalog cityPromotions;
 	private final TravelDestinations destinations;
-	private final boolean available;
 
-	OpenAiScriptGenerator(ChatClient.Builder builder, ObjectMapper json, CityPromotionCatalog cityPromotions, TravelDestinations destinations,
-			@Value("${spring.ai.openai.chat.api-key:${spring.ai.openai.api-key}}") String key,
-			@Value("${spring.ai.openai.chat.base-url:${spring.ai.openai.base-url}}") String baseUrl) {
-		this.chat = builder.build();
+	OpenAiScriptGenerator(OpenAiTravelChat chat, ObjectMapper json, CityPromotionCatalog cityPromotions, TravelDestinations destinations) {
+		this.chat = chat;
 		this.json = json;
 		this.cityPromotions = cityPromotions;
 		this.destinations = destinations;
-		this.available = !key.isBlank() && !key.equals("disabled") && isOfficialEndpoint(baseUrl);
 	}
 
 	@Override
@@ -42,7 +36,7 @@ class OpenAiScriptGenerator implements ScriptGenerator {
 
 	@Override
 	public boolean available() {
-		return available;
+		return chat.available();
 	}
 
 	@Override
@@ -52,7 +46,7 @@ class OpenAiScriptGenerator implements ScriptGenerator {
 
 	@Override
 	public Studio.Draft generate(String topic, Studio.Selection selection, Supplier<List<PhotoInput>> referencePhotos) {
-		if (!available) throw new IllegalStateException("The OpenAI script provider is unavailable");
+		if (!available()) throw new IllegalStateException("The OpenAI script provider is unavailable");
 		var brief = destinations.brief(topic);
 		TravelBrief.checkDirection(selection.direction());
 		var itinerary = selection.itinerary().isEmpty()
@@ -89,7 +83,7 @@ class OpenAiScriptGenerator implements ScriptGenerator {
 		}
 		var images = photos.stream().map(photo -> new Media(MimeTypeUtils.IMAGE_JPEG, new ByteArrayResource(photo.jpeg())))
 				.toArray(Media[]::new);
-		var result = chat.prompt()
+		var result = chat.client().prompt()
 				.system("""
 						Write a Korean 30-second travel film storyboard that can be made by animating real landmark photos.
 						Follow the topic's location, mood, and creative constraints, then use the selected idea for the treatment.
@@ -146,17 +140,5 @@ class OpenAiScriptGenerator implements ScriptGenerator {
 			next++;
 		}
 		return next == stops.size();
-	}
-
-	static boolean isOfficialEndpoint(String baseUrl) {
-		try {
-			var uri = URI.create(baseUrl);
-			return "https".equalsIgnoreCase(uri.getScheme()) && "api.openai.com".equalsIgnoreCase(uri.getHost())
-					&& (uri.getPort() == -1 || uri.getPort() == 443) && uri.getUserInfo() == null
-					&& uri.getQuery() == null && uri.getFragment() == null
-					&& ("/v1".equals(uri.getPath()) || "/v1/".equals(uri.getPath()));
-		} catch (IllegalArgumentException ex) {
-			return false;
-		}
 	}
 }

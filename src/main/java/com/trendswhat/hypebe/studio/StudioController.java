@@ -91,7 +91,8 @@ class StudioController {
 	@PostMapping(value = "/script", consumes = MediaType.APPLICATION_JSON_VALUE)
 	ResponseEntity<Studio.View> script(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user,
 			@Valid @RequestBody Studio.Selection selection, @RequestParam(required = false) String writer) {
-		if (writer != null && (local == null || !List.of("openai", "local").contains(writer)))
+		// A stale tab requesting the old template (or omitting the provider) must not incur a charge.
+		if (local != null ? !"openai".equals(writer) : writer != null)
 			throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
 		var owner = users.idForSubject(user.getSubject());
 		var job = load(id, owner);
@@ -99,15 +100,9 @@ class StudioController {
 			TravelBrief.checkDirection(selection.direction());
 			destinations.require(job.prompt());
 			if (local != null) {
-				// An old tab without a writer choice must not start a new paid script or score.
-				if (writer == null) selection = selection.withoutScore();
 				if (selection.audioMode() == Studio.AudioMode.VOCAL
 						|| (selection.audioMode() == Studio.AudioMode.INSTRUMENTAL && !local.instrumentalAvailable()))
 					throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
-				if (!"openai".equals(writer)) {
-					local.create(job, owner, selection);
-					return ResponseEntity.ok(studioView(load(id, owner)));
-				}
 				if (!openAiAvailable()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
 			}
 			var flow = flows.findByIdAndOwner(id, owner).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));

@@ -3,6 +3,7 @@ package com.trendswhat.hypebe.studio;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.Map;
+import com.trendswhat.hypebe.flow.service.OpenAiTravelChat;
 import com.trendswhat.hypebe.flow.service.TravelBrief;
 import com.trendswhat.hypebe.flow.service.TravelDestinations;
 
@@ -29,7 +30,7 @@ class OpenAiReferenceImageGenerator implements ReferenceImageGenerator {
 
 	OpenAiReferenceImageGenerator(String key, String baseUrl, TravelDestinations destinations) {
 		this.destinations = destinations;
-		available = !key.isBlank() && !key.equals("disabled") && OpenAiScriptGenerator.isOfficialEndpoint(baseUrl);
+		available = !key.isBlank() && !key.equals("disabled") && OpenAiTravelChat.isOfficialEndpoint(baseUrl);
 		api = StudioHttp.client(Duration.ofMinutes(2)).baseUrl(baseUrl)
 				.defaultHeader("Authorization", "Bearer " + key).build();
 	}

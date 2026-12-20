@@ -85,24 +85,6 @@ class LocalProjects {
 		return id;
 	}
 
-	@Transactional
-	void draft(Studio.Job job, long owner, FlowRepository.Flow previous, Studio.Selection selected, Studio.Script script) {
-		var locked = flows.lockForGeneration(job.id(), owner).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
-		var current = jobs.find(job.id(), owner).orElseThrow();
-		if (!locked.equals(previous) || current.status() != job.status())
-			throw new ResponseStatusException(HttpStatus.CONFLICT);
-		boolean pending = script.cuts().stream().anyMatch(c -> c.photo() == null);
-		db.sql("""
-				INSERT INTO flow_studio (flow_id, status, selection, script, script_provider, error_code, changed_at)
-				VALUES (:id, :status, :selection, :script, 'local', :phase, CURRENT_TIMESTAMP(6))
-				ON DUPLICATE KEY UPDATE status = :status, selection = :selection, script = :script,
-					script_provider = 'local', error_code = :phase, assets = NULL, lease_token = NULL,
-					lease_until = NULL, next_run = CURRENT_TIMESTAMP(6)
-				""").param("id", job.id().toString()).param("selection", json.writeValueAsString(selected))
-				.param("status", pending ? "SCRIPT_PENDING" : "REVIEW").param("phase", pending ? "PHOTO_LOOKUP" : null)
-				.param("script", json.writeValueAsString(script)).update();
-	}
-
 	@Transactional(rollbackFor = IOException.class)
 	void finish(Studio.Job job, long owner, Path staged, Path target) throws IOException {
 		if (!jobs.updateRenderState(job, owner, Studio.Status.COMPLETE, job.selection(), job.audioUpload(), List.of()))
