@@ -25,9 +25,11 @@ class LocalRenditions {
 	private final StudioFiles files;
 	private final StudioRepository projects;
 	private final StudioTimelineRepository timelines;
+	private final LocalMusic music;
 
 	LocalRenditions(JdbcClient db, ObjectMapper json, StudioFiles files, StudioRepository projects,
-			StudioTimelineRepository timelines) {
+			StudioTimelineRepository timelines, LocalMusic music) {
+		this.music = music;
 		this.db = db;
 		this.json = json;
 		this.files = files;
@@ -90,6 +92,31 @@ class LocalRenditions {
 		}
 	}
 
+	private Path score(UUID id) {
+		return files.video(id).resolveSibling("score.mp3");
+	}
+
+	// A completed movie already carries its soundtrack. For a first render keep the new local
+	// score in the private staging directory so an assembly retry does not regenerate it.
+	Path soundtrack(UUID id, Original original) throws IOException, InterruptedException {
+		if (original.audioUpload() != null) return files.audio(id, original.audioUpload());
+		if (original.selection().audioMode() != Studio.AudioMode.INSTRUMENTAL
+				|| !LocalMusic.supports(original.script().musicStyle()) || Files.isRegularFile(files.originalFootage(id)))
+			return null;
+		var output = score(id);
+		if (!Files.isRegularFile(output)) {
+			var track = music.compose(original.script().musicStyle(), false);
+			var staged = Files.createTempFile(output.getParent(), "score-", ".mp3");
+			try {
+				Files.write(staged, track);
+				Files.move(staged, output, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+			} finally {
+				Files.deleteIfExists(staged);
+			}
+		}
+		return output;
+	}
+
 	@Transactional(rollbackFor = IOException.class)
 	void publish(UUID id, long owner, Original original, Path ready) throws IOException {
 		var flow = original.source();
@@ -107,7 +134,8 @@ class LocalRenditions {
 					json.writeValueAsString(current.assets()), current.audioUpload());
 		}
 
-		var selection = Files.isRegularFile(files.originalFootage(id)) ? original.selection() : original.selection().withoutScore();
+		var selection = Files.isRegularFile(files.originalFootage(id)) || Files.isRegularFile(score(id)) || original.audioUpload() != null
+				? original.selection() : original.selection().withoutScore();
 		var linked = new ArrayList<Path>();
 		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
 			@Override public void afterCompletion(int status) {

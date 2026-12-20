@@ -319,11 +319,11 @@ class WanVideoJobs {
 				var input = animated ? work.resolve("shot-" + i + ".mp4") : files.photo(task.id, i, image);
 				shots.add(new LocalMovie.Shot(input, animated, cut.endSecond() - cut.startSecond(), LocalStoryboards.credit(image)));
 			}
-			var audio = job.audioUpload() == null ? null : files.audio(task.id, job.audioUpload());
-			var label = task.profile.model + (ready.size() < task.cuts.size() ? " 일부" : "");
+			var original = new LocalRenditions.Original(job);
+			var audio = copies.soundtrack(task.id, original);
 			movie.compose(task.id, shots, audio,
 					task.enhanced() > 0 || task.areaTop != null ? EditorResolution.FHD : EditorResolution.HD,
-					(staged, target) -> copies.publish(task.id, task.source.owner(), new LocalRenditions.Original(job), staged));
+					(staged, target) -> copies.publish(task.id, task.source.owner(), original, staged));
 		} finally { slots.release(); }
 	}
 }

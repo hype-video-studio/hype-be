@@ -95,8 +95,8 @@ class DepthVideoController {
 		return render(id, owner, body.revision(), (target, job, file) -> {
 			var work = Files.createTempDirectory(file.getParent(), "depth-");
 			try {
-				var audio = job.audioUpload() == null ? null : files.audio(target, job.audioUpload());
 				var original = new LocalRenditions.Original(job);
+				var audio = copies.soundtrack(target, original);
 				if (body.grids().size() == job.script().cuts().size()) {
 					var ready = DepthRenderer.complete(work, job, audio, files.originalFootage(target), out -> {
 						for (var grid : body.grids()) {
@@ -127,8 +127,8 @@ class DepthVideoController {
 				shots.add(new LocalMovie.Shot(source, false, cut.endSecond() - cut.startSecond(),
 						LocalStoryboards.credit(cut.photo()), null, crop));
 			}
-			var audio = job.audioUpload() == null ? null : files.audio(target, job.audioUpload());
 			var original = new LocalRenditions.Original(job);
+			var audio = copies.soundtrack(target, original);
 			movie.compose(target, shots, audio, EditorResolution.FHD,
 					(ready, video) -> copies.publish(target, owner, original, ready));
 		});

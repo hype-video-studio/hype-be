@@ -27,6 +27,7 @@ final class StudioDrafts {
 			var provider = Studio.LOCAL_OPENAI.equals(job.scriptProvider()) ? "openai" : job.scriptProvider();
 			var script = writeDraft(job, providers.script(provider), references);
 			ProviderMedia.check(destinations, job.prompt(), script);
+			if (job.localPipeline()) script = LocalMusic.withPreset(script, job.selection());
 			boolean saved = nextPhase == null ? jobs.checkpointScript(job, script) : jobs.checkpointScript(job, script, nextPhase);
 			return saved ? script : null;
 		} catch (RuntimeException ex) {

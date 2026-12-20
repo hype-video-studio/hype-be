@@ -100,7 +100,7 @@ class LocalProjects {
 
 	@Transactional(rollbackFor = IOException.class)
 	void finish(Studio.Job job, long owner, Path staged, Path target) throws IOException {
-		if (!jobs.updateRenderState(job, owner, Studio.Status.COMPLETE, job.selection().withoutScore(), job.audioUpload(), List.of()))
+		if (!jobs.updateRenderState(job, owner, Studio.Status.COMPLETE, job.selection(), job.audioUpload(), List.of()))
 			throw new ResponseStatusException(HttpStatus.CONFLICT);
 		Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
 	}

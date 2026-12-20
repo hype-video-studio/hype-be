@@ -32,7 +32,8 @@ class LocalVideoWorker {
 					return;
 				}
 				log.warn("Photo movie composition stopped for {} ({})", job.id(), error.getClass().getSimpleName());
-				jobs.finish(job, Studio.Status.VIDEO_FAILED, null, "LOCAL_COMPOSE_FAILED", 0);
+				jobs.finish(job, Studio.Status.VIDEO_FAILED, null,
+						error instanceof LocalStoryboards.MusicFailure ? "MUSIC_FAILED" : "LOCAL_COMPOSE_FAILED", 0);
 			}
 		}));
 	}

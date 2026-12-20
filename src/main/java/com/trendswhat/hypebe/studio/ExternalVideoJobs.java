@@ -77,7 +77,7 @@ class ExternalVideoJobs {
 
 	private Job latest(UUID source, long owner) {
 		return db.sql("""
-				SELECT v.*, TIMESTAMPDIFF(SECOND, v.touched_at, CURRENT_TIMESTAMP(6)) > 240 AS stale,
+				SELECT v.*, TIMESTAMPDIFF(SECOND, v.touched_at, CURRENT_TIMESTAMP(6)) > IF(v.phase = 'COMPOSING', 1500, 240) AS stale,
 				       EXISTS (SELECT 1 FROM studio_video_version r WHERE r.flow_id = v.source_id AND r.id = v.id) AS attached
 				FROM studio_external_video v JOIN flow f ON v.source_id = f.id
 				WHERE v.source_id = ? AND f.user_id = ? AND f.deleted_at IS NULL
@@ -147,11 +147,18 @@ class ExternalVideoJobs {
 		return new Job(job.id(), job.source(), job.snapshot(), phase, job.version() + 1, position, ticket, error);
 	}
 
+	private LocalRenditions.Original original(Job job) {
+		var snapshot = job.snapshot();
+		return new LocalRenditions.Original(job.source(), snapshot.selection(), snapshot.script(), snapshot.audioUpload());
+	}
+
+	Path soundtrack(Job job) throws IOException, InterruptedException {
+		return renditions.soundtrack(job.id(), original(job));
+	}
+
 	@Transactional(rollbackFor = IOException.class)
 	void publish(Job job, long owner, Path ready) throws IOException {
-		var snapshot = job.snapshot();
-		var original = new LocalRenditions.Original(job.source(), snapshot.selection(), snapshot.script(), snapshot.audioUpload());
-		renditions.publish(job.id(), owner, original, ready);
+		renditions.publish(job.id(), owner, original(job), ready);
 		move(job, owner, Phase.COMPLETE, job.position(), null, null);
 	}
 }

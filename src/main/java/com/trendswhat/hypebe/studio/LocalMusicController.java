@@ -27,7 +27,6 @@ import org.springframework.web.server.ResponseStatusException;
 @RequestMapping("/api/flows/{id}/studio/audio-edit/generate")
 @ConditionalOnProperty(name = "studio.script.provider", havingValue = "local")
 class LocalMusicController {
-	private static final int MINIMUM_MIB = 2304;
 	private final Users users;
 	private final StudioRepository projects;
 	private final TravelDestinations destinations;
@@ -98,7 +97,7 @@ class LocalMusicController {
 		project(id, owner);
 		var preview = find(id, owner);
 		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new Menu(model.installed(),
-				model.availableMiB(), MINIMUM_MIB, preview == null ? null : preview.status(), csrf.getToken()));
+				model.availableMiB(), LocalMusic.MINIMUM_MIB, preview == null ? null : preview.status(), csrf.getToken()));
 	}
 
 	@PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -112,7 +111,7 @@ class LocalMusicController {
 			if (latest != null && latest.thread.isAlive()) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
 			if (!model.installed()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
 			var memory = model.availableMiB();
-			if (memory >= 0 && memory < MINIMUM_MIB) throw new ResponseStatusException(HttpStatus.INSUFFICIENT_STORAGE);
+			if (memory >= 0 && memory < LocalMusic.MINIMUM_MIB) throw new ResponseStatusException(HttpStatus.INSUFFICIENT_STORAGE);
 			latest = new Preview(id, owner, request, model);
 			latest.thread.start();
 			return ResponseEntity.accepted().body(latest.status());

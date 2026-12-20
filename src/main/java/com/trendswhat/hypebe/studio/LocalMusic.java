@@ -16,6 +16,8 @@ import tools.jackson.databind.ObjectMapper;
 @Component
 @ConditionalOnProperty(name = "studio.script.provider", havingValue = "local")
 class LocalMusic {
+	static final int MINIMUM_MIB = 2304;
+	private final java.util.concurrent.locks.ReentrantLock synthesizer = new java.util.concurrent.locks.ReentrantLock();
 	private static final String SYNTH = "acestep-v15-turbo-Q4_K_M.gguf";
 	private static final List<String> WEIGHTS = List.of(SYNTH, "Qwen3-Embedding-0.6B-Q8_0.gguf", "vae-BF16.gguf");
 	private static final Map<String, Style> STYLES = Map.of(
@@ -74,7 +76,32 @@ class LocalMusic {
 				"seed", ThreadLocalRandom.current().nextInt(Integer.MAX_VALUE));
 	}
 
+	// The CLI only receives an installed preset. A script or edited caption cannot become a model prompt.
+	static Studio.Script withPreset(Studio.Script script, Studio.Selection selection) {
+		if (selection.audioMode() != Studio.AudioMode.INSTRUMENTAL || supports(script.musicStyle())) return script;
+		var topic = String.join(" ", script.title(), String.join(" ", selection.itinerary()),
+				java.util.Objects.requireNonNullElse(script.musicStyle(), "")).toLowerCase(java.util.Locale.ROOT);
+		var style = topic.matches(".*(노을|일몰|저녁|sunset).*") ? "해 질 무렵"
+				: topic.matches(".*(야경|밤|night).*") ? "도시의 밤"
+				: topic.matches(".*(맛집|카페|시장|jazz).*") ? "골목 카페"
+				: topic.matches(".*(바다|해변|해수욕장|항구|sea).*") ? "물결 산책"
+				: topic.matches(".*(궁|한옥|사찰|고궁|기와|가야금).*") ? "기와 너머"
+				: topic.matches(".*(숲|휴양림|계곡|forest).*") ? "숲 사이로" : "여행 노트";
+		return new Studio.Script(script.title(), style, script.cuts(), script.destination(), script.titleCaptions());
+	}
+
 	byte[] compose(String style, boolean percussion) throws IOException, InterruptedException {
+		synthesizer.lockInterruptibly();
+		try {
+			int memory = availableMiB();
+			if (!installed() || (memory >= 0 && memory < MINIMUM_MIB)) throw new IOException("Music unavailable");
+			return synthesize(style, percussion);
+		} finally {
+			synthesizer.unlock();
+		}
+	}
+
+	private byte[] synthesize(String style, boolean percussion) throws IOException, InterruptedException {
 		var work = Files.createTempDirectory("hype-music-");
 		try {
 			Files.write(work.resolve("music.json"), json.writeValueAsBytes(request(style, percussion)));

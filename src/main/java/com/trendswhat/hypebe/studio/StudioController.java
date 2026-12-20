@@ -161,6 +161,8 @@ class StudioController {
 		var musicStyle = job.selection().audioMode() == Studio.AudioMode.SILENT ? null : optionalText(edit.musicStyle());
 		var updated = new Studio.Script(edit.title().strip(), musicStyle, cuts, job.script().destination());
 		if (local == null) ProviderMedia.check(destinations, job.prompt(), updated);
+		else if (job.selection().audioMode() == Studio.AudioMode.INSTRUMENTAL && !LocalMusic.supports(musicStyle))
+			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
 		var script = local == null ? references.resolve(id, updated) : local.resolve(id, updated);
 		boolean pendingPhotos = needsPhotoWork(job.script(), script);
 		boolean saved = pendingPhotos ? jobs.updateScriptAndPrepare(job, owner, script) : jobs.updateScript(job, owner, script);
@@ -743,6 +745,18 @@ class StudioController {
 					continuityBreaks(job.script(), segments),
 					Studio.VideoWork.of(submitted.stream().filter(Studio.Asset::needsSubmission).map(Studio.Asset::segment).toList(), media),
 					submitted.getFirst().provider(), newAudio);
+		} else if (local != null && job.script() != null && job.selection() != null
+				&& (job.status() == REVIEW || job.status() == VIDEO_PENDING || job.status() == VIDEO_FAILED)
+				&& job.script().cuts().stream().noneMatch(cut -> cut.photo() == null)) {
+			var cuts = job.script().cuts();
+			var segments = IntStream.range(0, cuts.size()).mapToObj(index -> {
+				var cut = cuts.get(index);
+				return new Studio.Segment(cut.startSecond(), cut.endSecond(), cut.endSecond() - cut.startSecond(),
+						List.of(new Studio.Shot(index, cut.startSecond(), cut.endSecond())));
+			}).toList();
+			newAudio = job.usesGeneratedMusic() ? new Studio.AudioWork("ace-step-local", java.math.BigDecimal.ZERO) : null;
+			plan = new Studio.VideoPlan(segments, List.of(), List.of(), 0, null, null, List.of(),
+					new Studio.VideoWork(Studio.TOTAL_SECONDS, java.math.BigDecimal.ZERO), "local-photo", newAudio);
 		} else if (media != null && job.script() != null && job.script().cuts().stream().noneMatch(cut -> cut.photo() == null)) {
 			try {
 				var segments = SegmentPlanner.plan(job.script().cuts(), media.minimumSeconds(), media.maximumSeconds(),

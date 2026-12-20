@@ -22,7 +22,7 @@ import static org.mockito.Mockito.*;
 class LocalRenditionsTest {
 	private final StudioFiles files = mock(StudioFiles.class);
 	private final StudioRepository projects = mock(StudioRepository.class);
-	private final LocalRenditions renditions = new LocalRenditions(null, null, files, projects, null);
+	private final LocalRenditions renditions = new LocalRenditions(null, null, files, projects, null, mock(LocalMusic.class));
 	private final UUID flow = UUID.randomUUID();
 	private final UUID target = UUID.randomUUID();
 	private final Studio.Selection choice = new Studio.Selection(Studio.IdeaKind.kind1, "제주", "산책", Studio.AudioMode.SILENT);
@@ -119,7 +119,7 @@ class LocalRenditionsTest {
 		var timelines = mock(StudioTimelineRepository.class);
 		var job = complete(null, null);
 		when(projects.find(flow, 42L)).thenReturn(Optional.of(job));
-		var service = new LocalRenditions(db, JsonMapper.builder().build(), media, projects, timelines);
+		var service = new LocalRenditions(db, JsonMapper.builder().build(), media, projects, timelines, mock(LocalMusic.class));
 
 		TransactionSynchronizationManager.initSynchronization();
 		try {

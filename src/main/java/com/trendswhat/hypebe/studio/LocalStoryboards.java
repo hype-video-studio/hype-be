@@ -1,6 +1,8 @@
 package com.trendswhat.hypebe.studio;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -48,7 +50,7 @@ class LocalStoryboards {
 		var route = verifiedRoute(selected, input.itinerary());
 		var revised = forRoute(selected, route);
 		var selection = new Studio.Selection(input.kind(), revised.title(), revised.hook(), input.audioMode(), route, input.direction());
-		var script = resolve(job.id(), draft(revised, selection));
+		var script = resolve(job.id(), LocalMusic.withPreset(draft(revised, selection), selection));
 		projects.draft(job, owner, flow, selection, script);
 	}
 
@@ -216,6 +218,27 @@ class LocalStoryboards {
 				? limit(photo.credit() + "  ·  " + photo.license(), 44) : null;
 	}
 
+	static final class MusicFailure extends RuntimeException {
+		MusicFailure(Throwable cause) { super(cause); }
+	}
+
+	private Path score(Studio.Job job) throws InterruptedException {
+		try {
+			if (job.selection().audioMode() != Studio.AudioMode.INSTRUMENTAL) throw new IOException("Unsupported music mode");
+			var style = LocalMusic.withPreset(job.script(), job.selection()).musicStyle();
+			var track = music.compose(style, false);
+			var output = Files.createTempFile("hype-score-", ".mp3");
+			try {
+				return Files.write(output, track);
+			} catch (IOException failed) {
+				Files.deleteIfExists(output);
+				throw failed;
+			}
+		} catch (IOException | RuntimeException failed) {
+			throw new MusicFailure(failed);
+		}
+	}
+
 	void render(Studio.Job job, long owner) {
 		if (job.renderId() != null || job.publishedRenderId() != null) throw new ResponseStatusException(HttpStatus.CONFLICT);
 		if (!slots.tryAcquire()) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
@@ -227,9 +250,14 @@ class LocalStoryboards {
 				shots.add(new LocalMovie.Shot(files.photo(job.id(), shots.size(), photo), false,
 						cut.endSecond() - cut.startSecond(), credit(photo)));
 			}
-			var own = job.audioUpload() == null ? null : files.audio(job.id(), job.audioUpload());
-			movie.compose(job.id(), shots, own, EditorResolution.FHD,
-					(ready, target) -> projects.finish(job, owner, ready, target));
+			Path generated = job.usesGeneratedMusic() ? score(job) : null;
+			try {
+				var soundtrack = job.audioUpload() == null ? generated : files.audio(job.id(), job.audioUpload());
+				movie.compose(job.id(), shots, soundtrack, EditorResolution.FHD,
+						(ready, target) -> projects.finish(job, owner, ready, target));
+			} finally {
+				if (generated != null) Files.deleteIfExists(generated);
+			}
 		} catch (IOException error) {
 			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "Check images and audio", error);
 		} catch (InterruptedException error) {

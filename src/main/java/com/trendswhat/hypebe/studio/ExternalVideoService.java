@@ -185,9 +185,8 @@ class ExternalVideoService {
 				var source = external ? clip(job, index) : files.photo(job.id(), index, photo);
 				shots.add(new LocalMovie.Shot(source, external, cut.endSecond() - cut.startSecond(), LocalStoryboards.credit(photo)));
 			}
-			var music = snapshot.audioUpload() == null ? null : files.audio(job.id(), snapshot.audioUpload());
 			try {
-				movie.compose(job.id(), shots, music, snapshot.consent().model().grid,
+				movie.compose(job.id(), shots, jobs.soundtrack(active), snapshot.consent().model().grid,
 						(ready, target) -> jobs.publish(active, owner, ready));
 			} catch (IOException | InterruptedException | RuntimeException failed) {
 				if (failed instanceof InterruptedException) Thread.currentThread().interrupt();

@@ -348,8 +348,11 @@ final class Studio {
 
 		// A saved default may change without a script edit. Bind a new generation to both.
 		String generationRevision() {
-			if (publishedRenderId == null) return scriptRevision();
-			return digest((scriptRevision() + "|" + publishedRenderId).getBytes(StandardCharsets.UTF_8));
+			// A published id already binds the soundtrack, even when it differs from the last attempt.
+			if (publishedRenderId != null) return digest((scriptRevision() + "|" + publishedRenderId).getBytes(StandardCharsets.UTF_8));
+			boolean score = status != Status.COMPLETE && usesGeneratedMusic() && script != null && LocalMusic.supports(script.musicStyle());
+			if (audioUpload == null && !score) return scriptRevision();
+			return digest((scriptRevision() + "|" + audioUpload + "|" + score).getBytes(StandardCharsets.UTF_8));
 		}
 
 		// Completed projects keep a copy of the original movie, including its recorded audio.

@@ -280,7 +280,8 @@ class StudioRepository {
 		var token = UUID.randomUUID().toString();
 		if (db.sql("""
 				UPDATE flow_studio s JOIN flow f ON f.id = s.flow_id
-				SET s.lease_token = :token, s.lease_until = DATE_ADD(CURRENT_TIMESTAMP(6), INTERVAL 10 MINUTE)
+				SET s.lease_token = :token, s.lease_until = DATE_ADD(CURRENT_TIMESTAMP(6),
+				    INTERVAL (IF(s.error_code = 'LOCAL_COMPOSE', 25, 10)) MINUTE)
 				WHERE s.flow_id = :id AND f.deleted_at IS NULL AND s.status IN ('SCRIPT_PENDING', 'VIDEO_PENDING')
 				  AND %s
 				  AND s.next_run <= CURRENT_TIMESTAMP(6)
