@@ -21,6 +21,16 @@ V25 adds the production snapshot. V26 adds the queue timestamp and index. The cl
 
 The project folder contains the raw shots, an optional full-length music track, the 30-second master with original sound and a combined preview when music is selected. The editor uses the master and the independent music clip. It can adjust or remove the score without losing dialogue.
 
+### Editing an existing production
+
+The original production command sequence is unchanged. The editor reads the current master, timing and audio arrangement. Suggestions never start a production job. Project changes still use the existing timeline and audio endpoints with their own revision checks.
+
+- `GET /api/flows/{id}/studio/timeline/filmstrip` returns a JPEG sampled once per second, in source order. It shares owner and version checks and the FFmpeg extraction slot with individual frames. The server caches the file by source identity, size and modification time. The browser can display the individual stills while waiting.
+- Ordinary edits are interpreted by the client. `GET /api/flows/{id}/studio/edit-assistant` returns availability, remaining quota and a session CSRF token. It makes no model request. The owner must have a completed production.
+- An optional `POST` to that endpoint requires `X-CSRF-TOKEN`, a UUID `requestId`, `confirmed: true` and a validated `input`. It uses the existing server-side OpenAI configuration. The client asks for permission on each request. The projection includes the user’s text, frame, cut titles and boundaries, music levels and ranges, caption and sound state. The assistant returns either a short question or up to eight bounded edit proposals for client review. It has no access to file selection, saving or exporting.
+- Flyway V27 records the owner, request ID and UTC date only. The editor reserves one of 20 daily requests per user before contacting the provider. Reusing an ID is rejected. A timeout can still be billable, so the service does not retry automatically. A disabled provider returns `503` without reserving quota. Client-side editing remains available.
+- `./gradlew test --tests '*EditAssistantTest' --tests '*EditorFramesTest'` exercises validation, permissions, typed responses, failure behavior and filmstrip caching. The model is mocked. The image sampling test runs when FFmpeg is installed.
+
 ## Local setup
 
 - Use Java 25, MySQL, FFmpeg with libx264 and drawtext, ffprobe, Fontconfig and a Korean font such as Noto Sans CJK KR.
