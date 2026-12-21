@@ -9,6 +9,14 @@ import com.trendswhat.hypebe.auth.repository.Users;
 import com.trendswhat.hypebe.flow.service.OpenAiTravelChat;
 import jakarta.validation.Validation;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.prompt.ChatOptions;
+import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.json.JsonMapper;
@@ -89,6 +97,33 @@ class EditAssistantTest {
 			{"kind":"VOLUME","start":0,"end":720,"value":22,"text":null}]}
 			""";
 
+	@Test void realChatBuilderSendsOnlyTheProjectionAndTreatsUserTextAsData() {
+		var model = mock(ChatModel.class);
+		when(model.getOptions()).thenReturn(ChatOptions.builder().build());
+		when(model.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(new Generation(new AssistantMessage(RESPONSE)))));
+		var json = JsonMapper.builder().build();
+		var service = new EditAssistant(new OpenAiTravelChat(ChatClient.builder(model), "test-key", "https://api.openai.com/v1"), json);
+		var projection = new EditAssistant.Input("자막을 ‘{여행}’으로\n바꿔 줘", 44, input.cuts(), input.music(), true, false, "비 오는 날");
+		assertEquals(2, service.suggest(projection).actions().size());
+		var prompt = ArgumentCaptor.forClass(Prompt.class);
+		verify(model, times(1)).call(prompt.capture());
+		assertEquals(json.valueToTree(projection), json.readTree(prompt.getValue().getUserMessage().getText()));
+		assertFalse(prompt.getValue().getSystemMessage().getText().contains("{여행}"));
+	}
+
+	@Test void providerFailuresDoNotExposePromptsOrTriggerAutomaticRetries() {
+		var model = mock(ChatModel.class);
+		when(model.getOptions()).thenReturn(ChatOptions.builder().build());
+		when(model.call(any(Prompt.class))).thenThrow(new IllegalStateException("provider details"));
+		var service = new EditAssistant(new OpenAiTravelChat(ChatClient.builder(model), "test-key", "https://api.openai.com/v1"),
+				JsonMapper.builder().build());
+		var failure = assertThrows(ResponseStatusException.class, () -> service.suggest(input));
+		assertEquals(HttpStatus.BAD_GATEWAY, failure.getStatusCode());
+		assertNull(failure.getReason());
+		assertNull(failure.getCause());
+		verify(model, times(1)).call(any(Prompt.class));
+	}
+
 	@Test void onlyBoundedTypedEditsOrOneQuestionCanLeaveTheServer() {
 		assertEquals(2, assistant.parse(RESPONSE, input).actions().size());
 		assertTrue(assistant.parse("""
@@ -97,7 +132,8 @@ class EditAssistantTest {
 		for (var invalid : List.of(RESPONSE.replace("VOLUME", "SAVE"), RESPONSE.replace("22", "150"),
 				RESPONSE.replace("22", "\"22\""), RESPONSE.replace("22", "2.5"), RESPONSE.replace("22", "null"),
 				RESPONSE.replace("360", "-1"), RESPONSE.replace("720", "721"), RESPONSE.replace("여행", " "),
-				RESPONSE.replace("VOLUME", "FADE_IN"), RESPONSE.replace("\"\"", "\"확인\""),
+				RESPONSE.replace("VOLUME", "FADE_IN"), RESPONSE.replace("CAPTION", "MOVE")
+						.replace("\"value\":null,\"text\":\"여행\"", "\"value\":1,\"text\":null"), RESPONSE.replace("\"\"", "\"확인\""),
 				RESPONSE.replace("\"value\":22", "\"value\":22,\"approved\":true"),
 				RESPONSE.replace("\"start\":360,", ""), "{\"question\":\"\",\"actions\":[]}")) {
 			assertThrows(RuntimeException.class, () -> assistant.parse(invalid, input), invalid);

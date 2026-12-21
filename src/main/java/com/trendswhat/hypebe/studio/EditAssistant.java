@@ -110,7 +110,8 @@ class EditAssistant {
 			Require existing music. FADE_IN/OUT fades picture from/to black on one whole cut, value 0..48 frames.
 			A soft transition between cuts uses short FADE_OUT then FADE_IN. MOVE uses one whole cut and value
 			is its final 1-based position. Do not combine MOVE or SPLIT with other timeline changes.
-			SPLIT, MARKER (short text label), SEEK use a single frame [start,start+1). Never remove footage.
+			SPLIT, MARKER (short text label), SEEK use a single frame [start,start+1). SEEK must stand alone.
+			Never remove footage.
 			""";
 
 	Suggestion suggest(Input input) {
@@ -141,6 +142,9 @@ class EditAssistant {
 		var result = json.treeToValue(node, Suggestion.class);
 		if (result.question.length() > 200 || result.actions.isEmpty() == result.question.isBlank()
 				|| !result.actions.stream().allMatch(a -> a.valid(input))) throw new IllegalArgumentException();
+		if (result.actions.size() > 1 && result.actions.stream()
+				.anyMatch(a -> a.kind == Kind.SPLIT || a.kind == Kind.MOVE || a.kind == Kind.SEEK))
+			throw new IllegalArgumentException();
 		return result;
 	}
 }
