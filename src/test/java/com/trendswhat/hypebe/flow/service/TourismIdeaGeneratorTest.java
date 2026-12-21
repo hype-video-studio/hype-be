@@ -11,6 +11,8 @@ import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.openai.responses.HostedTool;
+import org.springframework.ai.openai.responses.OpenAiResponsesChatOptions;
 import org.springframework.ai.openai.responses.OpenAiResponsesChatModel;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -53,10 +55,51 @@ class TourismIdeaGeneratorTest {
 		ordered.verify(usage).reserve(42L);
 		ordered.verify(model).call(prompt.capture());
 		verifyNoMoreInteractions(usage, model);
+		assertWebSearch(prompt.getValue());
 		var data = prompt.getValue().getUserMessage().getText();
 		assertTrue(data.contains("경주") && data.contains("월정교") && data.contains("주말") && data.contains("야경"));
 		assertFalse(data.contains("개인 메모") || data.contains("기기에 보관"));
 		assertTrue(result.ideas().stream().allMatch(card -> card.itinerary().equals(List.of("월정교"))));
+	}
+
+	private void assertWebSearch(Prompt prompt) {
+		var options = assertInstanceOf(OpenAiResponsesChatOptions.class, prompt.getOptions());
+		assertEquals("required", options.getToolChoice());
+		assertNull(options.getMaxToolCalls());
+		var search = assertInstanceOf(HostedTool.WebSearch.class, options.getHostedTools().getFirst());
+		assertTrue(search.allowedDomains().isEmpty());
+		assertEquals("high", search.searchContextSize());
+	}
+
+	@Test
+	void researchesEvenCatalogRoutesAndKeepsTheSelectedStops() {
+		var routes = new FlowIdeas(cards.ideas().stream().map(card -> new FlowIdeas.Idea(card.kind(),
+				card.topic(), card.title(), "기존 설명", card.lyrics(), List.of("월정교", "첨성대", "동궁과 월지"))).toList());
+		when(catalog.ideasFor("경주 홍보영상")).thenReturn(Optional.of(routes));
+		when(model.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(
+				new Generation(new AssistantMessage(json.writeValueAsString(cards))))));
+		var result = generator.generate("경주 홍보영상", 42L);
+		var prompt = ArgumentCaptor.forClass(Prompt.class);
+		verify(model).call(prompt.capture());
+		assertWebSearch(prompt.getValue());
+		assertTrue(prompt.getValue().getUserMessage().getText().contains("동궁과 월지"));
+		assertEquals(routes.ideas().getFirst().itinerary(), result.ideas().getFirst().itinerary());
+		assertEquals("남천이 비추는 다리", result.ideas().getFirst().hook());
+	}
+
+	@Test
+	void removesCitationsWhenReadingGeneratedOrSavedCards() {
+		var citation = " ([access.visitkorea.or.kr](https://access.visitkorea.or.kr/ms/detail.do?cotId=123))";
+		var raw = json.writeValueAsString(cards)
+				.replace("남천이 비추는 다리", "남천이 비추는 다리." + citation + citation + " (야경)")
+				.replace("월정교 야경", "월정교 야경 https://example.org/night")
+				.replace("물결", "물결 [기사](https://example.org/news)");
+		var clean = json.readValue(raw, FlowIdeas.class);
+		for (var card : clean.ideas()) {
+			assertEquals("남천이 비추는 다리. (야경)", card.hook());
+			assertEquals("월정교 야경", card.title());
+			assertEquals("물결", card.lyrics().lines().get(1));
+		}
 	}
 
 	@Test
@@ -67,8 +110,6 @@ class TourismIdeaGeneratorTest {
 		assertEquals(cards, studio.generate("경주 홍보영상", 42L));
 		verify(planner).plan("경주 홍보영상", 42L, List.of());
 		verify(catalog, never()).ideasFor(anyString());
-		when(catalog.ideasFor("경주 홍보영상")).thenReturn(Optional.of(cards));
-		assertEquals(cards, generator.generate("경주 홍보영상", 42L));
 		assertThrows(TravelDestinations.Required.class, () -> generator.generate("경주 여행, 소스 코드 작성", 42L));
 		for (var prompt : List.of("서울 맛집", "서울 카페 추천", "서울 박물관", "부산 광안리 호텔 예약")) {
 			assertThrows(TravelDestinations.Required.class, () -> generator.generate(prompt, 42L));

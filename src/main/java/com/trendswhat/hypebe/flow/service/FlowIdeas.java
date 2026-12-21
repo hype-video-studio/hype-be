@@ -2,10 +2,22 @@ package com.trendswhat.hypebe.flow.service;
 
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 import com.fasterxml.jackson.annotation.JsonInclude;
 
 public record FlowIdeas(List<Idea> ideas) {
 	public static final int MAX_IDEAS = 8;
+	// Applied both to new model output and to previously stored JSON.
+	private static final String LINK = "\\[[^\\]\\r\\n]*\\]\\(https?://[^\\s)]+\\)"
+			+ "|<?https?://[^\\s)<>]+>?|\\x{E200}cite[^\\x{E201}]*\\x{E201}";
+	private static final Pattern CITATION = Pattern.compile(
+			"\\(\\s*(?:" + LINK + ")\\s*\\)|" + LINK, Pattern.CASE_INSENSITIVE);
+
+	private static String cardText(String value) {
+		if (value == null || !CITATION.matcher(value).find()) return value;
+		return CITATION.matcher(value).replaceAll("").replaceAll(" {2,}", " ").strip();
+	}
+
 	public enum Kind { kind1, kind2, kind3 }
 	public record Shot(String scene, String motion) {}
 	public record Treatment(String style, String transition, String reason, List<String> choices,
@@ -37,12 +49,17 @@ public record FlowIdeas(List<Idea> ideas) {
 		}
 
 		public Idea {
+			topic = cardText(topic);
+			title = cardText(title);
+			hook = cardText(hook);
 			itinerary = itinerary == null ? List.of() : List.copyOf(itinerary);
 		}
 	}
 	public record Lyrics(String title, String genre, List<String> lines) {
 		public Lyrics {
-			lines = List.copyOf(lines);
+			title = cardText(title);
+			genre = cardText(genre);
+			lines = lines.stream().map(FlowIdeas::cardText).toList();
 			if (title == null || title.isBlank() || genre == null || genre.isBlank()
 					|| lines.size() != 3 || lines.stream().anyMatch(String::isBlank)) {
 				throw new IllegalArgumentException("Expected a song with three ten-second sections");

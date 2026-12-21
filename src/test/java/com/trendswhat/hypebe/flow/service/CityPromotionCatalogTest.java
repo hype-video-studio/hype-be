@@ -2,7 +2,6 @@ package com.trendswhat.hypebe.flow.service;
 
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.Test;
@@ -61,13 +60,9 @@ class CityPromotionCatalogTest {
 	}
 
 	@Test
-	void onlySkipsWebWhenStableEvidenceCoversTheRequest() {
+	void identifiesTimeSensitiveRequestsForCityRoutes() {
 		assertTrue(CityPromotionCatalog.needsFreshSources("부산 이번 주말 축제 일정"));
 		assertTrue(CityPromotionCatalog.needsFreshSources("수원 화성 운영 시간"));
 		assertFalse(CityPromotionCatalog.needsFreshSources("부산 해안 여행 홍보영상"));
-		var request = new TourismIdeaGenerator.Search("경주시", List.of("첨성대"));
-		List<Map<String, Object>> single = List.of(Map.of("title", "경주 첨성대 [안내]", "overview", "신라 시대 유적", "score", 6));
-		assertTrue(TourismIdeaGenerator.hasEnoughEvidence("경주 첨성대 홍보영상", request, single));
-		assertFalse(TourismIdeaGenerator.hasEnoughEvidence("경주 월정교 홍보영상", request, single));
 	}
 }
