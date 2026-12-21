@@ -1,5 +1,6 @@
 package com.trendswhat.hypebe.studio;
 
+import java.security.Principal;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -12,7 +13,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpStatus;
-import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.ObjectMapper;
 
@@ -26,7 +26,7 @@ class LocalProviderFlowTest {
 	private final LocalArtwork artwork = mock(LocalArtwork.class);
 	private final ScriptGenerator writer = mock(ScriptGenerator.class);
 	private final LocalStoryboards local = mock(LocalStoryboards.class);
-	private final OidcUser user = mock(OidcUser.class);
+	private final Principal user = mock(Principal.class);
 	private final UUID id = UUID.randomUUID();
 	private final List<String> route = List.of("경복궁", "광화문", "서울숲");
 	private final FlowIdeas.Idea card = new FlowIdeas.Idea(FlowIdeas.Kind.kind1, "서울 여행", "서울 산책", "도심을 걷다", null, route);
@@ -43,7 +43,7 @@ class LocalProviderFlowTest {
 	@BeforeEach void setUp() {
 		var flows = mock(FlowRepository.class);
 		var users = mock(Users.class);
-		when(user.getSubject()).thenReturn("owner");
+		when(user.getName()).thenReturn("owner");
 		when(users.idForSubject("owner")).thenReturn(42L);
 		when(flows.findByIdAndOwner(id, 42L)).thenReturn(Optional.of(new FlowRepository.Flow(card.topic(), List.of(card))));
 		when(writer.available()).thenReturn(true);

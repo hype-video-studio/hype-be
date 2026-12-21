@@ -1,13 +1,12 @@
 package com.trendswhat.hypebe.studio;
 
+import java.security.Principal;
 import java.util.List;
 import java.util.UUID;
 
 import com.trendswhat.hypebe.auth.repository.Users;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.MediaType;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.web.bind.annotation.*;
 
@@ -33,8 +32,8 @@ class WanVideoController {
 	record Progress(Status latest) {}
 
 	@GetMapping
-	Menu inspect(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user, CsrfToken csrf) {
-		var owner = users.idForSubject(user.getSubject());
+	Menu inspect(@PathVariable UUID id, Principal user, CsrfToken csrf) {
+		var owner = users.idForSubject(user.getName());
 		var project = copies.eligible(id, owner);
 		var cuts = project.script().cuts();
 		var scenes = java.util.stream.IntStream.range(0, cuts.size()).mapToObj(i -> {
@@ -46,17 +45,17 @@ class WanVideoController {
 	}
 
 	@GetMapping("/status")
-	Progress status(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user) {
-		return new Progress(jobs.latest(id, users.idForSubject(user.getSubject())));
+	Progress status(@PathVariable UUID id, Principal user) {
+		return new Progress(jobs.latest(id, users.idForSubject(user.getName())));
 	}
 
 	@PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
-	Status start(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user, @RequestBody Selection request) {
-		return jobs.start(id, users.idForSubject(user.getSubject()), request);
+	Status start(@PathVariable UUID id, Principal user, @RequestBody Selection request) {
+		return jobs.start(id, users.idForSubject(user.getName()), request);
 	}
 
 	@PostMapping(value = "/{task}/cancel", consumes = MediaType.APPLICATION_JSON_VALUE)
-	Status cancel(@PathVariable UUID id, @PathVariable UUID task, @AuthenticationPrincipal OidcUser user) {
-		return jobs.cancel(id, users.idForSubject(user.getSubject()), task);
+	Status cancel(@PathVariable UUID id, @PathVariable UUID task, Principal user) {
+		return jobs.cancel(id, users.idForSubject(user.getName()), task);
 	}
 }

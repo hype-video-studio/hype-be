@@ -2,6 +2,7 @@ package com.trendswhat.hypebe.studio;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.security.Principal;
 import java.util.UUID;
 
 import com.trendswhat.hypebe.auth.repository.Users;
@@ -10,8 +11,6 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -30,15 +29,15 @@ class LocalExportController {
 	}
 
 	@GetMapping
-	LocalExportHistory.Page versions(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user,
+	LocalExportHistory.Page versions(@PathVariable UUID id, Principal user,
 			@RequestParam(defaultValue = "1") int page) {
-		return history.list(id, users.idForSubject(user.getSubject()), page);
+		return history.list(id, users.idForSubject(user.getName()), page);
 	}
 
 	@GetMapping("/{revision}/bundle")
-	void bundle(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user, @PathVariable String revision,
+	void bundle(@PathVariable UUID id, Principal user, @PathVariable String revision,
 			HttpServletResponse response) throws IOException {
-		var saved = history.load(id, users.idForSubject(user.getSubject()), revision);
+		var saved = history.load(id, users.idForSubject(user.getName()), revision);
 		var file = files.editorExport(id, saved.video());
 		var vtt = saved.captions() ? files.editorCaptionFile(id, saved.video()) : null;
 		if (!Files.isRegularFile(file) || vtt != null && !Files.isRegularFile(vtt))

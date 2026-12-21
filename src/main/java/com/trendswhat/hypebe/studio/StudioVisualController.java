@@ -2,6 +2,7 @@ package com.trendswhat.hypebe.studio;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.security.Principal;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -14,8 +15,6 @@ import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -43,14 +42,14 @@ class StudioVisualController {
 	}
 
 	@GetMapping
-	List<StudioVisual.Asset> assets(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user) {
+	List<StudioVisual.Asset> assets(@PathVariable UUID id, Principal user) {
 		owner(id, user);
 		return visuals.assets(id);
 	}
 
 	@PostMapping(consumes = MediaType.APPLICATION_OCTET_STREAM_VALUE)
 	ResponseEntity<StudioVisual.Asset> upload(@PathVariable UUID id, @RequestParam String name,
-			@AuthenticationPrincipal OidcUser user, HttpServletRequest request) {
+			Principal user, HttpServletRequest request) {
 		long owner = owner(id, user);
 		var label = name.replaceAll("[\\p{Cntrl}]", "").strip();
 		if (label.isBlank() || label.length() > 140) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
@@ -88,7 +87,7 @@ class StudioVisualController {
 	}
 
 	@GetMapping("/{media}/content")
-	ResponseEntity<Resource> content(@PathVariable UUID id, @PathVariable UUID media, @AuthenticationPrincipal OidcUser user) {
+	ResponseEntity<Resource> content(@PathVariable UUID id, @PathVariable UUID media, Principal user) {
 		owner(id, user);
 		var asset = visuals.assets(id).stream().filter(item -> item.id().equals(media)).findFirst()
 				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
@@ -99,7 +98,7 @@ class StudioVisualController {
 	}
 
 	@GetMapping("/{media}/thumbnail")
-	ResponseEntity<Resource> thumbnail(@PathVariable UUID id, @PathVariable UUID media, @AuthenticationPrincipal OidcUser user) {
+	ResponseEntity<Resource> thumbnail(@PathVariable UUID id, @PathVariable UUID media, Principal user) {
 		owner(id, user);
 		var asset = visuals.assets(id).stream().filter(item -> item.id().equals(media)).findFirst()
 				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
@@ -110,8 +109,8 @@ class StudioVisualController {
 				.body(new FileSystemResource(file));
 	}
 
-	private long owner(UUID flow, OidcUser user) {
-		var owner = users.idForSubject(user.getSubject());
+	private long owner(UUID flow, Principal user) {
+		var owner = users.idForSubject(user.getName());
 		if (jobs.find(flow, owner).isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 		return owner;
 	}

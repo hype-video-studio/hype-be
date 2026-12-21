@@ -1,6 +1,7 @@
 package com.trendswhat.hypebe.studio;
 
 import java.io.IOException;
+import java.security.Principal;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -12,8 +13,6 @@ import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
@@ -38,8 +37,8 @@ class ProjectCopyController {
 
 	@PostMapping(value = "/api/flows/{id}/copies", consumes = MediaType.APPLICATION_JSON_VALUE)
 	@ResponseStatus(HttpStatus.CREATED)
-	Copy create(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user, @Valid @RequestBody Name body) {
-		long owner = users.idForSubject(user.getSubject());
+	Copy create(@PathVariable UUID id, Principal user, @Valid @RequestBody Name body) {
+		long owner = users.idForSubject(user.getName());
 		if (body.storyboardRevision() != null) {
 			if (body.exportRevision() != null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
 			return new Copy(local.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND))

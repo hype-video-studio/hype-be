@@ -1,5 +1,6 @@
 package com.trendswhat.hypebe.flow.controller;
 
+import java.security.Principal;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -8,7 +9,6 @@ import com.trendswhat.hypebe.flow.repository.FlowRepository;
 import com.trendswhat.hypebe.flow.service.LocalPlaces;
 import com.trendswhat.hypebe.flow.service.LocalPlaceSearch;
 import org.junit.jupiter.api.Test;
-import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.web.server.ResponseStatusException;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -18,13 +18,13 @@ class LocalGalleryControllerTest {
 	private final FlowRepository flows = mock(FlowRepository.class);
 	private final LocalPlaceSearch search = mock(LocalPlaceSearch.class);
 	private final Users users = mock(Users.class);
-	private final OidcUser user = mock(OidcUser.class);
+	private final Principal user = mock(Principal.class);
 	private final LocalGalleryController controller = new LocalGalleryController(mock(LocalPlaces.class), search, flows, users);
 	private final UUID id = UUID.randomUUID();
 
 	@Test
 	void onlyTheOwnerCanReadSuggestionsAndSearchDoesNotGenerateIdeas() {
-		when(user.getSubject()).thenReturn("travel");
+		when(user.getName()).thenReturn("travel");
 		when(users.idForSubject("travel")).thenReturn(91L);
 		assertEquals(404, assertThrows(ResponseStatusException.class,
 				() -> controller.options(id, user, "서울")).getStatusCode().value());

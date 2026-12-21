@@ -1,6 +1,7 @@
 package com.trendswhat.hypebe.studio;
 
 import java.nio.file.Path;
+import java.security.Principal;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -16,7 +17,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.function.Executable;
 import org.springframework.http.HttpStatus;
-import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.security.web.csrf.DefaultCsrfToken;
 import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.ObjectMapper;
@@ -29,7 +29,7 @@ class LocalMusicTest {
 	private static final LocalMusicController.Request REQUEST = new LocalMusicController.Request(STYLE, false);
 	private static final DefaultCsrfToken CSRF = new DefaultCsrfToken("X-CSRF-TOKEN", "_csrf", "test-token");
 	private final UUID project = UUID.randomUUID();
-	private final OidcUser owner = mock(OidcUser.class);
+	private final Principal owner = mock(Principal.class);
 	private final Users users = mock(Users.class);
 	private final StudioRepository projects = mock(StudioRepository.class);
 	private final TravelDestinations destinations = mock(TravelDestinations.class);
@@ -37,7 +37,7 @@ class LocalMusicTest {
 	private final LocalMusicController controller = new LocalMusicController(users, projects, destinations, model);
 
 	LocalMusicTest() {
-		when(owner.getSubject()).thenReturn("owner");
+		when(owner.getName()).thenReturn("owner");
 		when(users.idForSubject("owner")).thenReturn(1L);
 		saveJob(Studio.Status.COMPLETE, List.of());
 	}
@@ -125,8 +125,8 @@ class LocalMusicTest {
 		expect(HttpStatus.CONFLICT, () -> controller.preview(project, first.id(), owner));
 		expect(HttpStatus.TOO_MANY_REQUESTS, () -> controller.compose(project, owner, REQUEST));
 
-		var otherOwner = mock(OidcUser.class);
-		when(otherOwner.getSubject()).thenReturn("other");
+		var otherOwner = mock(Principal.class);
+		when(otherOwner.getName()).thenReturn("other");
 		when(users.idForSubject("other")).thenReturn(2L);
 		var saved = projects.find(project, 1L);
 		when(projects.find(project, 2L)).thenReturn(saved);

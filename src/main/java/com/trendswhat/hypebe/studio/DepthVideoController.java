@@ -3,6 +3,7 @@ package com.trendswhat.hypebe.studio;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.Principal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -11,8 +12,6 @@ import com.trendswhat.hypebe.auth.repository.Users;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
@@ -57,8 +56,8 @@ class DepthVideoController {
 	}
 
 	@GetMapping
-	Plan info(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user, CsrfToken csrf) {
-		var job = copies.eligible(id, users.idForSubject(user.getSubject()));
+	Plan info(@PathVariable UUID id, Principal user, CsrfToken csrf) {
+		var job = copies.eligible(id, users.idForSubject(user.getName()));
 		var scenes = new ArrayList<Scene>();
 		for (var cut : job.script().cuts()) {
 			scenes.add(new Scene(scenes.size(), cut.title(), cut.endSecond() - cut.startSecond(),
@@ -74,9 +73,9 @@ class DepthVideoController {
 	}
 
 	@PostMapping(value = "/preview", consumes = MediaType.APPLICATION_JSON_VALUE, produces = "video/mp4")
-	byte[] preview(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user, @RequestBody Request body)
+	byte[] preview(@PathVariable UUID id, Principal user, @RequestBody Request body)
 			throws IOException, InterruptedException {
-		var job = copies.eligible(id, users.idForSubject(user.getSubject()));
+		var job = copies.eligible(id, users.idForSubject(user.getName()));
 		body.verify(job, true);
 		if (!slots.tryAcquire()) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
 		try {
@@ -89,8 +88,8 @@ class DepthVideoController {
 	}
 
 	@PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
-	Result create(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user, @RequestBody Request body) {
-		long owner = users.idForSubject(user.getSubject());
+	Result create(@PathVariable UUID id, Principal user, @RequestBody Request body) {
+		long owner = users.idForSubject(user.getName());
 		body.verify(copies.eligible(id, owner), false);
 		return render(id, owner, body.revision(), (target, job, file) -> {
 			var work = Files.createTempDirectory(file.getParent(), "depth-");
@@ -115,8 +114,8 @@ class DepthVideoController {
 	}
 
 	@PostMapping(value = "/framing", consumes = MediaType.APPLICATION_JSON_VALUE)
-	Result frame(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user, @RequestBody PortraitCamera.Request body) {
-		long owner = users.idForSubject(user.getSubject());
+	Result frame(@PathVariable UUID id, Principal user, @RequestBody PortraitCamera.Request body) {
+		long owner = users.idForSubject(user.getName());
 		body.verify(copies.eligible(id, owner));
 		return render(id, owner, body.revision(), (target, job, file) -> {
 			var shots = new ArrayList<LocalMovie.Shot>();

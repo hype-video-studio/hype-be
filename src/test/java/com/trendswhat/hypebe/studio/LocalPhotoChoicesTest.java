@@ -2,6 +2,7 @@ package com.trendswhat.hypebe.studio;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.Principal;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -12,7 +13,6 @@ import com.trendswhat.hypebe.flow.repository.FlowRepository;
 import com.trendswhat.hypebe.flow.service.TravelDestinations;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
@@ -30,7 +30,7 @@ class LocalPhotoChoicesTest {
 	private final StudioFiles files = spy(new StudioFiles());
 	private final PlacePhotos places = mock(PlacePhotos.class);
 	private final ReferenceImageGenerator images = mock(ReferenceImageGenerator.class);
-	private final OidcUser user = mock(OidcUser.class);
+	private final Principal user = mock(Principal.class);
 	private final Studio.Photo card = new Studio.Photo("urn:hype:card:test", null, "Hype", "장면 카드");
 	private final Studio.Photo actual = new Studio.Photo("https://tong.visitkorea.or.kr/test.jpg", null, "한국관광공사", "공공누리 제1유형");
 	private final StudioReferences.Choice saved = new StudioReferences.Choice(StudioFiles.photoKey(card), card);
@@ -40,7 +40,7 @@ class LocalPhotoChoicesTest {
 
 	private StudioController controller() throws Exception {
 		var users = mock(Users.class);
-		when(user.getSubject()).thenReturn("owner");
+		when(user.getName()).thenReturn("owner");
 		when(users.idForSubject("owner")).thenReturn(21L);
 		when(jobs.find(flow, 21L)).thenReturn(Optional.of(job));
 		when(studio.lookupEnabled()).thenReturn(true);

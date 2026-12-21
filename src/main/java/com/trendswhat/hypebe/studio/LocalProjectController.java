@@ -3,6 +3,7 @@ package com.trendswhat.hypebe.studio;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.Principal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -16,8 +17,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -47,9 +46,9 @@ class LocalProjectController {
 	ResponseEntity<?> create(@RequestParam @NotBlank @Size(max = 100) String title, @RequestParam boolean sample,
 			@RequestParam(defaultValue = "false") boolean keepSound,
 			@RequestParam(defaultValue = "false") boolean fileCaptions,
-			@RequestParam(required = false, name = "files") List<MultipartFile> uploads, @AuthenticationPrincipal OidcUser user)
+			@RequestParam(required = false, name = "files") List<MultipartFile> uploads, Principal user)
 			throws IOException {
-		long owner = users.idForSubject(user.getSubject());
+		long owner = users.idForSubject(user.getName());
 		var sources = uploads == null ? List.<MultipartFile>of() : uploads;
 		if (sample != sources.isEmpty() || sources.size() > Studio.MAX_CUTS) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
 		if (sources.stream().mapToLong(MultipartFile::getSize).sum() > 120_000_000)

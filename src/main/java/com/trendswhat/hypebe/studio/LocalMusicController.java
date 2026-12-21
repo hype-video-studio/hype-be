@@ -1,6 +1,7 @@
 package com.trendswhat.hypebe.studio;
 
 import java.io.IOException;
+import java.security.Principal;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -16,8 +17,6 @@ import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
@@ -92,8 +91,8 @@ class LocalMusicController {
 	}
 
 	@GetMapping
-	ResponseEntity<Menu> inspect(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user, CsrfToken csrf) {
-		long owner = users.idForSubject(user.getSubject());
+	ResponseEntity<Menu> inspect(@PathVariable UUID id, Principal user, CsrfToken csrf) {
+		long owner = users.idForSubject(user.getName());
 		project(id, owner);
 		var preview = find(id, owner);
 		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new Menu(model.installed(),
@@ -101,8 +100,8 @@ class LocalMusicController {
 	}
 
 	@PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
-	ResponseEntity<Status> compose(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user, @Valid @RequestBody Request request) {
-		long owner = users.idForSubject(user.getSubject());
+	ResponseEntity<Status> compose(@PathVariable UUID id, Principal user, @Valid @RequestBody Request request) {
+		long owner = users.idForSubject(user.getName());
 		var job = project(id, owner);
 		if (!LocalMusic.supports(request.style())) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
 		// Imported media and the sample have no idea route. No client text is ever passed to the model.
@@ -118,8 +117,8 @@ class LocalMusicController {
 		}
 	}
 
-	private Preview owned(UUID id, UUID ticket, OidcUser user) {
-		long owner = users.idForSubject(user.getSubject());
+	private Preview owned(UUID id, UUID ticket, Principal user) {
+		long owner = users.idForSubject(user.getName());
 		project(id, owner);
 		var preview = find(id, owner);
 		if (preview == null || !preview.id.equals(ticket)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
@@ -127,7 +126,7 @@ class LocalMusicController {
 	}
 
 	@GetMapping(value = "/{ticket}", produces = "audio/mpeg")
-	ResponseEntity<byte[]> preview(@PathVariable UUID id, @PathVariable UUID ticket, @AuthenticationPrincipal OidcUser user) {
+	ResponseEntity<byte[]> preview(@PathVariable UUID id, @PathVariable UUID ticket, Principal user) {
 		var preview = owned(id, ticket, user);
 		if (!preview.state.equals("READY")) throw new ResponseStatusException(HttpStatus.CONFLICT);
 		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.parseMediaType("audio/mpeg"))
@@ -135,7 +134,7 @@ class LocalMusicController {
 	}
 
 	@PostMapping(value = "/{ticket}/cancel", consumes = MediaType.APPLICATION_JSON_VALUE)
-	void cancel(@PathVariable UUID id, @PathVariable UUID ticket, @AuthenticationPrincipal OidcUser user) {
+	void cancel(@PathVariable UUID id, @PathVariable UUID ticket, Principal user) {
 		owned(id, ticket, user).thread.interrupt();
 	}
 

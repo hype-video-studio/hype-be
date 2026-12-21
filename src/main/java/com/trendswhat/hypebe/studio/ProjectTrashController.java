@@ -1,6 +1,7 @@
 package com.trendswhat.hypebe.studio;
 
 import java.io.IOException;
+import java.security.Principal;
 import java.util.List;
 import java.util.UUID;
 
@@ -14,8 +15,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -40,20 +39,20 @@ class ProjectTrashController {
 	}
 
 	@PostMapping(value = "/move", consumes = MediaType.APPLICATION_JSON_VALUE)
-	Result move(@Valid @RequestBody Selection selection, @AuthenticationPrincipal OidcUser user) {
-		trash.move(users.idForSubject(user.getSubject()), selection.ids());
+	Result move(@Valid @RequestBody Selection selection, Principal user) {
+		trash.move(users.idForSubject(user.getName()), selection.ids());
 		return new Result(selection.ids().size(), 0);
 	}
 
 	@GetMapping("/preview")
-	ResponseEntity<ProjectTrash.Preview> preview(@AuthenticationPrincipal OidcUser user) {
-		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(trash.preview(users.idForSubject(user.getSubject())));
+	ResponseEntity<ProjectTrash.Preview> preview(Principal user) {
+		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(trash.preview(users.idForSubject(user.getName())));
 	}
 
 	@PostMapping(value = "/empty", consumes = MediaType.APPLICATION_JSON_VALUE)
-	Result empty(@Valid @RequestBody Approval approval, @AuthenticationPrincipal OidcUser user) {
+	Result empty(@Valid @RequestBody Approval approval, Principal user) {
 		// The transactional service has committed before any media can be removed.
-		var removed = trash.empty(users.idForSubject(user.getSubject()), approval.revision());
+		var removed = trash.empty(users.idForSubject(user.getName()), approval.revision());
 		int failures = 0;
 		for (var id : removed) {
 			try {

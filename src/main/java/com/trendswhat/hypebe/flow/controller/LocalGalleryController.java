@@ -1,5 +1,6 @@
 package com.trendswhat.hypebe.flow.controller;
 
+import java.security.Principal;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
@@ -16,8 +17,6 @@ import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -40,10 +39,10 @@ class LocalGalleryController {
 	}
 
 	@GetMapping("/api/flows/{id}/studio/places")
-	ResponseEntity<List<LocalPlaceSearch.Option>> options(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user,
+	ResponseEntity<List<LocalPlaceSearch.Option>> options(@PathVariable UUID id, Principal user,
 			@RequestParam(defaultValue = "") String q) {
 		if (q.length() > 100 || !TravelBrief.allowed(q)) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
-		var flow = flows.findByIdAndOwner(id, users.idForSubject(user.getSubject()))
+		var flow = flows.findByIdAndOwner(id, users.idForSubject(user.getName()))
 				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
 		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(search.find(flow.ideas(), q));
 	}

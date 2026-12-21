@@ -1,5 +1,6 @@
 package com.trendswhat.hypebe.studio;
 
+import java.security.Principal;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -18,7 +19,6 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextImpl;
-import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -134,8 +134,8 @@ class PhotoChoiceSecurityTest {
 	}
 
 	private static MockHttpSession signedIn(String subject) {
-		var user = mock(OidcUser.class);
-		when(user.getSubject()).thenReturn(subject);
+		var user = mock(Principal.class);
+		when(user.getName()).thenReturn(subject);
 		var authentication = UsernamePasswordAuthenticationToken.authenticated(user, null, List.of());
 		var session = new MockHttpSession();
 		session.setAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY,

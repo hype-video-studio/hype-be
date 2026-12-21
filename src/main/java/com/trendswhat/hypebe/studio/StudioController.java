@@ -3,6 +3,7 @@ package com.trendswhat.hypebe.studio;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.security.Principal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -27,8 +28,6 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -75,11 +74,11 @@ class StudioController {
 	}
 
 	@GetMapping
-	Studio.View view(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user) {
-		return studioView(load(id, users.idForSubject(user.getSubject())));
+	Studio.View view(@PathVariable UUID id, Principal user) {
+		return studioView(load(id, users.idForSubject(user.getName())));
 	}
 
-	ResponseEntity<Studio.View> script(UUID id, OidcUser user, Studio.Selection selection) {
+	ResponseEntity<Studio.View> script(UUID id, Principal user, Studio.Selection selection) {
 		return script(id, user, selection, null);
 	}
 
@@ -90,12 +89,12 @@ class StudioController {
 	}
 
 	@PostMapping(value = "/script", consumes = MediaType.APPLICATION_JSON_VALUE)
-	ResponseEntity<Studio.View> script(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user,
+	ResponseEntity<Studio.View> script(@PathVariable UUID id, Principal user,
 			@Valid @RequestBody Studio.Selection selection, @RequestParam(required = false) String writer) {
 		// A stale tab requesting the old template (or omitting the provider) must not incur a charge.
 		if (local != null ? !"openai".equals(writer) : writer != null)
 			throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
-		var owner = users.idForSubject(user.getSubject());
+		var owner = users.idForSubject(user.getName());
 		var job = load(id, owner);
 		if (job.status() == null || job.status() == SCRIPT_FAILED) {
 			TravelBrief.checkDirection(selection.direction());
@@ -126,9 +125,9 @@ class StudioController {
 	}
 
 	@PutMapping(value = "/script", consumes = MediaType.APPLICATION_JSON_VALUE)
-	Studio.View editScript(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user,
+	Studio.View editScript(@PathVariable UUID id, Principal user,
 			@Valid @RequestBody Studio.ScriptEdit edit) {
-		var owner = users.idForSubject(user.getSubject());
+		var owner = users.idForSubject(user.getName());
 		var job = load(id, owner);
 		if (!job.scriptEditable() || !edit.revision().equals(job.scriptRevision())) {
 			throw new ResponseStatusException(HttpStatus.CONFLICT);
@@ -175,9 +174,9 @@ class StudioController {
 	}
 
 	@PutMapping(value = "/script/order", consumes = MediaType.APPLICATION_JSON_VALUE)
-	Studio.View reorderScript(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user,
+	Studio.View reorderScript(@PathVariable UUID id, Principal user,
 			@Valid @RequestBody Studio.ScriptOrder edit) {
-		long owner = users.idForSubject(user.getSubject());
+		long owner = users.idForSubject(user.getName());
 		var job = load(id, owner);
 		if (!job.scriptEditable() || !edit.revision().equals(job.scriptRevision())) {
 			throw new ResponseStatusException(HttpStatus.CONFLICT);
@@ -197,9 +196,9 @@ class StudioController {
 	}
 
 	@PostMapping(value = "/video", consumes = MediaType.APPLICATION_JSON_VALUE)
-	ResponseEntity<Studio.View> createVideo(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user,
+	ResponseEntity<Studio.View> createVideo(@PathVariable UUID id, Principal user,
 			@RequestBody VideoRequest request) {
-		var owner = users.idForSubject(user.getSubject());
+		var owner = users.idForSubject(user.getName());
 		var job = load(id, owner);
 		if (!request.confirmed() || request.revision() == null || job.script() == null) {
 			throw new ResponseStatusException(HttpStatus.CONFLICT);
@@ -264,9 +263,9 @@ class StudioController {
 	}
 
 	@PostMapping(value = "/video/versions", consumes = MediaType.APPLICATION_JSON_VALUE)
-	ResponseEntity<Studio.View> redo(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user,
+	ResponseEntity<Studio.View> redo(@PathVariable UUID id, Principal user,
 			@Valid @RequestBody RedoRequest request) {
-		var owner = users.idForSubject(user.getSubject());
+		var owner = users.idForSubject(user.getName());
 		var job = load(id, owner);
 		var versions = job.publishedRenderId() == null ? List.<Studio.Version>of() : jobs.versions(id);
 		if (request.requestId().equals(job.renderId()) || versions.stream().anyMatch(v -> request.requestId().equals(v.id()))) {
@@ -333,8 +332,8 @@ class StudioController {
 	}
 
 	@PutMapping("/video/versions/{version}/publish")
-	Studio.View publishVersion(@PathVariable UUID id, @PathVariable UUID version, @AuthenticationPrincipal OidcUser user) {
-		var owner = users.idForSubject(user.getSubject());
+	Studio.View publishVersion(@PathVariable UUID id, @PathVariable UUID version, Principal user) {
+		var owner = users.idForSubject(user.getName());
 		var job = load(id, owner);
 		var selected = findVersion(job, version);
 		if (!Files.isRegularFile(versionFile(id, selected))) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
@@ -345,9 +344,9 @@ class StudioController {
 	}
 
 	@PostMapping(value = "/video/recover", consumes = MediaType.APPLICATION_JSON_VALUE)
-	Studio.View restoreMissingSubmission(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user,
+	Studio.View restoreMissingSubmission(@PathVariable UUID id, Principal user,
 			@RequestBody RecoveryRequest request) {
-		var owner = users.idForSubject(user.getSubject());
+		var owner = users.idForSubject(user.getName());
 		var job = load(id, owner);
 		if (job.status() != VIDEO_UNCERTAIN || !request.providerConfirmedMissing()
 				|| !java.util.Objects.equals(studioView(job).videoRevision(), request.revision())) {
@@ -362,8 +361,8 @@ class StudioController {
 	}
 
 	@PutMapping(value = "/audio", consumes = {"audio/mpeg", MediaType.APPLICATION_OCTET_STREAM_VALUE})
-	Studio.View uploadAudio(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user, HttpServletRequest request) {
-		var owner = users.idForSubject(user.getSubject());
+	Studio.View uploadAudio(@PathVariable UUID id, Principal user, HttpServletRequest request) {
+		var owner = users.idForSubject(user.getName());
 		var job = load(id, owner);
 		requireAudioReview(job);
 		if (request.getContentLengthLong() > 20_000_000) throw new ResponseStatusException(HttpStatus.CONTENT_TOO_LARGE);
@@ -385,8 +384,8 @@ class StudioController {
 	}
 
 	@DeleteMapping("/audio")
-	Studio.View removeAudio(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user) {
-		var owner = users.idForSubject(user.getSubject());
+	Studio.View removeAudio(@PathVariable UUID id, Principal user) {
+		var owner = users.idForSubject(user.getName());
 		var job = load(id, owner);
 		requireAudioReview(job);
 		if (job.audioUpload() != null) {
@@ -397,15 +396,15 @@ class StudioController {
 	}
 
 	@GetMapping("/audio")
-	ResponseEntity<Resource> uploadedAudio(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user) {
-		var job = load(id, users.idForSubject(user.getSubject()));
+	ResponseEntity<Resource> uploadedAudio(@PathVariable UUID id, Principal user) {
+		var job = load(id, users.idForSubject(user.getName()));
 		if (job.audioUpload() == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 		return file(files.audio(id, job.audioUpload()), MediaType.parseMediaType("audio/mpeg"));
 	}
 
 	@PostMapping(value = "/audio/silent", consumes = MediaType.APPLICATION_JSON_VALUE)
-	Studio.View muteAudio(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user) {
-		var owner = users.idForSubject(user.getSubject());
+	Studio.View muteAudio(@PathVariable UUID id, Principal user) {
+		var owner = users.idForSubject(user.getName());
 		var job = load(id, owner);
 		requireAudioReview(job);
 		if (!replaceAudio(job, owner, null, true)) throw new ResponseStatusException(HttpStatus.CONFLICT);
@@ -431,8 +430,8 @@ class StudioController {
 	}
 
 	@GetMapping("/photos/{index}")
-	ResponseEntity<Resource> photo(@PathVariable UUID id, @PathVariable int index, @AuthenticationPrincipal OidcUser user) {
-		var job = load(id, users.idForSubject(user.getSubject()));
+	ResponseEntity<Resource> photo(@PathVariable UUID id, @PathVariable int index, Principal user) {
+		var job = load(id, users.idForSubject(user.getName()));
 		if (job.script() == null || index < 0 || index >= job.script().cuts().size()) {
 			throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 		}
@@ -450,7 +449,7 @@ class StudioController {
 
 	@GetMapping(value = "/photos/{index}/choices", params = "quick=true")
 	ResponseEntity<PhotoMenu> savedPhotoChoices(@PathVariable UUID id, @PathVariable int index,
-			@AuthenticationPrincipal OidcUser user, CsrfToken csrf) {
+			Principal user, CsrfToken csrf) {
 		var job = editablePhoto(id, user, index);
 		var generated = local == null ? null : references.generatedChoice(job, index);
 		var choices = photoChoices(job, index, true, generated);
@@ -463,7 +462,7 @@ class StudioController {
 
 	@GetMapping("/photos/{index}/choices")
 	List<StudioReferences.Choice> photoChoices(@PathVariable UUID id, @PathVariable int index,
-			@AuthenticationPrincipal OidcUser user) {
+			Principal user) {
 		var job = editablePhoto(id, user, index);
 		var generated = local == null ? null : references.generatedChoice(job, index);
 		return photoChoices(job, index, false, generated);
@@ -505,7 +504,7 @@ class StudioController {
 
 	@PostMapping(value = "/photos/{index}/generate", consumes = MediaType.APPLICATION_JSON_VALUE)
 	StudioReferences.Choice generatePhoto(@PathVariable UUID id, @PathVariable int index,
-			@AuthenticationPrincipal OidcUser user, @Valid @RequestBody PhotoChoiceRequest request) {
+			Principal user, @Valid @RequestBody PhotoChoiceRequest request) {
 		var job = editablePhoto(id, user, index);
 		if (!job.scriptRevision().equals(request.revision())) throw new ResponseStatusException(HttpStatus.CONFLICT);
 		if (local == null || !local.lookupEnabled() || !job.localPipeline())
@@ -523,7 +522,7 @@ class StudioController {
 			var cached = references.generatedChoice(job, index);
 			if (cached != null) return cached;
 			if (!references.imageGenerationAvailable()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
-			if (!jobs.reservePhotoChoice(job, users.idForSubject(user.getSubject())))
+			if (!jobs.reservePhotoChoice(job, users.idForSubject(user.getName())))
 				throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
 			var result = references.createChoice(job, index);
 			if (result == null) throw new ResponseStatusException(HttpStatus.BAD_GATEWAY);
@@ -537,7 +536,7 @@ class StudioController {
 
 	@GetMapping("/photos/{index}/choices/{choiceId}")
 	ResponseEntity<Resource> photoChoicePreview(@PathVariable UUID id, @PathVariable int index,
-			@PathVariable String choiceId, @AuthenticationPrincipal OidcUser user) {
+			@PathVariable String choiceId, Principal user) {
 		var job = editablePhoto(id, user, index);
 		var choice = findChoice(job, index, choiceId);
 		return file(files.photo(id, index, choice.photo()), MediaType.IMAGE_JPEG);
@@ -545,7 +544,7 @@ class StudioController {
 
 	@PutMapping(value = "/photos/{index}/choices/{choiceId}", consumes = MediaType.APPLICATION_JSON_VALUE)
 	Studio.View choosePhoto(@PathVariable UUID id, @PathVariable int index, @PathVariable String choiceId,
-			@AuthenticationPrincipal OidcUser user, @Valid @RequestBody PhotoChoiceRequest request) {
+			Principal user, @Valid @RequestBody PhotoChoiceRequest request) {
 		var job = editablePhoto(id, user, index);
 		if (!job.scriptRevision().equals(request.revision())) throw new ResponseStatusException(HttpStatus.CONFLICT);
 		if ("previous".equals(choiceId)) {
@@ -556,19 +555,19 @@ class StudioController {
 			if (hash == null || (previous.contentHash() != null && !hash.equals(previous.contentHash()))) {
 				throw new ResponseStatusException(HttpStatus.CONFLICT);
 			}
-			return replacePhoto(job, users.idForSubject(user.getSubject()), index, previous.withHash(hash));
+			return replacePhoto(job, users.idForSubject(user.getName()), index, previous.withHash(hash));
 		}
 		var choice = findChoice(job, index, choiceId);
 		if (!choice.photo().contentHash().equals(files.photoFingerprint(id, index, choice.photo()))) {
 			throw new ResponseStatusException(HttpStatus.CONFLICT);
 		}
-		return replacePhoto(job, users.idForSubject(user.getSubject()), index, choice.photo().picked());
+		return replacePhoto(job, users.idForSubject(user.getName()), index, choice.photo().picked());
 	}
 
 	@PutMapping(value = "/photos/{index}/upload", consumes = {MediaType.IMAGE_JPEG_VALUE, MediaType.IMAGE_PNG_VALUE,
 			MediaType.APPLICATION_OCTET_STREAM_VALUE})
 	Studio.View uploadPhoto(@PathVariable UUID id, @PathVariable int index, @RequestParam String revision,
-			@AuthenticationPrincipal OidcUser user, HttpServletRequest request) {
+			Principal user, HttpServletRequest request) {
 		var job = editablePhoto(id, user, index);
 		if (!job.scriptRevision().equals(revision)) throw new ResponseStatusException(HttpStatus.CONFLICT);
 		if (request.getContentLengthLong() > StudioFiles.MAX_PHOTO_BYTES) {
@@ -580,7 +579,7 @@ class StudioController {
 		} catch (IOException ex) {
 			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
 		}
-		return replacePhoto(job, users.idForSubject(user.getSubject()), index, photo);
+		return replacePhoto(job, users.idForSubject(user.getName()), index, photo);
 	}
 
 	// Retitling a cut, uploading a different image or moving an existing gap should not
@@ -600,9 +599,9 @@ class StudioController {
 	}
 
 	@PostMapping(value = "/photos/retry", consumes = MediaType.APPLICATION_JSON_VALUE)
-	ResponseEntity<Studio.View> retryPhotos(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user,
+	ResponseEntity<Studio.View> retryPhotos(@PathVariable UUID id, Principal user,
 			@Valid @RequestBody PhotoRetryRequest request) {
-		var owner = users.idForSubject(user.getSubject());
+		var owner = users.idForSubject(user.getName());
 		var job = load(id, owner);
 		if (job.status() == SCRIPT_PENDING && job.script() != null) {
 			return ResponseEntity.accepted().body(studioView(job));
@@ -663,8 +662,8 @@ class StudioController {
 		return studioView(load(job.id(), owner));
 	}
 
-	private Studio.Job editablePhoto(UUID id, OidcUser user, int index) {
-		var job = load(id, users.idForSubject(user.getSubject()));
+	private Studio.Job editablePhoto(UUID id, Principal user, int index) {
+		var job = load(id, users.idForSubject(user.getName()));
 		if (!job.scriptEditable()) throw new ResponseStatusException(HttpStatus.CONFLICT);
 		if (index < 0 || index >= job.script().cuts().size()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 		return job;
@@ -687,9 +686,9 @@ class StudioController {
 	}
 
 	@GetMapping("/video")
-	ResponseEntity<Resource> video(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user,
+	ResponseEntity<Resource> video(@PathVariable UUID id, Principal user,
 			@RequestParam(defaultValue = "false") boolean download, @RequestParam(required = false) UUID version) {
-		var job = load(id, users.idForSubject(user.getSubject()));
+		var job = load(id, users.idForSubject(user.getName()));
 		var selected = version == null ? published(job) : findVersion(job, version);
 		if (selected == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 		var file = versionFile(id, selected);
@@ -700,9 +699,9 @@ class StudioController {
 	}
 
 	@GetMapping(value = "/captions", produces = "text/vtt;charset=UTF-8")
-	ResponseEntity<String> captions(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user,
+	ResponseEntity<String> captions(@PathVariable UUID id, Principal user,
 			@RequestParam(required = false) UUID version) {
-		var job = load(id, users.idForSubject(user.getSubject()));
+		var job = load(id, users.idForSubject(user.getName()));
 		var selected = version == null ? published(job) : findVersion(job, version);
 		if (selected == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 		var cuts = StudioTimeline.sourceCuts(selected);
@@ -712,9 +711,9 @@ class StudioController {
 	}
 
 	@GetMapping("/video/clips/{index}/thumbnail")
-	ResponseEntity<Resource> thumbnail(@PathVariable UUID id, @PathVariable int index, @AuthenticationPrincipal OidcUser user,
+	ResponseEntity<Resource> thumbnail(@PathVariable UUID id, @PathVariable int index, Principal user,
 			@RequestParam(required = false) UUID version) {
-		var job = load(id, users.idForSubject(user.getSubject()));
+		var job = load(id, users.idForSubject(user.getName()));
 		List<Studio.Asset> assets;
 		if (version != null && version.equals(job.renderId())) {
 			assets = job.assets().stream().filter(asset -> asset.segment() != null).toList();

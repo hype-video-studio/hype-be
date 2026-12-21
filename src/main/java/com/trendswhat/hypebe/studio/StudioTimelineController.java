@@ -2,6 +2,7 @@ package com.trendswhat.hypebe.studio;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.security.Principal;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -16,8 +17,6 @@ import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -53,8 +52,8 @@ class StudioTimelineController {
 
 	@GetMapping
 	StudioTimeline.View view(@PathVariable UUID id, @RequestParam(required = false) UUID version,
-			@AuthenticationPrincipal OidcUser user) {
-		var source = sourceForEditor(id, version, users.idForSubject(user.getSubject()));
+			Principal user) {
+		var source = sourceForEditor(id, version, users.idForSubject(user.getName()));
 		var cuts = StudioTimeline.sourceCuts(source);
 		var original = StudioTimeline.original(cuts);
 		if (!StudioTimeline.validClips(original.clips(), cuts.size())) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
@@ -63,8 +62,8 @@ class StudioTimelineController {
 
 	@PutMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
 	StudioTimeline.Arrangement save(@PathVariable UUID id, @RequestParam(required = false) UUID version,
-			@AuthenticationPrincipal OidcUser user, @Valid @RequestBody StudioTimeline.Arrangement edit) {
-		long owner = users.idForSubject(user.getSubject());
+			Principal user, @Valid @RequestBody StudioTimeline.Arrangement edit) {
+		long owner = users.idForSubject(user.getName());
 		var source = sourceForEditor(id, version, owner);
 		var cuts = StudioTimeline.sourceCuts(source);
 		var original = StudioTimeline.original(cuts);
@@ -81,8 +80,8 @@ class StudioTimelineController {
 
 	@PostMapping(value = "/previews", consumes = MediaType.APPLICATION_JSON_VALUE)
 	Preview preview(@PathVariable UUID id, @RequestParam(required = false) UUID version,
-			@AuthenticationPrincipal OidcUser user, @Valid @RequestBody StudioTimeline.Arrangement edit) {
-		var source = sourceForEditor(id, version, users.idForSubject(user.getSubject()));
+			Principal user, @Valid @RequestBody StudioTimeline.Arrangement edit) {
+		var source = sourceForEditor(id, version, users.idForSubject(user.getName()));
 		var changes = StudioTimeline.sourceCuts(source);
 		StudioTimeline.Arrangement normalized;
 		Map<UUID, StudioVisual.Asset> assets;
@@ -110,9 +109,9 @@ class StudioTimelineController {
 
 	@GetMapping("/previews/{preview}")
 	ResponseEntity<Resource> previewFile(@PathVariable UUID id, @PathVariable String preview,
-			@AuthenticationPrincipal OidcUser user) {
+			Principal user) {
 		if (!preview.matches("[0-9a-f]{64}")
-				|| jobs.find(id, users.idForSubject(user.getSubject())).isEmpty()) {
+				|| jobs.find(id, users.idForSubject(user.getName())).isEmpty()) {
 			throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 		}
 		var file = files.editorPicture(id, preview);
@@ -122,8 +121,8 @@ class StudioTimelineController {
 
 	@GetMapping("/scene-changes")
 	List<Integer> sceneChanges(@PathVariable UUID id, @RequestParam(required = false) UUID version,
-			@AuthenticationPrincipal OidcUser user) {
-		var source = sourceForEditor(id, version, users.idForSubject(user.getSubject()));
+			Principal user) {
+		var source = sourceForEditor(id, version, users.idForSubject(user.getName()));
 		if (!ffmpeg.tryAcquire()) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
 		try {
 			return files.editorSceneChanges(files.video(id, source.legacy() ? null : source.id()));
@@ -139,8 +138,8 @@ class StudioTimelineController {
 
 	@GetMapping("/references/{cut}")
 	ResponseEntity<Resource> photo(@PathVariable UUID id, @PathVariable int cut, @RequestParam(required = false) UUID version,
-			@AuthenticationPrincipal OidcUser user) {
-		var source = sourceForEditor(id, version, users.idForSubject(user.getSubject()));
+			Principal user) {
+		var source = sourceForEditor(id, version, users.idForSubject(user.getName()));
 		if (cut < 0 || cut >= source.script().cuts().size()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 		var photo = source.script().cuts().get(cut).photo();
 		if (photo == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
@@ -152,9 +151,9 @@ class StudioTimelineController {
 
 	@GetMapping("/frames/{frame}")
 	ResponseEntity<Resource> frame(@PathVariable UUID id, @PathVariable int frame, @RequestParam(required = false) UUID version,
-			@AuthenticationPrincipal OidcUser user) {
+			Principal user) {
 		if (frame < 0 || frame >= StudioAudio.TOTAL_FRAMES) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
-		var source = sourceForEditor(id, version, users.idForSubject(user.getSubject()));
+		var source = sourceForEditor(id, version, users.idForSubject(user.getName()));
 		var picture = files.video(id, source.legacy() ? null : source.id());
 		try {
 			var still = files.editorFrame(picture, frame);

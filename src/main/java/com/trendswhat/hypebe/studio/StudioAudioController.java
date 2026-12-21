@@ -2,6 +2,7 @@ package com.trendswhat.hypebe.studio;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.security.Principal;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -22,8 +23,6 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -63,15 +62,15 @@ class StudioAudioController {
 	}
 
 	@GetMapping
-	StudioAudio.View view(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user) {
-		load(id, users.idForSubject(user.getSubject()));
+	StudioAudio.View view(@PathVariable UUID id, Principal user) {
+		load(id, users.idForSubject(user.getName()));
 		return new StudioAudio.View(audio.arrangement(id), audio.media(id));
 	}
 
 	@PostMapping(value = "/media", consumes = {MediaType.APPLICATION_OCTET_STREAM_VALUE, "audio/mpeg", "audio/wav"})
 	ResponseEntity<StudioAudio.Media> upload(@PathVariable UUID id, @RequestParam String name,
-			@AuthenticationPrincipal OidcUser user, HttpServletRequest request) {
-		long owner = users.idForSubject(user.getSubject());
+			Principal user, HttpServletRequest request) {
+		long owner = users.idForSubject(user.getName());
 		load(id, owner);
 		if (request.getContentLengthLong() > StudioAudio.MAX_UPLOAD_BYTES) throw new ResponseStatusException(HttpStatus.CONTENT_TOO_LARGE);
 		String label = name.replaceAll("[\\p{Cntrl}]", "").strip();
@@ -99,8 +98,8 @@ class StudioAudioController {
 	}
 
 	@GetMapping("/media/{media}")
-	ResponseEntity<Resource> media(@PathVariable UUID id, @PathVariable UUID media, @AuthenticationPrincipal OidcUser user) {
-		load(id, users.idForSubject(user.getSubject()));
+	ResponseEntity<Resource> media(@PathVariable UUID id, @PathVariable UUID media, Principal user) {
+		load(id, users.idForSubject(user.getName()));
 		if (audio.media(id).stream().noneMatch(asset -> asset.id().equals(media))) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 		var source = files.editorAudio(id, media);
 		if (!Files.isRegularFile(source)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
@@ -109,8 +108,8 @@ class StudioAudioController {
 	}
 
 	@GetMapping("/media/{media}/waveform")
-	List<Integer> waveform(@PathVariable UUID id, @PathVariable UUID media, @AuthenticationPrincipal OidcUser user) {
-		load(id, users.idForSubject(user.getSubject()));
+	List<Integer> waveform(@PathVariable UUID id, @PathVariable UUID media, Principal user) {
+		load(id, users.idForSubject(user.getName()));
 		var asset = audio.media(id).stream().filter(item -> item.id().equals(media)).findFirst()
 				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
 		try {
@@ -121,9 +120,9 @@ class StudioAudioController {
 	}
 
 	@PutMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
-	StudioAudio.Arrangement save(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user,
+	StudioAudio.Arrangement save(@PathVariable UUID id, Principal user,
 			@Valid @RequestBody StudioAudio.Arrangement edit) {
-		long owner = users.idForSubject(user.getSubject());
+		long owner = users.idForSubject(user.getName());
 		load(id, owner);
 		var clips = sortedPlacements(edit.clips(), audio.media(id));
 		return audio.save(id, owner, new StudioAudio.Arrangement(edit.revision(), edit.keepOriginal(), clips))
@@ -149,8 +148,8 @@ class StudioAudioController {
 	}
 
 	@PostMapping(value = "/exports", consumes = MediaType.APPLICATION_JSON_VALUE)
-	Export export(@PathVariable UUID id, @AuthenticationPrincipal OidcUser user, @Valid @RequestBody ExportRequest request) {
-		long owner = users.idForSubject(user.getSubject());
+	Export export(@PathVariable UUID id, Principal user, @Valid @RequestBody ExportRequest request) {
+		long owner = users.idForSubject(user.getName());
 		var job = load(id, owner);
 		var edit = audio.arrangement(id);
 		if (edit.revision() != request.revision()) throw new ResponseStatusException(HttpStatus.CONFLICT);
@@ -199,8 +198,8 @@ class StudioAudioController {
 	}
 
 	@GetMapping("/exports/{export}")
-	ResponseEntity<Resource> download(@PathVariable UUID id, @PathVariable String export, @AuthenticationPrincipal OidcUser user) {
-		var job = load(id, users.idForSubject(user.getSubject()));
+	ResponseEntity<Resource> download(@PathVariable UUID id, @PathVariable String export, Principal user) {
+		var job = load(id, users.idForSubject(user.getName()));
 		if (!export.matches("[0-9a-f]{64}")) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 		var file = files.editorExport(id, export);
 		if (!Files.isRegularFile(file)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
@@ -210,8 +209,8 @@ class StudioAudioController {
 	}
 
 	@GetMapping("/exports/{export}/captions")
-	ResponseEntity<Resource> downloadCaptions(@PathVariable UUID id, @PathVariable String export, @AuthenticationPrincipal OidcUser user) {
-		var job = load(id, users.idForSubject(user.getSubject()));
+	ResponseEntity<Resource> downloadCaptions(@PathVariable UUID id, @PathVariable String export, Principal user) {
+		var job = load(id, users.idForSubject(user.getName()));
 		if (!export.matches("[0-9a-f]{64}")) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 		var file = files.editorCaptionFile(id, export);
 		if (!Files.isRegularFile(file)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);

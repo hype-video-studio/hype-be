@@ -2,6 +2,7 @@ package com.trendswhat.hypebe.studio;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.Principal;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -12,7 +13,6 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.json.JsonMapper;
@@ -77,8 +77,8 @@ class ProjectTrashTest {
 
 	@Test void aDatabaseFailureNeverTouchesFilesAndCleanupFailureIsReported() throws Exception {
 		var owner = mock(Users.class);
-		var user = mock(OidcUser.class);
-		when(user.getSubject()).thenReturn("owner");
+		var user = mock(Principal.class);
+		when(user.getName()).thenReturn("owner");
 		when(owner.idForSubject("owner")).thenReturn(9L);
 		var service = mock(ProjectTrash.class);
 		var files = mock(StudioFiles.class);

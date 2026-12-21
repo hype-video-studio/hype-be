@@ -2,6 +2,7 @@ package com.trendswhat.hypebe.studio;
 
 import java.awt.Font;
 import java.awt.Color;
+import java.awt.font.FontRenderContext;
 import java.awt.geom.AffineTransform;
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
@@ -77,8 +78,10 @@ class TravelVideoTitlesTest {
 		var title = "서울, 마당에서 마당으로";
 		var script = new Studio.Script(title, null,
 				List.of(new Studio.Cut("장면", "문묘", "", "", null, null, 0, 30, false)));
-		var font = new Font(Font.MONOSPACED, Font.PLAIN, 24)
-				.deriveFont(AffineTransform.getScaleInstance(1.6, 1));
+		// Korean fallback fonts vary by OS. Fit two words in the 588px title area.
+		var base = new Font(Font.MONOSPACED, Font.PLAIN, 60);
+		var width = base.getStringBounds("서울, 마당에서", new FontRenderContext(null, true, true)).getWidth();
+		var font = base.deriveFont(AffineTransform.getScaleInstance(520 / width, 1));
 
 		TravelVideoTitles.prepare(work, font, script, photo -> null);
 

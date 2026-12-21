@@ -5,6 +5,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.Principal;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -18,7 +19,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
@@ -85,9 +85,9 @@ class StudioPhotoRecoveryTest {
 				java.util.Optional.empty(), mock(TravelDestinations.class));
 	}
 
-	private static OidcUser owner() {
-		var user = mock(OidcUser.class);
-		when(user.getSubject()).thenReturn("owner");
+	private static Principal owner() {
+		var user = mock(Principal.class);
+		when(user.getName()).thenReturn("owner");
 		return user;
 	}
 

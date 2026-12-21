@@ -3,6 +3,7 @@ package com.trendswhat.hypebe.studio;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.Principal;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -12,7 +13,6 @@ import com.trendswhat.hypebe.flow.repository.FlowRepository;
 import com.trendswhat.hypebe.flow.service.TravelDestinations;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -39,9 +39,9 @@ class LocalScoreTest {
 	}
 
 	@Test void quoteOnlyIncludesARequestedScoreAndBindsTheAudioToTheReviewedRevision() {
-		var user = mock(OidcUser.class);
+		var user = mock(Principal.class);
 		var users = mock(Users.class);
-		when(user.getSubject()).thenReturn("owner");
+		when(user.getName()).thenReturn("owner");
 		when(users.idForSubject("owner")).thenReturn(7L);
 		var controller = new StudioController(jobs, users, mock(FlowRepository.class), mock(StudioProviders.class),
 				files, mock(StudioReferences.class), Optional.of(mock(LocalStoryboards.class)), mock(TravelDestinations.class));
