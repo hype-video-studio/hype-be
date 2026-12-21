@@ -56,7 +56,7 @@ class GeminiOmniVideoModelTest {
 					.andExpect(method(HttpMethod.POST)).andExpect(header("x-goog-api-key", MOCK))
 					.andExpect(headerDoesNotExist(HttpHeaders.AUTHORIZATION))
 					.andExpect(content().json("""
-							{"model":"gemini-omni-1.2-flash","store":false,
+							{"model":"gemini-omni-1.2-flash","store":true,
 							 "input":[{"type":"image","mime_type":"image/jpeg","data":"AQID"},{"type":"text","text":"camera"}],
 							 "response_format":{"type":"video","aspect_ratio":"9:16","resolution":"%s","duration":"5s","delivery":"uri"}}
 							""".formatted(tier.resolution), org.springframework.test.json.JsonCompareMode.STRICT))
@@ -71,6 +71,24 @@ class GeminiOmniVideoModelTest {
 		assertFalse(key.toString().contains(MOCK));
 		assertFalse(request.toString().contains(MOCK));
 		assertFalse(request.toString().contains("camera"));
+		interactions.verify();
+		files.verify();
+	}
+
+	@Test void backgroundSubmissionPollsOnlyTheSavedInteractionAndReturnsItsFile() {
+		interactions.expect(requestTo(CREATE)).andExpect(method(HttpMethod.POST))
+				.andExpect(content().json("{\"background\":true,\"store\":true}"))
+				.andRespond(withSuccess("{\"id\":\"job-1\",\"status\":\"in_progress\"}", MediaType.APPLICATION_JSON));
+		files.expect(requestTo(CREATE + "/job-1")).andExpect(method(HttpMethod.GET))
+				.andExpect(header("x-goog-api-key", MOCK))
+				.andRespond(withSuccess("{\"id\":\"job-1\",\"status\":\"in_progress\"}", MediaType.APPLICATION_JSON));
+		files.expect(requestTo(CREATE + "/job-1")).andExpect(method(HttpMethod.GET))
+				.andRespond(withSuccess(RESULT.formatted(FILE).replace("{\"status\"", "{\"id\":\"job-1\",\"status\""), MediaType.APPLICATION_JSON));
+		var job = model.submit(request);
+		assertEquals("job-1", job);
+		assertThrows(IllegalArgumentException.class, () -> model.poll("../files/other", key));
+		assertThrows(NotReady.class, () -> model.poll(job, key));
+		assertEquals(ID, model.poll(job, key));
 		interactions.verify();
 		files.verify();
 	}

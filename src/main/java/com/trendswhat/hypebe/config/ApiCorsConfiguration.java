@@ -20,7 +20,7 @@ class ApiCorsConfiguration {
 		cors.setAllowedOrigins(List.of(allowedOrigin));
 		cors.setAllowCredentials(true);
 		cors.setAllowedMethods(List.of("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"));
-		cors.setAllowedHeaders(List.of("Accept", "Authorization", "Content-Type", "X-Hype-Import"));
+		cors.setAllowedHeaders(List.of("Accept", "Authorization", "Content-Type", "X-Hype-Import", "X-CSRF-TOKEN"));
 
 		var registration = new FilterRegistrationBean<>(new CorsFilter(request -> cors));
 		registration.addUrlPatterns("/api/*");

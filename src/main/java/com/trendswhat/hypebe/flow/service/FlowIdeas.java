@@ -75,10 +75,10 @@ public record FlowIdeas(List<Idea> ideas) {
 
 	public FlowIdeas {
 		ideas = List.copyOf(ideas);
-		if (ideas.size() < 3 || ideas.size() > MAX_IDEAS || ideas.stream().anyMatch(i -> i.title() == null
+		if (ideas.isEmpty() || ideas.size() > MAX_IDEAS || ideas.stream().anyMatch(i -> i.title() == null
 				|| i.title().isBlank() || i.hook() == null || i.hook().isBlank())
 				|| ideas.stream().map(Idea::id).distinct().count() != ideas.size()) {
-			throw new IllegalArgumentException("Expected three initial idea cards and complete recommendations");
+			throw new IllegalArgumentException("Expected complete ideas with distinct IDs");
 		}
 	}
 }

@@ -68,8 +68,19 @@ class VideoConversationTest {
 		when(chat.respond(first.turns(), message, progress)).thenReturn(new VideoConversation.Reply("홈카페로 해볼게요.", VideoConversation.Action.GENERAL, "홈카페"));
 		var cards = new FlowIdeas(java.util.stream.Stream.of("idea-1", "idea-2", "idea-3").map(ideaId ->
 				new FlowIdeas.Idea(ideaId, "라테", "딸기 라테", "우유를 부어요", null)).toList());
-		when(generator.general("홈카페", List.of(), progress)).thenReturn(cards);
-		var second = service.plan(id, 3L, "안녕", message, 1, progress);
+		when(generator.general("홈카페", List.of(), progress, false)).thenThrow(new IllegalStateException("provider unavailable")).thenReturn(cards);
+		var checkpoint = service.plan(id, 3L, "안녕", message, 1, progress);
+		verify(flows).saveThread(id, 3L, "안녕", null, checkpoint);
+		assertNotNull(checkpoint.pending());
+		var saved = json.readValue(json.writeValueAsString(checkpoint), PlanningThread.class);
+		when(flows.lockForGeneration(id, 3L)).thenReturn(Optional.of(new FlowRepository.Flow("안녕", null, saved)));
+		assertThrows(IllegalStateException.class, () -> service.completePitches(id, 3L, checkpoint, progress));
+		var replay = service.plan(id, 3L, "안녕", message, 1, progress);
+		assertEquals(checkpoint, replay);
+		var second = service.completePitches(id, 3L, replay, progress);
+		verify(chat, times(1)).respond(first.turns(), message, progress);
+		assertNull(second.pending());
+		assertEquals(2, second.turns().size());
 		assertTrue(second.general());
 		assertEquals(second, json.readValue(json.writeValueAsString(second), PlanningThread.class));
 		verify(flows).saveThread(id, 3L, "홈카페", cards, second);

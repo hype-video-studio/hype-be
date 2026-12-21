@@ -93,7 +93,7 @@ class StudioRepository {
 		return reserveDailyRequest(owner);
 	}
 
-	private boolean reserveDailyRequest(long owner) {
+	boolean reserveDailyRequest(long owner) {
 		db.sql("""
 				INSERT INTO studio_script_usage (owner_id, usage_day) VALUES (:owner, UTC_DATE())
 				ON DUPLICATE KEY UPDATE request_count = request_count

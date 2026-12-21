@@ -367,6 +367,18 @@ class HypeBeApplicationTests {
 	}
 
 	@Test
+	void productionAllowsFrontendCsrfHeadersAndRequiresASessionToken() throws Exception {
+		var path = "/api/flows/" + UUID.randomUUID() + "/studio/production";
+		mvc.perform(options(path).header(ORIGIN, "http://localhost:3003")
+				.header(ACCESS_CONTROL_REQUEST_METHOD, "POST")
+				.header(ACCESS_CONTROL_REQUEST_HEADERS, "Content-Type, X-CSRF-TOKEN"))
+				.andExpect(status().isOk())
+				.andExpect(header().string("Access-Control-Allow-Headers", containsString("X-CSRF-TOKEN")));
+		mvc.perform(post(path).session(signedIn("owner")).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"action\":\"approve\",\"confirmed\":true}")).andExpect(status().isForbidden());
+	}
+
+	@Test
 	void rejectsPreflightFromOtherOrigins() throws Exception {
 		mvc.perform(options("/api/probe")
 				.header(ORIGIN, "https://hype.trendswhat.com")

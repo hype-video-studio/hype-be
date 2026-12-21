@@ -140,7 +140,7 @@ public class TravelDestinations {
 			}
 		}
 		ranked.addAll(choices);
-		if (ranked.size() < 3 && themes.isEmpty()) return Optional.empty();
+		if (ranked.isEmpty()) return Optional.empty();
 		// Keep all of a gallery city's existing photo choices available for manual swaps.
 		var stops = new LinkedHashSet<>(ranked.stream().limit(12).toList());
 		for (var photo : gallery.all()) {

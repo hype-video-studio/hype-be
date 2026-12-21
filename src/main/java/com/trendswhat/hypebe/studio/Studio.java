@@ -262,7 +262,7 @@ final class Studio {
 			String videoRevision, boolean scriptEditable, VideoPlan videoPlan,
 			int readyAssets, int totalAssets, boolean uploadedAudio, boolean audioRecoverable, String errorCode,
 			Renders renders, boolean localPhotoVideo, boolean localMode, boolean canCopyStoryboard, boolean canGenerateShots, String generationRevision,
-			@JsonInclude(JsonInclude.Include.NON_NULL) Creation creation) {}
+			@JsonInclude(JsonInclude.Include.NON_NULL) Creation creation, boolean production) {}
 
 	record Renders(UUID published, UUID attempt, List<Integer> replacedSegments,
 			List<VersionView> versions, RedoPlan plan) {}
@@ -424,7 +424,7 @@ final class Studio {
 			return new View(prompt, status, selection, script, scriptRevision(), videoRevision, scriptEditable(), videoPlan,
 					(int) assets.stream().filter(asset -> asset.status() == AssetStatus.READY).count(),
 					assets.size(), audioUpload != null, audioRecoverable(), errorCode, renders, localPhotoVideo, localMode, localMode && canCopyStoryboard(),
-					localMode && canGenerateShots(), localMode && canGenerateShots() ? generationRevision() : null, creation);
+					localMode && canGenerateShots(), localMode && canGenerateShots() ? generationRevision() : null, creation, "promo".equals(scriptProvider));
 		}
 	}
 

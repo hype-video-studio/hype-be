@@ -39,7 +39,7 @@ class TourismIdeaGeneratorTest {
 	TourismIdeaGeneratorTest() throws IOException {}
 
 	@Test
-	void streamsOnlySearchEvidenceAndReassemblesSplitStructuredOutput() {
+	void extractsSearchEvidenceAndCardsFromOneCompleteResponse() {
 		verifiedLandmark();
 		var tool = new org.springframework.ai.chat.messages.part.UnknownPart("openai", "web_search_call", """
 				{"status":"completed","id":"internal","action":{"type":"search","queries":["월정교 야경"],
@@ -48,11 +48,8 @@ class TourismIdeaGeneratorTest {
 		var text = json.writeValueAsString(java.util.Map.of("ideas", cards.ideas().stream().map(card ->
 				java.util.Map.of("title", card.title(), "hook", card.hook(),
 						"keyword", List.of("월정교", "반영", "등불").get(cards.ideas().indexOf(card)))).toList()));
-		var web = AssistantMessage.builder().parts(List.of(tool)).build();
-		when(model.stream(any(Prompt.class))).thenReturn(reactor.core.publisher.Flux.just(
-				new ChatResponse(List.of(new Generation(web))),
-				new ChatResponse(List.of(new Generation(new AssistantMessage(text.substring(0, 10))))),
-				new ChatResponse(List.of(new Generation(new AssistantMessage(text.substring(10)))))));
+		var message = AssistantMessage.builder().parts(List.of(tool, new AssistantMessage(text).getParts().getFirst())).build();
+		when(model.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(new Generation(message))));
 		var events = new java.util.ArrayList<PlanningThread.Step>();
 		var result = generator.generate(topic, 42L, new PlanningThread.Progress(events::add), cards.ideas(), "2안처럼 천천히");
 		var ids = result.ideas().stream().map(card -> java.util.UUID.fromString(card.id())).toList();
@@ -61,7 +58,8 @@ class TourismIdeaGeneratorTest {
 		assertEquals(List.of("월정교", "반영", "등불"), result.ideas().stream().map(FlowIdeas.Idea::keyword).toList());
 		assertTrue(result.ideas().stream().allMatch(card -> card.topic() == null && card.lyrics() == null));
 		var prompt = ArgumentCaptor.forClass(Prompt.class);
-		verify(model).stream(prompt.capture());
+		verify(model).call(prompt.capture());
+		verify(model, never()).stream(any(Prompt.class));
 		assertWebSearch(prompt.getValue());
 		assertTrue(events.stream().anyMatch(step -> step.kind().equals("db") && step.details().contains("월정교")));
 		var search = events.stream().filter(step -> step.kind().equals("web")).findFirst().orElseThrow();
@@ -69,6 +67,42 @@ class TourismIdeaGeneratorTest {
 		assertEquals(List.of("https://example.org/night"), search.sources());
 		assertFalse(json.writeValueAsString(events).contains("internal"));
 		verifyNoInteractions(usage);
+	}
+
+	@Test
+	void publicSubjectsUseWebEvidenceWithoutTourismLookups() {
+		var tool = new org.springframework.ai.chat.messages.part.UnknownPart("openai", "web_search_call", """
+				{"status":"completed","action":{"type":"search","query":"SSAFY 교육 과정",
+				"sources":[{"url":"https://www.ssafy.com/"}]}}
+				""", null, java.util.Map.of());
+		var text = new AssistantMessage("""
+				{"summary":"교육생의 하루","ideas":[{"keyword":"하루","title":"역삼역에서 시작하는 하루","hook":"등원길"}]}
+				""");
+		var message = AssistantMessage.builder().parts(List.of(tool, text.getParts().getFirst())).build();
+		when(model.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(new Generation(message))));
+		var events = new java.util.ArrayList<PlanningThread.Step>();
+		var result = generator.general("역삼역 SSAFY", List.of(), new PlanningThread.Progress(events::add), true);
+		assertEquals(1, result.ideas().size());
+		var prompt = ArgumentCaptor.forClass(Prompt.class);
+		verify(model).call(prompt.capture());
+		var options = assertInstanceOf(OpenAiResponsesChatOptions.class, prompt.getValue().getOptions());
+		assertEquals("required", options.getToolChoice());
+		assertTrue(options.getInclude().contains("web_search_call.action.sources"));
+		assertTrue(events.contains(new PlanningThread.Step("web", "웹 검색", List.of("SSAFY 교육 과정"),
+				List.of("https://www.ssafy.com/"))));
+		verifyNoInteractions(db, catalog);
+	}
+
+	@Test
+	void acceptsOneOrTwoUsefulPitchesWithoutPadding() {
+		for (int count : List.of(1, 2)) {
+			var response = json.writeValueAsString(java.util.Map.of("summary", "추천 영상", "ideas",
+					cards.ideas().subList(0, count)));
+			when(model.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(new Generation(new AssistantMessage(response)))));
+			var result = generator.general("교육과 일상을 한 편에", List.of(), new PlanningThread.Progress(step -> {}), false);
+			assertEquals(count, result.ideas().size());
+			assertEquals(result, json.readValue(json.writeValueAsString(result), FlowIdeas.class));
+		}
 	}
 
 	private void verifiedLandmark() {

@@ -5,16 +5,17 @@ deploy_request=${SSH_ORIGINAL_COMMAND:-}
 keys=()
 provider_keys=()
 case "$deploy_request" in
-  db-env-v1:*|app-env-v2:*|app-env-v3:*|studio-env-v3:*)
+  db-env-v1:*|app-env-v2:*|app-env-v3:*|studio-env-v3:*|studio-env-v4:*)
     keys=(SPRING_DATASOURCE_URL SPRING_DATASOURCE_USERNAME SPRING_DATASOURCE_PASSWORD)
     if [[ $deploy_request != db-env-v1:* ]]; then
       keys+=(GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET)
     fi
     if [[ $deploy_request == app-env-v3:* ]]; then
       keys+=(OPENAI_API_KEY)
-    elif [[ $deploy_request == studio-env-v3:* ]]; then
+    elif [[ $deploy_request == studio-env-v3:* || $deploy_request == studio-env-v4:* ]]; then
       provider_keys=(OPENAI_API_KEY DATA_GO_KR_SERVICE_KEY ACESTEP_API_URL ACESTEP_API_KEY HF_TOKEN
         STUDIO_MEDIA_PROVIDER AGNES_API_KEY AGNES_FREE_TRIAL_CONFIRMED)
+      if [[ $deploy_request == studio-env-v4:* ]]; then provider_keys+=(GEMINI_API_KEY); fi
     fi
     revision=${deploy_request#*:}
     ;;

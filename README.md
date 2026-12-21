@@ -6,6 +6,14 @@ Reference uploads accept JPEG and PNG files up to 12 MB. The editor serves them 
 
 Production serves those links from `https://api.hype.trendswhat.com`. A local Agnes instance needs a public HTTPS address for its own backend, configured through `studio.references.public-origin`. Without one, the editor can still prepare and preview the images. Providers that upload media directly can render them without a public address.
 
+## Conversational production
+
+The non-local flow uses the existing `OPENAI_API_KEY` for directing two 15-second cuts and optional references. Set `GEMINI_API_KEY` on the backend for [Gemini Omni](https://aistudio.google.com/docs/omni) and [Lyria 4](https://aistudio.google.com/docs/music-generation). Both calls use the paid Gemini project. The legacy providers below serve earlier studio projects.
+
+V25 adds the production snapshot. V26 adds the queue timestamp and index. The client gets a session CSRF token and the current revision from `GET /api/flows/{id}/studio/production`. Every command after start requires the current revision and selected idea ID. An explicit approval queues two 360p submissions. Service-hosted file delivery requires Google interaction storage. Each ticket is checkpointed before download. An expired paid submission requires manual confirmation before another charge. Planning, revisions, video approval, music generation and retries that call paid providers use the existing daily studio quota.
+
+The project folder contains the raw shots, an optional full-length music track, the 30-second master with original sound and a combined preview when music is selected. The editor uses the master and the independent music clip. It can adjust or remove the score without losing dialogue.
+
 ## Local setup
 
 - Use Java 25, MySQL, FFmpeg with libx264 and drawtext, ffprobe, Fontconfig and a Korean font such as Noto Sans CJK KR.
@@ -13,7 +21,7 @@ Production serves those links from `https://api.hype.trendswhat.com`. A local Ag
 - Set `OPENAI_API_KEY` to enable script generation through Spring AI. The default script model is `gpt-6.1-terra`. After checking licensed sources, the studio uses `gpt-image-2.6-flare` for missing references. It labels the result as AI-generated and reuses it when the same cut's inputs are prepared again. OpenAI API charges may apply.
 - Start the [official ACE-Step 1.5 REST server](https://ace-step.github.io/ACE-Step-1.5/en/API) and set ACESTEP_API_URL. For a local server its default port is 8001. Set ACESTEP_API_KEY if the server requires it. The studio can render silent or uploaded-MP3 videos without ACE-Step.
 - For Windows with an NVIDIA GPU, use the native [ACE-Step renderer setup](#music-generation-on-windows). A CPU installation can still run [acestep.cpp](https://github.com/ServeurpersoCom/acestep.cpp) on localhost port 18137 and use `python3 tools/ace_cpp_compat.py` on port 8001.
-- Agnes Video 2.5 Flash is the default video provider. Set AGNES_API_KEY and enable AGNES_FREE_TRIAL_CONFIRMED after verifying the account's zero-cost Default access. Each request accepts up to five reference images and lasts 4–12 seconds.
+- Agnes Video 2.5 Flash is the default legacy video provider. Set AGNES_API_KEY and enable AGNES_FREE_TRIAL_CONFIRMED after verifying the account's zero-cost Default access. Each request accepts up to five reference images and lasts 4–12 seconds.
 - To use BytePlus ModelArk locally, set `STUDIO_MEDIA_PROVIDER=byteplus` and supply `ARK_API_KEY` through the environment or a private Spring Boot properties import. Set `ARK_FREE_ONLY_CONFIRMED=true` after confirming [Free Tokens Only mode](https://docs.byteplus.com/en/docs/modelark/free-tokens-only-mode) in the account. Seedance 1.0 Pro creates 2–12 second portrait clips from one reference image per request. The editor estimates video cost using [ModelArk online list pricing](https://docs.byteplus.com/en/docs/modelark/model-pricing?redirect=1) for 720p portrait output. Actual usage and credits depend on the account and the generation result.
 - Set STUDIO_MEDIA_PROVIDER=hf-ltx to select the public LTX Video Space. HF_TOKEN is optional. Its free ZeroGPU quota applies, and each request takes one reference shot and returns up to eight seconds.
 - DATA_GO_KR_SERVICE_KEY enables live TourAPI lookup. The existing tourism snapshot is available without it, followed by Wikimedia search when official sources lack a reusable photo.
@@ -73,4 +81,4 @@ Some studio builds applied a different V7–V9. If the history lists `create_flo
 
 ## Deployment
 
-Install the updated `deploy/release.sh` and `deploy/compose.yml` on the deployment host before using the workflow's `studio-env-v3` request. Set the production provider keys and settings referenced by the workflow. To use BytePlus on the host, select `STUDIO_MEDIA_PROVIDER=byteplus` and provide the existing `ARK_API_KEY` and `ARK_FREE_ONLY_CONFIRMED` settings through the host's private Compose environment. Preserve the studio media volume across releases. The OCI deployment and the production secrets are administered separately from this repository.
+Install the updated `deploy/release.sh` and `deploy/compose.yml` on the deployment host before using the workflow's `studio-env-v4` request. Set the production provider keys and settings referenced by the workflow. To use BytePlus on the host, select `STUDIO_MEDIA_PROVIDER=byteplus` and provide the existing `ARK_API_KEY` and `ARK_FREE_ONLY_CONFIRMED` settings through the host's private Compose environment. Preserve the studio media volume across releases. The OCI deployment and the production secrets are administered separately from this repository.

@@ -18,7 +18,6 @@ import org.springframework.ai.model.ModelResult;
 import org.springframework.ai.model.ResponseMetadata;
 import org.springframework.ai.model.ResultMetadata;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -28,12 +27,12 @@ import tools.jackson.databind.JsonNode;
 
 /** The initial Google response contains a temporary file. Only its validated file ID is persisted. */
 @Component
-@ConditionalOnProperty(name = "studio.script.provider", havingValue = "local")
 class GeminiOmniVideoModel implements Model<GeminiOmniVideoModel.Request, GeminiOmniVideoModel.Receipt> {
 	private static final String MODEL = "gemini-omni-1.2-flash";
 	private static final String API = "https://generativelanguage.googleapis.com/v1beta/";
 	private static final String FILES = API + "files/";
 	private static final Pattern TICKET = Pattern.compile("[a-zA-Z0-9_-]{1,100}");
+	private static final Pattern INTERACTION = Pattern.compile("[a-zA-Z0-9_-][a-zA-Z0-9_.=-]{0,511}");
 	private static final Pattern FILE_URI = Pattern.compile(
 			"(?:https://generativelanguage\\.googleapis\\.com/(?:download/)?(?:v1beta|v1)/)?files/("
 					+ TICKET.pattern() + ")(?::download\\?alt=media)?");
@@ -63,14 +62,16 @@ class GeminiOmniVideoModel implements Model<GeminiOmniVideoModel.Request, Gemini
 		@Override public String toString() { return "[redacted]"; }
 	}
 	record Instructions(String prompt, byte[] jpeg) {}
-	record Options(ExternalVideoPlan.Tier tier, int seconds) implements ModelOptions {}
+	record Options(String resolution, int seconds) implements ModelOptions {
+		Options(ExternalVideoPlan.Tier tier, int seconds) { this(tier.resolution, seconds); }
+	}
 	record Request(Instructions getInstructions, Options getOptions, Key key) implements ModelRequest<Instructions> {
 		@Override public String toString() { return "Gemini video request " + getOptions; }
 	}
 	static final class Metadata extends AbstractResponseMetadata implements ResultMetadata, ResponseMetadata {
 		Metadata(Options options) {
 			map.put("model", MODEL);
-			map.put("resolution", options.tier().resolution);
+			map.put("resolution", options.resolution());
 			map.put("seconds", options.seconds());
 		}
 	}
@@ -89,20 +90,48 @@ class GeminiOmniVideoModel implements Model<GeminiOmniVideoModel.Request, Gemini
 
 	@Override
 	public Receipt call(Request request) {
+		return new Receipt(new Ticket(fileId(create(request, false)), new Metadata(request.getOptions())));
+	}
+
+	String submit(Request request) {
+		var response = create(request, true);
+		String id = response == null ? "" : response.path("id").asString("");
+		if (!INTERACTION.matcher(id).matches()) throw new Uncertain();
+		return id;
+	}
+
+	String poll(String id, Key key) {
+		if (id == null || !INTERACTION.matcher(id).matches()) throw new IllegalArgumentException();
+		var response = files.get().uri(URI.create(API + "interactions/" + id)).headers(key::authorize)
+				.retrieve().body(JsonNode.class);
+		if (response == null || !id.equals(response.path("id").asString(""))) throw new Uncertain();
+		return switch (response.path("status").asString("")) {
+			case "in_progress", "queued" -> throw new NotReady();
+			case "completed" -> fileId(response);
+			case "failed", "cancelled", "rejected" -> throw new Rejected();
+			default -> throw new Uncertain();
+		};
+	}
+
+	private JsonNode create(Request request, boolean background) {
 		var input = request.getInstructions();
 		var options = request.getOptions();
-		if (!options.tier().supported() || input.jpeg().length < 1 || input.jpeg().length > 2_000_000
+		if (options.resolution() == null || !List.of("360p", "720p", "1080p").contains(options.resolution())
+				|| (input.jpeg() != null && (input.jpeg().length < 1 || input.jpeg().length > 2_000_000))
 				|| input.prompt().isBlank() || input.prompt().length() > 1500
 				|| options.seconds() < 3 || options.seconds() > 15) throw new Rejected();
-		var body = Map.of("model", MODEL, "store", false,
-				"input", List.of(
+		var body = Map.of("model", MODEL, "store", true,
+				"input", input.jpeg() == null ? List.of(Map.of("type", "text", "text", input.prompt())) : List.of(
 						Map.of("type", "image", "mime_type", "image/jpeg", "data", Base64.getEncoder().encodeToString(input.jpeg())),
 						Map.of("type", "text", "text", input.prompt())),
 				"response_format", Map.of("type", "video", "aspect_ratio", "9:16", "duration", options.seconds() + "s",
-						"resolution", options.tier().resolution, "delivery", "uri"));
-		JsonNode response;
+						"resolution", options.resolution(), "delivery", "uri"));
+		if (background) {
+			body = new java.util.HashMap<>(body);
+			body.put("background", true);
+		}
 		try {
-			response = interactions.post().uri(URI.create(API + "interactions")).headers(request.key()::authorize)
+			return interactions.post().uri(URI.create(API + "interactions")).headers(request.key()::authorize)
 					.contentType(MediaType.APPLICATION_JSON).body(body).retrieve().body(JsonNode.class);
 		} catch (RestClientResponseException error) {
 			throw switch (error.getStatusCode().value()) {
@@ -116,7 +145,6 @@ class GeminiOmniVideoModel implements Model<GeminiOmniVideoModel.Request, Gemini
 			// A transport failure after a paid POST does not mean the request was rejected.
 			throw new Uncertain();
 		}
-		return new Receipt(new Ticket(fileId(response), new Metadata(options)));
 	}
 
 	private static String fileId(JsonNode response) {

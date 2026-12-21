@@ -36,6 +36,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 class FlowController {
+	private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(FlowController.class);
 
 	private static final int RECENT_PAGE_SIZE = 12;
 
@@ -121,6 +122,16 @@ class FlowController {
 			try {
 				var progress = new PlanningThread.Progress(step -> send(emitter, "step", step));
 				var thread = ideas.plan(id, owner, request.previous(), request.message().strip(), request.count(), progress);
+				if (thread.pending() != null) {
+					try {
+						thread = ideas.completePitches(id, owner, thread, progress);
+					} catch (CannotAcquireLockException | ResponseStatusException e) {
+						throw e;
+					} catch (RuntimeException e) {
+						// The first transaction has committed. Return its retryable checkpoint.
+						log.warn("Pitch generation failed for flow {}: {}", id, e.getClass().getName());
+					}
+				}
 				send(emitter, "result", thread);
 			} catch (TravelDestinations.Required error) {
 				send(emitter, "notice", DestinationErrors.rejection(error));
@@ -145,7 +156,7 @@ class FlowController {
 		}
 	}
 
-	record MoreIdeas(@Min(3) int knownCount, @NotBlank @Size(max = 2000) String previous) {}
+	record MoreIdeas(@Min(1) int knownCount, @NotBlank @Size(max = 2000) String previous) {}
 
 	@PostMapping(value = "/api/flows/{id}/ideas", params = "more=true", consumes = MediaType.APPLICATION_JSON_VALUE)
 	FlowIdeas more(@PathVariable UUID id, @Valid @RequestBody MoreIdeas request, Principal user) {

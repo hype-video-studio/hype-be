@@ -62,7 +62,7 @@ class ProjectCopies {
 
 	private record Source(String table, String columns) {}
 	private static final List<Source> CHILDREN = List.of(
-			new Source("flow_studio","status,selection,script,assets,error_code,audio_upload,script_provider,render_id,published_render_id,replaced_segments"),
+			new Source("flow_studio","status,selection,script,assets,error_code,audio_upload,script_provider,render_id,published_render_id,replaced_segments,production"),
 			new Source("studio_video_version","id,legacy,selection,script,assets,audio_upload,replaced_segments,created_at"),
 			new Source("studio_audio_media","id,name,duration_frames,created_at"),
 			new Source("studio_audio_edit","revision,keep_original,clips"),
@@ -77,14 +77,17 @@ class ProjectCopies {
 				.params(original, owner).query(String.class).optional().isEmpty()) {
 			throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 		}
-		String status = db.sql("SELECT status FROM flow_studio WHERE flow_id=? FOR UPDATE")
+		String status = db.sql("""
+				SELECT IF(production_due IS NOT NULL, 'VIDEO_PENDING', status)
+				FROM flow_studio WHERE flow_id=? FOR UPDATE
+				""")
 				.param(original).query(String.class).optional().orElse("");
 		if (status.endsWith("_PENDING") || status.equals("VIDEO_UNCERTAIN")) {
 			throw new ResponseStatusException(HttpStatus.CONFLICT);
 		}
 		db.sql("""
-				INSERT INTO flow(id,user_id,created_at,display_name,prompt,ideas)
-				SELECT ?,user_id,CURRENT_TIMESTAMP(6),?,prompt,ideas FROM flow WHERE id=?
+				INSERT INTO flow(id,user_id,created_at,display_name,prompt,ideas,planning_thread)
+				SELECT ?,user_id,CURRENT_TIMESTAMP(6),?,prompt,ideas,planning_thread FROM flow WHERE id=?
 				""").params(id.toString(),name,original).update();
 		// Table and column identifiers are constants; never interpolate a request field.
 		for (var child : CHILDREN) {
