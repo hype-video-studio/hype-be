@@ -22,6 +22,27 @@ final class EditorFrames {
 		return source.resolveSibling("editor-frame-" + sourceStamp(source) + "-" + frame + ".jpg");
 	}
 
+	// One image per source, sampled once per second. A split or reorder only changes the
+	// displayed crop, so seeking through a project never launches a process per thumbnail.
+	static Path filmstripPath(Path source) throws IOException {
+		return source.resolveSibling("editor-strip-v1-" + sourceStamp(source) + ".jpg");
+	}
+
+	static void filmstrip(Path source, Path output) throws IOException, InterruptedException {
+		if (Files.isRegularFile(output)) return;
+		var work = Files.createTempDirectory(output.getParent(), "editor-strip-");
+		try {
+			run(work, List.of("ffmpeg", "-v", "error", "-nostdin", "-threads", "1", "-i", source.toString(),
+					"-an", "-filter_threads", "1", "-vf", "fps=1,scale=112:200,crop=112:96,tile=" + Studio.TOTAL_SECONDS + "x1",
+					"-frames:v", "1", "-threads:v", "1", "-q:v", "3", "-update", "1", "strip.jpg"), 25);
+			var jpeg = work.resolve("strip.jpg");
+			if (!Files.isRegularFile(jpeg) || Files.size(jpeg) == 0) throw new IOException("Filmstrip is unavailable");
+			Files.move(jpeg, output, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+		} finally {
+			clear(work);
+		}
+	}
+
 	static List<Integer> sceneChanges(Path source) throws IOException, InterruptedException {
 		var cached = source.resolveSibling("editor-scenes-v1-" + sourceStamp(source) + ".txt");
 		if (!Files.isRegularFile(cached)) {

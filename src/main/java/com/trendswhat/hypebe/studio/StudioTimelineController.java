@@ -149,19 +149,30 @@ class StudioTimelineController {
 				.body(new FileSystemResource(reference));
 	}
 
+	@GetMapping("/filmstrip")
+	ResponseEntity<Resource> filmstrip(@PathVariable UUID id, @RequestParam(required = false) UUID version,
+			Principal user) {
+		return thumbnail(id, version, user, null);
+	}
+
 	@GetMapping("/frames/{frame}")
 	ResponseEntity<Resource> frame(@PathVariable UUID id, @PathVariable int frame, @RequestParam(required = false) UUID version,
 			Principal user) {
 		if (frame < 0 || frame >= StudioAudio.TOTAL_FRAMES) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+		return thumbnail(id, version, user, frame);
+	}
+
+	private ResponseEntity<Resource> thumbnail(UUID id, UUID version, Principal user, Integer frame) {
 		var source = sourceForEditor(id, version, users.idForSubject(user.getName()));
 		var picture = files.video(id, source.mediaId());
 		try {
-			var still = EditorFrames.framePath(picture, frame);
+			var still = frame == null ? EditorFrames.filmstripPath(picture) : EditorFrames.framePath(picture, frame);
 			if (!Files.isRegularFile(still)) {
 				// A previous editor tab can still be finishing a thumbnail when the next one opens.
 				if (!stills.tryAcquire(1200, TimeUnit.MILLISECONDS)) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
 				try {
-					EditorFrames.extract(picture, frame, still);
+					if (frame == null) EditorFrames.filmstrip(picture, still);
+					else EditorFrames.extract(picture, frame, still);
 				} finally {
 					stills.release();
 				}
