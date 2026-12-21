@@ -1,5 +1,7 @@
 package com.trendswhat.hypebe.studio;
 
+import com.trendswhat.hypebe.flow.service.IdeaIdentity;
+
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -11,6 +13,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.stream.IntStream;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.trendswhat.hypebe.flow.service.FlowIdeas;
@@ -31,38 +34,43 @@ final class Studio {
 
 	enum Status { SCRIPT_PENDING, SCRIPT_FAILED, REVIEW, VIDEO_PENDING, VIDEO_FAILED, VIDEO_UNCERTAIN, COMPLETE }
 
-	enum IdeaKind { story, education, trend, kind1, kind2, kind3 }
-
 	enum AudioMode { SILENT, INSTRUMENTAL, VOCAL }
 
 	record Selection(
-			@NotNull IdeaKind kind,
+			@JsonAlias("kind") @NotBlank String ideaId,
 			@NotBlank @Size(max = 160) String title,
 			@NotBlank @Size(max = 500) String hook,
 			@NotNull AudioMode audioMode,
 			@Size(max = MAX_CUTS) List<@NotBlank @Size(max = 100) String> itinerary,
-			@JsonInclude(JsonInclude.Include.NON_EMPTY) @Size(max = 300) String direction) {
-		Selection(IdeaKind kind, String title, String hook, AudioMode audioMode, List<String> itinerary) {
-			this(kind, title, hook, audioMode, itinerary, null);
+			@JsonInclude(JsonInclude.Include.NON_EMPTY) @Size(max = 300) String direction,
+			@JsonInclude(JsonInclude.Include.NON_DEFAULT) Boolean general) {
+		Selection(String ideaId, String title, String hook, AudioMode audioMode, List<String> itinerary, String direction) {
+			this(ideaId, title, hook, audioMode, itinerary, direction, false);
 		}
 
-		Selection(IdeaKind kind, String title, String hook, AudioMode audioMode) {
-			this(kind, title, hook, audioMode, List.of());
+		Selection(String ideaId, String title, String hook, AudioMode audioMode, List<String> itinerary) {
+			this(ideaId, title, hook, audioMode, itinerary, null);
+		}
+
+		Selection(String ideaId, String title, String hook, AudioMode audioMode) {
+			this(ideaId, title, hook, audioMode, List.of());
 		}
 
 		Selection {
+			ideaId = IdeaIdentity.normalize(ideaId, title, hook);
+			general = Boolean.TRUE.equals(general);
 			itinerary = itinerary == null ? List.of() : List.copyOf(itinerary);
 			direction = direction == null || direction.isBlank() ? null : direction.strip();
 		}
 
 		// Muting and copying the script never schedule a new score.
 		Selection withoutScore() {
-			return audioMode == AudioMode.SILENT ? this : new Selection(kind, title, hook, AudioMode.SILENT, itinerary, direction);
+			return audioMode == AudioMode.SILENT ? this : new Selection(ideaId, title, hook, AudioMode.SILENT, itinerary, direction, general);
 		}
 
 		FlowIdeas.Idea savedCard(List<FlowIdeas.Idea> cards) {
 			if (cards == null) throw new ResponseStatusException(HttpStatus.CONFLICT);
-			return cards.stream().filter(card -> card.kind().name().equals(kind.name())
+			return cards.stream().filter(card -> card.id().equals(ideaId)
 					&& card.title().equals(title) && card.hook().equals(hook)).findFirst()
 					.orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT));
 		}
@@ -335,6 +343,10 @@ final class Studio {
 		}
 		String scriptRevision() {
 			return savedScript == null ? null : digest(savedScript.getBytes(StandardCharsets.UTF_8));
+		}
+
+		boolean general() {
+			return selection != null && selection.general();
 		}
 
 		boolean localPipeline() {

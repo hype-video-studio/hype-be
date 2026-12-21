@@ -28,7 +28,6 @@ public class CityPromotionCatalog {
 				+ "|(?:\\d{4}\\s*년|\\d{1,2}\\s*월)");
 	private static final Pattern MULTI_AREA = Pattern.compile("비교|또는|\\s및\\s|\\s하고\\s|대비");
 	private static final List<String> THEMES = List.of("여행의 첫인상", "장소를 따라 걷는 길", "여행의 여운");
-	private static final List<String> MUSIC = List.of("미디엄 템포 포크", "경쾌한 인디 팝", "느린 시네마틱 어쿠스틱");
 
 	private final JdbcClient db;
 
@@ -68,23 +67,16 @@ public class CityPromotionCatalog {
 				var label = routes.area().label();
 				var title = label + ", " + THEMES.get(index);
 				var names = stops.stream().map(Place::name).toList();
-				var lyrics = List.of("첫 장면을 여는 " + stops.getFirst().label(),
-						stops.get(1).label() + "에서 이어지는 발걸음", stops.getLast().label() + "에 남는 " + label + "의 시간");
-				ideas.add(new FlowIdeas.Idea(FlowIdeas.Kind.values()[index], label + " " + THEMES.get(index), title,
-						itinerary, new FlowIdeas.Lyrics(title, MUSIC.get(index), lyrics), names));
+				ideas.add(new FlowIdeas.Idea(IdeaIdentity.create(), null, title, itinerary, null, names));
 			}
 			return new FlowIdeas(ideas);
 		});
 	}
 
 	// Saved cards created before itineraries were persisted can still use the current area plan.
-	public List<String> placesFor(String prompt, String kind) {
+	public List<String> placesFor(String prompt, String ideaId) {
 		return routesFor(prompt).map(routes -> {
-			int index = switch (kind) {
-				case "kind2" -> 1;
-				case "kind3" -> 2;
-				default -> 0;
-			};
+			int index = IdeaIdentity.legacyRoute(ideaId);
 			return routes.places().get(index).stream().map(Place::name).toList();
 		}).orElseGet(List::of);
 	}

@@ -189,7 +189,7 @@ class LocalPhotoChoicesTest {
 	}
 
 	private Studio.Job editable(List<Studio.Cut> cuts, String error) {
-		var selection = new Studio.Selection(Studio.IdeaKind.story, "경주", "경주 야경", Studio.AudioMode.SILENT);
+		var selection = new Studio.Selection("story", "경주", "경주 야경", Studio.AudioMode.SILENT);
 		var saved = new Studio.Job(flow, "경주 여행", Studio.Status.REVIEW, selection,
 				new Studio.Script("경주", null, cuts), List.of(), error, null, null, "saved", null, "local", null);
 		when(jobs.find(flow, 21L)).thenReturn(Optional.of(saved));

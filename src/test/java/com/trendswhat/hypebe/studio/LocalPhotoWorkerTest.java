@@ -243,7 +243,7 @@ class LocalPhotoWorkerTest {
 	}
 
 	private Studio.Job job(Studio.Script script, String phase) {
-		var selection = new Studio.Selection(Studio.IdeaKind.kind1, "경주", "경주 여행", Studio.AudioMode.SILENT);
+		var selection = new Studio.Selection("idea-1", "경주", "경주 여행", Studio.AudioMode.SILENT);
 		return new Studio.Job(id, "경주 여행", Studio.Status.SCRIPT_PENDING, selection, script, List.of(),
 				phase, "fixture", null, null, null, "local", null);
 	}

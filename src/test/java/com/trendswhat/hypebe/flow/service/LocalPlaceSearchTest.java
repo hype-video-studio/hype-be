@@ -16,7 +16,7 @@ class LocalPlaceSearchTest {
 	void emptyQueryKeepsSuggestedNamesAndDoesNotInventPhotos() {
 		var treatment = new FlowIdeas.Treatment("걷기", "", "", List.of("월정교", "경주 황리단길"),
 				java.util.Map.of("경주 황리단길", 1L), true);
-		var idea = new FlowIdeas.Idea(FlowIdeas.Kind.kind1, "경주", "경주", "달", null, List.of("월정교"), treatment);
+		var idea = new FlowIdeas.Idea("idea-1", "경주", "경주", "달", null, List.of("월정교"), treatment);
 		var options = search.find(List.of(idea, idea), " ");
 		assertEquals(List.of("월정교", "경주 황리단길"), options.stream().map(LocalPlaceSearch.Option::name).toList());
 		assertEquals(2603509L, options.getFirst().photoId());

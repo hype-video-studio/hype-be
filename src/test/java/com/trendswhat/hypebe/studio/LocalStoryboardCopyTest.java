@@ -16,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class LocalStoryboardCopyTest {
 	private Studio.Job job(String url, Boolean imported) {
-		var selection = new Studio.Selection(Studio.IdeaKind.kind1, "빛", "시작", Studio.AudioMode.INSTRUMENTAL);
+		var selection = new Studio.Selection("idea-1", "빛", "시작", Studio.AudioMode.INSTRUMENTAL);
 		var photo = new Studio.Photo(url, null, "Hype", "장소 카드");
 		var cuts = IntStream.range(0, 3).mapToObj(i -> new Studio.Cut("제목", "장소", "장면", "동작", null, photo,
 				i * 10, (i + 1) * 10, false)).toList();

@@ -97,19 +97,22 @@ class StudioController {
 		var owner = users.idForSubject(user.getName());
 		var job = load(id, owner);
 		if (job.status() == null || job.status() == SCRIPT_FAILED) {
-			TravelBrief.checkDirection(selection.direction());
-			destinations.require(job.prompt());
 			if (local != null) {
+				TravelBrief.checkDirection(selection.direction());
+				destinations.require(job.prompt());
 				if (selection.audioMode() == Studio.AudioMode.VOCAL
 						|| (selection.audioMode() == Studio.AudioMode.INSTRUMENTAL && !local.instrumentalAvailable()))
 					throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
 				if (!openAiAvailable()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
 			}
 			var flow = flows.findByIdAndOwner(id, owner).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+			// The saved conversation determines the production path, never the submitted flag.
+			boolean general = local == null && flow.thread() != null && flow.thread().general();
+			if (local == null && !general) destinations.require(job.prompt());
 			var selected = selection.savedCard(flow.ideas());
 			var route = local == null ? selected.itinerary() : LocalStoryboards.approvedRoute(selected, selection.itinerary());
-			var verifiedSelection = new Studio.Selection(selection.kind(), selected.title(), selected.hook(),
-					selection.audioMode(), route, selection.direction());
+			var verifiedSelection = new Studio.Selection(selected.id(), selected.title(), selected.hook(),
+					selection.audioMode(), route, selection.direction(), general);
 			var generator = local == null ? providers.script() : providers.script("openai");
 			if (generator == null || !generator.available()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
 			switch (jobs.requestScript(id, owner, verifiedSelection, local == null ? generator.id() : Studio.LOCAL_OPENAI)) {
@@ -140,11 +143,11 @@ class StudioController {
 			var change = edit.cuts().get(index);
 			var saved = job.script().cuts().get(index);
 			var place = change.place().strip();
-			if (!place.equals(saved.place()) && !place.contains(saved.place())
+			if (!job.general() && !place.equals(saved.place()) && !place.contains(saved.place())
 					&& (change.scene().contains(saved.place()) || change.motion().contains(saved.place()))) {
 				throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
 			}
-			var photo = place.equals(saved.place()) || (saved.photo() != null && saved.photo().origin() == Studio.PhotoOrigin.UPLOAD)
+			var photo = job.general() || place.equals(saved.place()) || (saved.photo() != null && saved.photo().origin() == Studio.PhotoOrigin.UPLOAD)
 					? saved.photo() : null;
 			var lyric = job.selection().audioMode() == Studio.AudioMode.VOCAL ? optionalText(change.lyric()) : null;
 			boolean connected = index > 0 && Objects.requireNonNullElse(change.continuePrevious(), saved.continuePrevious());
@@ -163,10 +166,10 @@ class StudioController {
 		}
 		var musicStyle = job.selection().audioMode() == Studio.AudioMode.SILENT ? null : optionalText(edit.musicStyle());
 		var updated = new Studio.Script(edit.title().strip(), musicStyle, cuts, job.script().destination());
-		if (local == null) ProviderMedia.check(destinations, job.prompt(), updated);
-		else if (job.selection().audioMode() == Studio.AudioMode.INSTRUMENTAL && !LocalMusic.supports(musicStyle))
+		if (local == null) ProviderMedia.check(destinations, job, updated);
+		if (local != null && job.selection().audioMode() == Studio.AudioMode.INSTRUMENTAL && !LocalMusic.supports(musicStyle))
 			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
-		var script = local == null ? references.resolve(id, updated) : local.resolve(id, updated);
+		var script = job.general() ? updated : local == null ? references.resolve(id, updated) : local.resolve(id, updated);
 		boolean pendingPhotos = needsPhotoWork(job, script);
 		boolean saved = pendingPhotos ? jobs.updateScriptAndPrepare(job, owner, script) : jobs.updateScript(job, owner, script);
 		if (!saved) throw new ResponseStatusException(HttpStatus.CONFLICT);
@@ -230,10 +233,10 @@ class StudioController {
 			local.render(job, owner);
 			return ResponseEntity.ok(studioView(load(id, owner)));
 		}
-		ProviderMedia.check(destinations, job.prompt(), job.script());
+		ProviderMedia.check(destinations, job, job.script());
 		ProviderMedia.checkImages(job.script());
 		if (job.usesGeneratedMusic() && job.selection().audioMode() == Studio.AudioMode.VOCAL)
-			ProviderMedia.project(job.script(), jobs.providerDraft(job.id()), true);
+			ProviderMedia.project(job.script(), jobs.providerDraft(job.id()), true, job.general());
 		if (job.scriptEditable() && !references.complete(id, job.script())) {
 			throw new ResponseStatusException(HttpStatus.CONFLICT);
 		}
@@ -280,7 +283,7 @@ class StudioController {
 		var media = providers.video();
 		if (media == null || !media.available()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
 		if (!media.id().equals(request.provider())) throw new ResponseStatusException(HttpStatus.CONFLICT);
-		ProviderMedia.check(destinations, job.prompt(), base.script());
+		ProviderMedia.check(destinations, job, base.script());
 		ProviderMedia.checkImages(base.script());
 		if (!Files.isRegularFile(versionFile(id, base)) || !hasVersionPhotos(id, base)) {
 			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
@@ -472,6 +475,7 @@ class StudioController {
 			StudioReferences.Choice generated) {
 		var cut = job.script().cuts().get(index);
 		var light = ShotLight.forCut(cut);
+		if (job.general()) return List.of();
 		var options = new java.util.LinkedHashMap<String, StudioReferences.Choice>();
 		try {
 			if (local != null) {
@@ -586,7 +590,7 @@ class StudioController {
 	// silently submit another paid request for a previously unsuccessful place.
 	private boolean needsPhotoWork(Studio.Job job, Studio.Script updated) {
 		// A different edit must not replay a paid request whose outcome is unknown.
-		if (job.pendingImageDecision(updated)) return false;
+		if (job.general() || job.pendingImageDecision(updated)) return false;
 		var previous = job.script();
 		var gaps = new ArrayList<String>();
 		if (local != null) {
@@ -624,7 +628,7 @@ class StudioController {
 			var result = studioView(load(id, owner));
 			return pending ? ResponseEntity.accepted().body(result) : ResponseEntity.ok(result);
 		}
-		ProviderMedia.check(destinations, job.prompt(), job.script());
+		ProviderMedia.check(destinations, job, job.script());
 		if (!jobs.queueReferenceRetry(job, owner)) throw new ResponseStatusException(HttpStatus.CONFLICT);
 		return ResponseEntity.accepted().body(studioView(load(id, owner)));
 	}
@@ -670,6 +674,7 @@ class StudioController {
 	}
 
 	private StudioReferences.Choice findChoice(Studio.Job job, int index, String choiceId) {
+		if (job.general()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 		if (local == null) destinations.require(job.prompt());
 		try {
 			var generated = local == null ? null : references.generatedChoice(job, index);

@@ -158,6 +158,29 @@ class StudioReferences {
 		return Optional.of(script.withCuts(List.copyOf(cuts)));
 	}
 
+	// General films have no tourism lookup. Only the original server draft supplies image prompts.
+	Optional<Studio.Script> resolveGeneral(UUID flow, Studio.Script script, Studio.Script original,
+			Predicate<Studio.Script> saveProgress) throws IOException {
+		if (original == null || !images.available()) return Optional.of(script);
+		var cuts = new ArrayList<>(script.cuts());
+		for (int index = 0; index < cuts.size(); index++) {
+			var cut = cuts.get(index);
+			if (cut.photo() != null) continue;
+			var photo = precedingPhoto(cuts, index);
+			if (photo == null) {
+				var source = original.cuts().stream().filter(c -> c.scene().equals(cut.scene())).findFirst();
+				if (source.isEmpty()) continue;
+				var key = Studio.digest(("scene-v1\n" + images.id() + "\n" + source.get().scene()).getBytes(StandardCharsets.UTF_8));
+				photo = files.generatedPhoto(flow, key);
+				if (photo == null) photo = files.saveLocalPhoto(flow, new ByteArrayInputStream(images.generateScene(source.get())),
+						Studio.PhotoOrigin.AI, key);
+			}
+			cuts.set(index, cut.withPhoto(photo));
+			if (!saveProgress.test(script.withCuts(List.copyOf(cuts)))) return Optional.empty();
+		}
+		return Optional.of(script.withCuts(List.copyOf(cuts)));
+	}
+
 	private static Studio.Photo precedingPhoto(List<Studio.Cut> cuts, int index) {
 		if (index == 0) return null;
 		var previous = cuts.get(index - 1);

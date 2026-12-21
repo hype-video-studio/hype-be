@@ -20,7 +20,7 @@ import static org.mockito.Mockito.*;
 class ShotLightTest {
 	private final Studio.Photo photo = photo("bridge.jpg");
 	private final StudioReferences references = mock(StudioReferences.class);
-	private final Studio.Selection selection = new Studio.Selection(Studio.IdeaKind.story, "월정교의 모습", "돌기둥",
+	private final Studio.Selection selection = new Studio.Selection("story", "월정교의 모습", "돌기둥",
 			Studio.AudioMode.SILENT, List.of("월정교"));
 
 	private static Studio.Photo photo(String file) {
@@ -66,23 +66,23 @@ class ShotLightTest {
 	}
 
 	@Test void lightingScheduleHonorsTopicCardAndPerCutOverridesWithoutLeakingTheNotes() {
-		var titleOnly = new Studio.Selection(selection.kind(), "월정교 야경", "돌기둥", selection.audioMode());
+		var titleOnly = new Studio.Selection(selection.ideaId(), "월정교 야경", "돌기둥", selection.audioMode());
 		assertEquals(List.of("밤"), ShotSchedule.from("월정교", titleOnly).sequence());
-		var directed = new Studio.Selection(selection.kind(), "월정교 야경", "돌기둥", selection.audioMode(),
+		var directed = new Studio.Selection(selection.ideaId(), "월정교 야경", "돌기둥", selection.audioMode(),
 				selection.itinerary(), "2컷은 오후, 마지막 장면은 밤. 개인 메모");
 		var schedule = ShotSchedule.from("경주 아침부터 밤까지", directed);
 		assertEquals(List.of("아침", "낮", "일몰", "밤"), schedule.sequence());
 		assertEquals(ShotLight.AFTERNOON, schedule.fallback(1, 4));
 		assertEquals(ShotLight.NIGHT, schedule.fallback(3, 4));
 		assertFalse(schedule.toString().contains("개인 메모"));
-		var onlyLast = ShotSchedule.from("월정교", new Studio.Selection(selection.kind(), "다리", "교각",
+		var onlyLast = ShotSchedule.from("월정교", new Studio.Selection(selection.ideaId(), "다리", "교각",
 				selection.audioMode(), selection.itinerary(), "마지막 장면은 야경"));
 		assertSame(ShotLight.ANY, onlyLast.fallback(0, 4));
 		assertSame(ShotLight.NIGHT, onlyLast.fallback(3, 4));
 	}
 
 	@Test void keepsTheOverallDirectionWhenOneCutAlsoHasASpecificTime() {
-		var selected = new Studio.Selection(selection.kind(), "다리", "교각", selection.audioMode(),
+		var selected = new Studio.Selection(selection.ideaId(), "다리", "교각", selection.audioMode(),
 				selection.itinerary(), "아침부터 밤까지, 두 번째 컷은 오후 3시. 메모");
 		var schedule = ShotSchedule.from("월정교 야경", selected);
 		assertEquals(List.of("아침", "낮", "일몰", "밤"), schedule.sequence());

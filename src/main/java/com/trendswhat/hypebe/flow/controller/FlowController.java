@@ -9,6 +9,8 @@ import jakarta.validation.constraints.Size;
 import org.springframework.web.bind.annotation.PutMapping;
 import java.security.Principal;
 import java.util.List;
+import com.trendswhat.hypebe.flow.service.PlanningThread;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import java.util.UUID;
 import com.trendswhat.hypebe.flow.service.FlowIdeaService;
 import com.trendswhat.hypebe.flow.service.FlowIdeas;
@@ -73,14 +75,14 @@ class FlowController {
 		if (input.prompt() == null || input.prompt().isBlank()) {
 			throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
 		}
-		ideas.requireDestination(input.prompt().strip());
 		var id = UUID.randomUUID();
 		flows.insert(id, input.prompt().strip(), users.idForSubject(user.getName()));
 		return new CreatedFlow(id);
 	}
 
 	record DisplayFlow(String prompt, List<FlowIdeas.Idea> ideas,
-			@JsonInclude(JsonInclude.Include.NON_NULL) DestinationErrors.Rejection topicIssue) {}
+			@JsonInclude(JsonInclude.Include.NON_NULL) DestinationErrors.Rejection topicIssue,
+			@JsonInclude(JsonInclude.Include.NON_NULL) PlanningThread thread) {}
 
 	@GetMapping("/api/flows/{id}")
 	DisplayFlow get(@PathVariable UUID id, Principal user) {
@@ -95,15 +97,51 @@ class FlowController {
 				notice = DestinationErrors.rejection(error);
 			}
 		}
-		return new DisplayFlow(flow.prompt(), flow.ideas(), notice);
+		return new DisplayFlow(flow.prompt(), flow.ideas(), notice, flow.thread());
 	}
 
-	@PostMapping(value = "/api/flows/{id}/ideas", params = "!more", consumes = MediaType.APPLICATION_JSON_VALUE)
+	@PostMapping(value = "/api/flows/{id}/ideas", params = {"!more", "!stream"}, consumes = MediaType.APPLICATION_JSON_VALUE)
 	ResponseEntity<FlowIdeas> ideas(@PathVariable UUID id, Principal user) {
 		try {
 			return ResponseEntity.ok(ideas.getOrGenerate(id, users.idForSubject(user.getName())));
 		} catch (CannotAcquireLockException busy) {
 			return ResponseEntity.accepted().build();
+		}
+	}
+
+	record TurnRequest(@NotBlank @Size(max = 2000) String previous,
+			@jakarta.validation.constraints.NotNull @Size(max = 2000) String message, @Min(0) int count) {}
+
+	@PostMapping(value = "/api/flows/{id}/ideas", params = {"stream=true", "!more"},
+			consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+	ResponseEntity<SseEmitter> stream(@PathVariable UUID id, @Valid @RequestBody TurnRequest request, Principal user) {
+		long owner = users.idForSubject(user.getName());
+		var emitter = new SseEmitter(200_000L);
+		Thread.startVirtualThread(() -> {
+			try {
+				var progress = new PlanningThread.Progress(step -> send(emitter, "step", step));
+				var thread = ideas.plan(id, owner, request.previous(), request.message().strip(), request.count(), progress);
+				send(emitter, "result", thread);
+			} catch (TravelDestinations.Required error) {
+				send(emitter, "notice", DestinationErrors.rejection(error));
+			} catch (CannotAcquireLockException busy) {
+				send(emitter, "failure", 202);
+			} catch (ResponseStatusException error) {
+				send(emitter, "failure", error.getStatusCode().value());
+			} catch (RuntimeException error) {
+				send(emitter, "failure", 502);
+			} finally {
+				emitter.complete();
+			}
+		});
+		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).header("X-Accel-Buffering", "no").body(emitter);
+	}
+
+	private static void send(SseEmitter emitter, String name, Object data) {
+		try {
+			emitter.send(SseEmitter.event().name(name).data(data, MediaType.APPLICATION_JSON));
+		} catch (java.io.IOException | IllegalStateException disconnected) {
+			// Finish the paid generation even when the client leaves. Reopening reads the saved turn.
 		}
 	}
 
@@ -129,7 +167,6 @@ class FlowController {
 	@PutMapping(value = "/api/flows/{id}/prompt", consumes = MediaType.APPLICATION_JSON_VALUE)
 	@ResponseStatus(HttpStatus.NO_CONTENT)
 	void revise(@PathVariable UUID id, @Valid @RequestBody Revision request, Principal user) {
-		ideas.requireDestination(request.prompt().strip());
 		if (!flows.revise(id, users.idForSubject(user.getName()), request.prompt().strip(), request.previous())) {
 			throw new ResponseStatusException(HttpStatus.CONFLICT);
 		}

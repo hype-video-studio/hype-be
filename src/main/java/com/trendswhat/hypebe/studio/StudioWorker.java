@@ -52,10 +52,16 @@ class StudioWorker {
 			if (script == null) return;
 		}
 		try {
+			if (job.general()) {
+				var original = job.script() == null ? script : jobs.providerDraft(job.id());
+				references.resolveGeneral(job.id(), script, original, progress -> jobs.checkpointScript(job, progress))
+						.ifPresent(resolved -> jobs.finish(job, REVIEW, resolved, null, 0));
+				return;
+			}
 			if (job.script() != null) ProviderMedia.check(destinations, job.prompt(), script);
 			references.resolve(job.id(), script, progress -> jobs.checkpointScript(job, progress))
 					.ifPresent(resolved -> jobs.finish(job, REVIEW, resolved, null, 0));
-		} catch (RuntimeException ex) {
+		} catch (IOException | RuntimeException ex) {
 			log.warn("Photo lookup failed for flow {} ({})", job.id(), ex.getClass().getSimpleName());
 			jobs.finish(job, REVIEW, null, "PHOTO_LOOKUP_FAILED", 0);
 		}
@@ -103,10 +109,10 @@ class StudioWorker {
 			Studio.Asset asset, GenerationProvider adapter) {
 		// Validate even a job queued before the current policy. Do this before
 		// marking a charge as potentially in flight.
-		ProviderMedia.check(destinations, job.prompt(), job.script());
+		ProviderMedia.check(destinations, job, job.script());
 		if (adapter instanceof MediaGenerator) ProviderMedia.checkImages(job.script());
 		var approved = ProviderMedia.project(job.script(), jobs.providerDraft(job.id()),
-				adapter instanceof MusicGenerator && job.selection().audioMode() == Studio.AudioMode.VOCAL);
+				adapter instanceof MusicGenerator && job.selection().audioMode() == Studio.AudioMode.VOCAL, job.general());
 		assets.set(index, asset.withStatus(SUBMITTING, null, null));
 		if (!jobs.checkpoint(job, assets)) return;
 		String ticket;

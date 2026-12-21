@@ -25,7 +25,7 @@ class ExternalVideoPlanTest {
 		var id = UUID.randomUUID();
 		Files.createDirectory(root.resolve(id.toString()));
 		Files.writeString(files.photo(id, 0, photo), "photo");
-		var selection = new Studio.Selection(Studio.IdeaKind.kind1, "빛", "시작", Studio.AudioMode.INSTRUMENTAL);
+		var selection = new Studio.Selection("idea-1", "빛", "시작", Studio.AudioMode.INSTRUMENTAL);
 		return new Studio.Job(id, "private topic", Studio.Status.REVIEW, selection,
 				new Studio.Script("여행", null, List.of(shot(0, 2), shot(2, 15), shot(15, 30))),
 				List.of(), null, null, null, "saved", null, "local", "{}");

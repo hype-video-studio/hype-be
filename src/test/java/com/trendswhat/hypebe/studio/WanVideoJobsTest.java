@@ -33,7 +33,7 @@ class WanVideoJobsTest {
 		var job = mock(Studio.Job.class);
 		when(job.generationRevision()).thenReturn("rev");
 		when(job.script()).thenReturn(new Studio.Script("trip", null, List.of(cut, cut, cut)));
-		when(job.selection()).thenReturn(new Studio.Selection(Studio.IdeaKind.kind1, "부산", "산책", Studio.AudioMode.SILENT));
+		when(job.selection()).thenReturn(new Studio.Selection("idea-1", "부산", "산책", Studio.AudioMode.SILENT));
 		when(copies.eligible(source, 8L)).thenReturn(job);
 		when(copies.stage(eq(source), eq(8L), any(), eq("rev"))).thenReturn(job);
 		when(files.video(any())).thenReturn(Files.createDirectories(root.resolve("output")).resolve("preview.mp4"));

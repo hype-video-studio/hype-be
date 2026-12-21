@@ -40,11 +40,11 @@ class OpenAiIdeaPlannerTest {
 
 	OpenAiIdeaPlannerTest() throws IOException {
 		when(model.getOptions()).thenReturn(OpenAiChatOptions.builder()
-				.model("gpt-6.2-astra").reasoningEffort("medium").build());
+				.model("test-default-model").reasoningEffort("medium").build());
 		var chat = new OpenAiTravelChat(ChatClient.builder(model), "test", "https://api.openai.com/v1");
 		planner = new OpenAiIdeaPlanner(chat, destinations, gallery, usage, json);
 		var generator = new TourismIdeaGenerator(null, json, catalog, Optional.of(planner), destinations, usage, null);
-		service = new FlowIdeaService(flows, generator, catalog, Optional.of(planner), destinations);
+		service = new FlowIdeaService(flows, generator, catalog, Optional.of(planner), destinations, mock(VideoConversation.class), mock(IdeaUsage.class));
 		when(flows.lockForGeneration(id, owner)).thenAnswer(call ->
 				Optional.of(new FlowRepository.Flow(prompt, saved.get())));
 		doAnswer(call -> {
@@ -95,7 +95,7 @@ class OpenAiIdeaPlannerTest {
 			assertEquals(1, payload.path("lightSequence").size());
 			assertEquals("밤", payload.path("lightSequence").path(0).asText());
 			var options = assertInstanceOf(OpenAiChatOptions.class, plan.getOptions());
-			assertEquals("gpt-6-luna", options.getModel());
+			assertEquals("gpt-6.1-terra", options.getModel());
 			assertEquals("none", options.getReasoningEffort());
 			assertEquals("low", options.getVerbosity());
 			assertEquals(false, options.getStore());
@@ -109,7 +109,7 @@ class OpenAiIdeaPlannerTest {
 			assertEquals(1, stops.path("maxItems").asInt());
 			assertEquals(1, stops.path("items").path("maximum").asInt());
 		}
-		assertEquals("gpt-6.2-astra", model.getOptions().getModel());
+		assertEquals("test-default-model", model.getOptions().getModel());
 		var initial = request.getAllValues().getFirst().getUserMessage().getText();
 		assertTrue(initial.contains("월정교") && initial.contains("야경") && initial.contains("\"numberOfIdeas\":3"));
 		assertFalse(initial.contains("개인 메모"));

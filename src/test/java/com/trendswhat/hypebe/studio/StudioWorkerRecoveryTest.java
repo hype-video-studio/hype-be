@@ -102,7 +102,7 @@ class StudioWorkerRecoveryTest {
 	private static Studio.Job job(Studio.Asset asset) {
 		var script = new Studio.Script("검증", null, List.of());
 		return new Studio.Job(UUID.randomUUID(), "검증", VIDEO_PENDING,
-				new Studio.Selection(Studio.IdeaKind.story, "검증", "검증", Studio.AudioMode.SILENT),
+				new Studio.Selection("story", "검증", "검증", Studio.AudioMode.SILENT),
 				script, List.of(asset), null, "lease", null, null, null, "openai", null);
 	}
 }

@@ -13,6 +13,10 @@ final class ProviderMedia {
 
 	private ProviderMedia() {}
 
+	static void check(TravelDestinations destinations, Studio.Job job, Studio.Script script) {
+		if (!job.general()) check(destinations, job.prompt(), script);
+	}
+
 	static void check(TravelDestinations destinations, String topic, Studio.Script script) {
 		destinations.require(topic);
 		for (var cut : script.cuts()) {
@@ -39,6 +43,10 @@ final class ProviderMedia {
 	// Reordering is permitted. Free-form edits are never used as model prompts.
 	// A legacy project without a provider draft uses the same fixed cue vocabulary.
 	static Studio.Script project(Studio.Script script, Studio.Script original, boolean vocal) {
+		return project(script, original, vocal, false);
+	}
+
+	static Studio.Script project(Studio.Script script, Studio.Script original, boolean vocal, boolean general) {
 		var source = original == null ? List.<Studio.Cut>of() : original.cuts();
 		var cuts = new ArrayList<Studio.Cut>();
 		for (var cut : script.cuts()) {
@@ -46,14 +54,14 @@ final class ProviderMedia {
 			if (vocal && cut.lyric() != null && !cut.lyric().isBlank()
 					&& atPlace.stream().noneMatch(c -> cut.lyric().equals(c.lyric()))) throw new Unsupported();
 			String scene = atPlace.stream().anyMatch(c -> cut.scene().equals(c.scene())) ? cut.scene()
-					: "Travel view of " + cut.place() + ". Framing: " + TravelBrief.cues(cut.scene());
+					: (general ? "Cinematic close-up" : "Travel view of " + cut.place()) + ". Framing: " + TravelBrief.cues(cut.scene());
 			String motion = atPlace.stream().anyMatch(c -> cut.motion().equals(c.motion())) ? cut.motion()
-					: "Natural camera movement preserving the depicted location. Cues: " + TravelBrief.cues(cut.motion());
+					: "Natural camera movement preserving the scene. Cues: " + TravelBrief.cues(cut.motion());
 			cuts.add(new Studio.Cut(cut.place(), cut.place(), scene, motion, vocal ? cut.lyric() : null,
 					cut.photo(), cut.startSecond(), cut.endSecond(), cut.continuePrevious()));
 		}
 		String style = original != null && Objects.equals(original.musicStyle(), script.musicStyle()) ? original.musicStyle()
-				: "Cinematic Korean travel soundtrack. Mood: " + TravelBrief.cues(script.musicStyle());
-		return new Studio.Script("Korean travel film", style, List.copyOf(cuts));
+				: "Cinematic soundtrack. Mood: " + TravelBrief.cues(script.musicStyle());
+		return new Studio.Script(general ? "Short film" : "Korean travel film", style, List.copyOf(cuts));
 	}
 }

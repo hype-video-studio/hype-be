@@ -107,7 +107,7 @@ class StudioWorkerPreparationTest {
 	}
 
 	private static Studio.Job pending(Studio.Script draft) {
-		var selection = new Studio.Selection(Studio.IdeaKind.story, "서울 여행", "서울의 주요 풍경", Studio.AudioMode.SILENT);
+		var selection = new Studio.Selection("story", "서울 여행", "서울의 주요 풍경", Studio.AudioMode.SILENT);
 		return new Studio.Job(UUID.randomUUID(), "서울 여행", Studio.Status.SCRIPT_PENDING, selection,
 				draft, List.of(), null, "test-lease", null, null, null, "openai", null);
 	}

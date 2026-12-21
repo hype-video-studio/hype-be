@@ -25,7 +25,7 @@ import tools.jackson.databind.json.JsonMapper;
 class OpenAiIdeaPlanner {
 	private static final Logger log = LoggerFactory.getLogger(OpenAiIdeaPlanner.class);
 	// Use a short-form model for initial and additional pitches only. Script generation keeps its own defaults.
-	private static final String IDEA_MODEL = "gpt-6-luna";
+	private static final String IDEA_MODEL = "gpt-6.1-terra";
 	private static final String PITCH_SCHEMA = """
 			{"type":"object","additionalProperties":false,"required":["ideas"],"properties":{
 			"ideas":{"type":"array","minItems":%1$d,"maxItems":%1$d,"items":{
@@ -137,9 +137,7 @@ class OpenAiIdeaPlanner {
 				var itinerary = itinerary(evidence, pitch.stops());
 				var treatment = new FlowIdeas.Treatment(pitch.style(), pitch.transition(), pitch.reason(),
 						resolved.stops(), photos, false);
-				// kind is a color/icon family, not the card identity. A selection also binds the saved title and hook.
-				var kind = FlowIdeas.Kind.values()[cards.size() % FlowIdeas.Kind.values().length];
-				cards.add(new FlowIdeas.Idea(kind, pitch.topic(), pitch.title(), pitch.hook(), pitch.lyrics(), itinerary, treatment));
+				cards.add(new FlowIdeas.Idea(IdeaIdentity.create(), pitch.topic(), pitch.title(), pitch.hook(), pitch.lyrics(), itinerary, treatment));
 			}
 			return new FlowIdeas(cards);
 		} catch (RuntimeException failed) {

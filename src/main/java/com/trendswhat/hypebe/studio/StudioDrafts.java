@@ -22,12 +22,12 @@ final class StudioDrafts {
 			return null;
 		}
 		try {
-			destinations.require(job.prompt());
-			TravelBrief.checkDirection(job.selection().direction());
+			if (!job.general()) destinations.require(job.prompt());
+			if (job.localPipeline()) TravelBrief.checkDirection(job.selection().direction());
 			if (!jobs.beginScriptSubmission(job)) return null;
 			var provider = Studio.LOCAL_OPENAI.equals(job.scriptProvider()) ? "openai" : job.scriptProvider();
 			var script = writeDraft(job, providers.script(provider), references);
-			ProviderMedia.check(destinations, job.prompt(), script);
+			ProviderMedia.check(destinations, job, script);
 			if (job.localPipeline()) script = LocalMusic.withPreset(script, job.selection());
 			boolean saved = nextPhase == null ? jobs.checkpointScript(job, script) : jobs.checkpointScript(job, script, nextPhase);
 			return saved ? script : null;

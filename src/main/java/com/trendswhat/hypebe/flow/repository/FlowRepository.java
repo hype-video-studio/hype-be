@@ -3,6 +3,7 @@ package com.trendswhat.hypebe.flow.repository;
 import java.util.List;
 import java.util.Optional;
 import com.trendswhat.hypebe.flow.service.FlowIdeas;
+import com.trendswhat.hypebe.flow.service.PlanningThread;
 import tools.jackson.databind.json.JsonMapper;
 import java.util.UUID;
 
@@ -78,13 +79,15 @@ public class FlowRepository {
 
 	public boolean revise(UUID id, long owner, String prompt, String previous) {
 		return db.sql("""
-				UPDATE flow SET prompt = ?, ideas = NULL, edited_at = CURRENT_TIMESTAMP(6)
+				UPDATE flow SET prompt = ?, ideas = NULL, planning_thread = NULL, edited_at = CURRENT_TIMESTAMP(6)
 				WHERE id = ? AND user_id = ? AND deleted_at IS NULL AND prompt = ?
 				  AND NOT EXISTS (SELECT 1 FROM flow_studio s WHERE s.flow_id = flow.id)
 				""").params(prompt, id.toString(), owner, previous).update() == 1;
 	}
 
-	public record Flow(String prompt, List<FlowIdeas.Idea> ideas) {}
+	public record Flow(String prompt, List<FlowIdeas.Idea> ideas, PlanningThread thread) {
+		public Flow(String prompt, List<FlowIdeas.Idea> ideas) { this(prompt, ideas, null); }
+	}
 
 	public Optional<Flow> findByIdAndOwner(UUID id, long ownerId) {
 		return read(id, ownerId, false);
@@ -103,17 +106,26 @@ public class FlowRepository {
 	}
 
 	private Optional<Flow> read(UUID id, long ownerId, boolean lock) {
-		return db.sql("SELECT prompt, ideas FROM flow WHERE id = ? AND user_id = ? AND deleted_at IS NULL" + (lock ? " FOR UPDATE NOWAIT" : ""))
+		return db.sql("SELECT prompt, ideas, planning_thread FROM flow WHERE id = ? AND user_id = ? AND deleted_at IS NULL" + (lock ? " FOR UPDATE NOWAIT" : ""))
 				.params(id.toString(), ownerId)
 				.query((rs, row) -> {
 					String stored = rs.getString("ideas");
-					return new Flow(rs.getString("prompt"), stored == null ? null : json.readValue(stored, FlowIdeas.class).ideas());
+					String thread = rs.getString("planning_thread");
+					return new Flow(rs.getString("prompt"), stored == null ? null : json.readValue(stored, FlowIdeas.class).ideas(),
+							thread == null ? null : json.readValue(thread, PlanningThread.class));
 				}).optional();
 	}
 
 	public boolean hasStudio(UUID id) {
 		return db.sql("SELECT EXISTS (SELECT 1 FROM flow_studio WHERE flow_id = ?)")
 				.param(id.toString()).query(Boolean.class).single();
+	}
+
+	public void saveThread(UUID id, long owner, String prompt, FlowIdeas ideas, PlanningThread thread) {
+		db.sql("""
+				UPDATE flow SET prompt = ?, ideas = ?, planning_thread = ?, edited_at = CURRENT_TIMESTAMP(6)
+				WHERE id = ? AND user_id = ? AND deleted_at IS NULL
+				""").params(prompt, ideas == null ? null : json.writeValueAsString(ideas), json.writeValueAsString(thread), id.toString(), owner).update();
 	}
 
 	public void saveIdeas(UUID id, long ownerId, FlowIdeas result) {

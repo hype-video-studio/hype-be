@@ -3,6 +3,7 @@ package com.trendswhat.hypebe.flow.service;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonInclude;
 
 public record FlowIdeas(List<Idea> ideas) {
@@ -18,7 +19,7 @@ public record FlowIdeas(List<Idea> ideas) {
 		return CITATION.matcher(value).replaceAll("").replaceAll(" {2,}", " ").strip();
 	}
 
-	public enum Kind { kind1, kind2, kind3 }
+
 	public record Shot(String scene, String motion) {}
 	public record Treatment(String style, String transition, String reason, List<String> choices,
 			Map<String, Long> photos, boolean placeholders,
@@ -37,21 +38,26 @@ public record FlowIdeas(List<Idea> ideas) {
 			sequence = sequence == null ? List.of() : List.copyOf(sequence);
 		}
 	}
-	public record Idea(Kind kind, String topic, String title, String hook, Lyrics lyrics, List<String> itinerary,
-			@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-			Treatment treatment) {
-		public Idea(Kind kind, String topic, String title, String hook, Lyrics lyrics, List<String> itinerary) {
-			this(kind, topic, title, hook, lyrics, itinerary, null);
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	public record Idea(@JsonAlias("kind") String id, String topic, String title, String hook, Lyrics lyrics, List<String> itinerary,
+			Treatment treatment, String keyword) {
+		public Idea(String id, String topic, String title, String hook, Lyrics lyrics, List<String> itinerary, Treatment treatment) {
+			this(id, topic, title, hook, lyrics, itinerary, treatment, null);
 		}
 
-		public Idea(Kind kind, String topic, String title, String hook, Lyrics lyrics) {
-			this(kind, topic, title, hook, lyrics, List.of());
+		public Idea(String id, String topic, String title, String hook, Lyrics lyrics, List<String> itinerary) {
+			this(id, topic, title, hook, lyrics, itinerary, null);
+		}
+
+		public Idea(String id, String topic, String title, String hook, Lyrics lyrics) {
+			this(id, topic, title, hook, lyrics, List.of());
 		}
 
 		public Idea {
 			topic = cardText(topic);
 			title = cardText(title);
 			hook = cardText(hook);
+			id = IdeaIdentity.normalize(id, title, hook);
 			itinerary = itinerary == null ? List.of() : List.copyOf(itinerary);
 		}
 	}
@@ -69,14 +75,10 @@ public record FlowIdeas(List<Idea> ideas) {
 
 	public FlowIdeas {
 		ideas = List.copyOf(ideas);
-		if (ideas.size() < 3 || ideas.size() > MAX_IDEAS || ideas.stream().anyMatch(i -> i.kind() == null || i.title() == null
+		if (ideas.size() < 3 || ideas.size() > MAX_IDEAS || ideas.stream().anyMatch(i -> i.title() == null
 				|| i.title().isBlank() || i.hook() == null || i.hook().isBlank())
-				|| ideas.stream().limit(3).map(Idea::kind).distinct().count() != 3) {
+				|| ideas.stream().map(Idea::id).distinct().count() != ideas.size()) {
 			throw new IllegalArgumentException("Expected three initial idea cards and complete recommendations");
 		}
-		// Older rows and provider replies can list the original three in a different order.
-		// Appended cards always retain their insertion order, even when they reuse an icon.
-		ideas = java.util.stream.Stream.concat(ideas.stream().limit(3).sorted(java.util.Comparator.comparing(Idea::kind)),
-				ideas.stream().skip(3)).toList();
 	}
 }

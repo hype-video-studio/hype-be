@@ -1,7 +1,6 @@
 package com.trendswhat.hypebe.flow.service;
 
 import java.io.IOException;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 
@@ -33,11 +32,44 @@ class TourismIdeaGeneratorTest {
 	private final TourismIdeaGenerator generator = new TourismIdeaGenerator(db, json, catalog, Optional.empty(),
 			destinations, usage, model);
 	private final String topic = "경주 월정교 주말 야경 여행, 개인 메모는 기기에 보관";
-	private final FlowIdeas cards = new FlowIdeas(Arrays.stream(FlowIdeas.Kind.values()).map(kind ->
-			new FlowIdeas.Idea(kind, "월정교", "월정교 야경", "남천이 비추는 다리",
+	private final FlowIdeas cards = new FlowIdeas(java.util.stream.Stream.of("idea-1", "idea-2", "idea-3").map(id ->
+			new FlowIdeas.Idea(id, "월정교", "월정교 야경", "남천이 비추는 다리",
 					new FlowIdeas.Lyrics("남천", "포크", List.of("다리", "물결", "밤")))).toList());
 
 	TourismIdeaGeneratorTest() throws IOException {}
+
+	@Test
+	void streamsOnlySearchEvidenceAndReassemblesSplitStructuredOutput() {
+		verifiedLandmark();
+		var tool = new org.springframework.ai.chat.messages.part.UnknownPart("openai", "web_search_call", """
+				{"status":"completed","id":"internal","action":{"type":"search","queries":["월정교 야경"],
+				"sources":[{"url":"https://example.org/night"},{"url":"javascript:bad"}]}}
+				""", null, java.util.Map.of());
+		var text = json.writeValueAsString(java.util.Map.of("ideas", cards.ideas().stream().map(card ->
+				java.util.Map.of("title", card.title(), "hook", card.hook(),
+						"keyword", List.of("월정교", "반영", "등불").get(cards.ideas().indexOf(card)))).toList()));
+		var web = AssistantMessage.builder().parts(List.of(tool)).build();
+		when(model.stream(any(Prompt.class))).thenReturn(reactor.core.publisher.Flux.just(
+				new ChatResponse(List.of(new Generation(web))),
+				new ChatResponse(List.of(new Generation(new AssistantMessage(text.substring(0, 10))))),
+				new ChatResponse(List.of(new Generation(new AssistantMessage(text.substring(10)))))));
+		var events = new java.util.ArrayList<PlanningThread.Step>();
+		var result = generator.generate(topic, 42L, new PlanningThread.Progress(events::add), cards.ideas(), "2안처럼 천천히");
+		var ids = result.ideas().stream().map(card -> java.util.UUID.fromString(card.id())).toList();
+		assertEquals(3, ids.stream().distinct().count());
+		assertEquals(result, json.readValue(json.writeValueAsString(result), FlowIdeas.class));
+		assertEquals(List.of("월정교", "반영", "등불"), result.ideas().stream().map(FlowIdeas.Idea::keyword).toList());
+		assertTrue(result.ideas().stream().allMatch(card -> card.topic() == null && card.lyrics() == null));
+		var prompt = ArgumentCaptor.forClass(Prompt.class);
+		verify(model).stream(prompt.capture());
+		assertWebSearch(prompt.getValue());
+		assertTrue(events.stream().anyMatch(step -> step.kind().equals("db") && step.details().contains("월정교")));
+		var search = events.stream().filter(step -> step.kind().equals("web")).findFirst().orElseThrow();
+		assertEquals(List.of("월정교 야경"), search.details());
+		assertEquals(List.of("https://example.org/night"), search.sources());
+		assertFalse(json.writeValueAsString(events).contains("internal"));
+		verifyNoInteractions(usage);
+	}
 
 	private void verifiedLandmark() {
 		when(catalog.exactLandmark(topic, Optional.empty())).thenReturn(Optional.of(
@@ -64,6 +96,9 @@ class TourismIdeaGeneratorTest {
 
 	private void assertWebSearch(Prompt prompt) {
 		var options = assertInstanceOf(OpenAiResponsesChatOptions.class, prompt.getOptions());
+		var fields = json.readTree(options.getOutputSchema()).at("/properties/ideas/items/properties");
+		assertEquals(java.util.Set.of("keyword", "title", "hook"), fields.propertyNames());
+		assertFalse(prompt.getSystemMessage().getText().contains("lyrics"));
 		assertEquals("required", options.getToolChoice());
 		assertNull(options.getMaxToolCalls());
 		var search = assertInstanceOf(HostedTool.WebSearch.class, options.getHostedTools().getFirst());
@@ -73,7 +108,7 @@ class TourismIdeaGeneratorTest {
 
 	@Test
 	void researchesEvenCatalogRoutesAndKeepsTheSelectedStops() {
-		var routes = new FlowIdeas(cards.ideas().stream().map(card -> new FlowIdeas.Idea(card.kind(),
+		var routes = new FlowIdeas(cards.ideas().stream().map(card -> new FlowIdeas.Idea(card.id(),
 				card.topic(), card.title(), "기존 설명", card.lyrics(), List.of("월정교", "첨성대", "동궁과 월지"))).toList());
 		when(catalog.ideasFor("경주 홍보영상")).thenReturn(Optional.of(routes));
 		when(model.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(

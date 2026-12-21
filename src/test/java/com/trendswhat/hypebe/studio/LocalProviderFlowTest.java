@@ -29,8 +29,8 @@ class LocalProviderFlowTest {
 	private final Principal user = mock(Principal.class);
 	private final UUID id = UUID.randomUUID();
 	private final List<String> route = List.of("경복궁", "광화문", "서울숲");
-	private final FlowIdeas.Idea card = new FlowIdeas.Idea(FlowIdeas.Kind.kind1, "서울 여행", "서울 산책", "도심을 걷다", null, route);
-	private final Studio.Selection selection = new Studio.Selection(Studio.IdeaKind.kind1, card.title(), card.hook(),
+	private final FlowIdeas.Idea card = new FlowIdeas.Idea("idea-1", "서울 여행", "서울 산책", "도심을 걷다", null, route);
+	private final Studio.Selection selection = new Studio.Selection("idea-1", card.title(), card.hook(),
 			Studio.AudioMode.INSTRUMENTAL, route.reversed(), "첫 장면은 천천히");
 	private StudioController controller;
 	private LocalPhotoWorker worker;
@@ -69,7 +69,7 @@ class LocalProviderFlowTest {
 	}
 
 	@Test void providerCannotBeUsedForAnArbitraryStopOrWithAnUninstalledOption() {
-		var outside = new Studio.Selection(selection.kind(), selection.title(), selection.hook(), selection.audioMode(),
+		var outside = new Studio.Selection(selection.ideaId(), selection.title(), selection.hook(), selection.audioMode(),
 				List.of("경복궁", "광화문", "임의 장소"));
 		assertThrows(ResponseStatusException.class, () -> controller.script(id, user, outside, "openai"));
 		assertThrows(ResponseStatusException.class, () -> controller.script(id, user, selection, "unknown"));
@@ -91,8 +91,8 @@ class LocalProviderFlowTest {
 		var json = new ObjectMapper();
 		var repo = new StudioRepository(null, json, null);
 		var cards = json.writeValueAsString(new FlowIdeas(List.of(card,
-				new FlowIdeas.Idea(FlowIdeas.Kind.kind2, card.topic(), "햇살", "해 질 무렵", null),
-				new FlowIdeas.Idea(FlowIdeas.Kind.kind3, card.topic(), "바람", "아침", null))));
+				new FlowIdeas.Idea("idea-2", card.topic(), "햇살", "해 질 무렵", null),
+				new FlowIdeas.Idea("idea-3", card.topic(), "바람", "아침", null))));
 		assertFalse(repo.matchesCard(selection, cards, "openai"));
 		assertTrue(repo.matchesCard(selection, cards, Studio.LOCAL_OPENAI));
 	}

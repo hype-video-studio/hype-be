@@ -56,7 +56,7 @@ class PhotoChoiceSecurityTest {
 
 	private static Studio.Job editableProject() {
 		var cut = new Studio.Cut("다리", "월정교", "월정교 야경", "Slow pan", null, null, 0, 30, false);
-		var selection = new Studio.Selection(Studio.IdeaKind.story, "경주", "월정교", Studio.AudioMode.SILENT);
+		var selection = new Studio.Selection("story", "경주", "월정교", Studio.AudioMode.SILENT);
 		return new Studio.Job(UUID.randomUUID(), "경주 월정교 야경", Studio.Status.REVIEW, selection,
 				new Studio.Script("경주", null, List.of(cut)), List.of(), null, null, null, "saved", null, "local", null);
 	}

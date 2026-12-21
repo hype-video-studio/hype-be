@@ -1,5 +1,7 @@
 package com.trendswhat.hypebe.studio;
 
+import com.trendswhat.hypebe.flow.service.IdeaIdentity;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -41,7 +43,7 @@ class LocalProjects {
 
 	@Transactional
 	void create(UUID id, long owner, Studio.Script script, List<StudioVisual.Asset> media) {
-		var selection = new Studio.Selection(Studio.IdeaKind.kind1, script.title(),
+		var selection = new Studio.Selection(IdeaIdentity.create(), script.title(),
 				media.isEmpty() ? "경주 여행 샘플" : "내 사진과 영상",
 				media.isEmpty() ? Studio.AudioMode.INSTRUMENTAL : Studio.AudioMode.SILENT);
 		flows.insert(id, script.title(), owner);

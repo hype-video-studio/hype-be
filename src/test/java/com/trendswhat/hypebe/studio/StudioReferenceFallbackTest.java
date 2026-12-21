@@ -18,6 +18,31 @@ class StudioReferenceFallbackTest {
 	@TempDir Path temp;
 
 	@Test
+	void generalScenesUseTheOriginalDraftAndCacheImagesWithoutTourismSearch() throws Exception {
+		var flow = UUID.randomUUID();
+		var files = new StudioFiles();
+		ReflectionTestUtils.setField(files, "root", temp);
+		var places = mock(PlacePhotos.class);
+		var images = mock(ReferenceImageGenerator.class);
+		var scene = new Studio.Cut("시작", "홈카페", "딸기를 썰어요", "Close up", null, null, 0, 10, false);
+		var edited = cut("거실", 10, null);
+		var original = new Studio.Script("홈카페", null, List.of(scene));
+		var script = new Studio.Script("홈카페", null, List.of(scene, edited));
+		when(images.available()).thenReturn(true);
+		when(images.id()).thenReturn("fixture");
+		when(images.generateScene(scene)).thenReturn(StudioPhotoLinksTest.sample(320, 480).readAllBytes());
+		var references = new StudioReferences(places, files, new ObjectMapper(), images);
+		for (int i = 0; i < 2; i++) {
+			var result = references.resolveGeneral(flow, script, original, ignored -> true).orElseThrow();
+			assertEquals(Studio.PhotoOrigin.AI, result.cuts().getFirst().photo().origin());
+			assertNull(result.cuts().getLast().photo());
+		}
+		verify(images).generateScene(scene);
+		verify(images, never()).generateScene(edited);
+		verifyNoInteractions(places);
+	}
+
+	@Test
 	void resolvesOfficialPhotoBeforeGeneratingOnlyTheMissingCut() throws Exception {
 		var flow = UUID.randomUUID();
 		var files = spy(new StudioFiles());

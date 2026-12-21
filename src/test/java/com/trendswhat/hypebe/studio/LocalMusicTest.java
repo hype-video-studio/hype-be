@@ -153,7 +153,7 @@ class LocalMusicTest {
 	}
 
 	private void saveJob(Studio.Status status, List<String> itinerary) {
-		var selection = new Studio.Selection(Studio.IdeaKind.story, "title", "hook", Studio.AudioMode.SILENT, itinerary);
+		var selection = new Studio.Selection("story", "title", "hook", Studio.AudioMode.SILENT, itinerary);
 		var job = new Studio.Job(project, "saved prompt", status, selection, mock(Studio.Script.class), List.of(),
 				null, null, null, null, null, null, null);
 		when(projects.find(project, 1L)).thenReturn(Optional.of(job));

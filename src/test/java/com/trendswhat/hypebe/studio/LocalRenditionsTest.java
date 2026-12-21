@@ -25,7 +25,7 @@ class LocalRenditionsTest {
 	private final LocalRenditions renditions = new LocalRenditions(null, null, files, projects, null, mock(LocalMusic.class));
 	private final UUID flow = UUID.randomUUID();
 	private final UUID target = UUID.randomUUID();
-	private final Studio.Selection choice = new Studio.Selection(Studio.IdeaKind.kind1, "제주", "산책", Studio.AudioMode.SILENT);
+	private final Studio.Selection choice = new Studio.Selection("idea-1", "제주", "산책", Studio.AudioMode.SILENT);
 	private final Studio.Photo photo = new Studio.Photo("urn:hype:photo", null, "photo", "private");
 	private final Studio.Script story = new Studio.Script("제주", null, List.of(
 			new Studio.Cut("A", "A", "s", "m", null, photo, 0, 15, false),
