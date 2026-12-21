@@ -11,8 +11,8 @@ import java.util.stream.IntStream;
 
 import com.trendswhat.hypebe.auth.repository.Users;
 import com.trendswhat.hypebe.flow.repository.FlowRepository;
-import com.trendswhat.hypebe.flow.service.TravelDestinations;
 import com.trendswhat.hypebe.flow.service.FlowIdeas;
+import com.trendswhat.hypebe.flow.service.TravelDestinations;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -39,7 +39,7 @@ class StudioRedoTest {
 					new Studio.Photo("https://tong.visitkorea.or.kr/" + (index == 1 ? 0 : index), "https://example.com", "사진", "CC0"),
 					index * 10, (index + 1) * 10, index == 1)).toList());
 	@TempDir Path temp;
-	private StudioController controller;
+	private StudioVideoController controller;
 
 	@BeforeEach
 	void setUp() throws Exception {
@@ -51,10 +51,11 @@ class StudioRedoTest {
 		when(media.maximumSeconds()).thenReturn(12);
 		when(media.maximumReferences()).thenReturn(5);
 		var providers = new StudioProviders(List.of(), List.of(media), List.of(), "openai", "agnes", "ace-step");
-		controller = new StudioController(jobs, users, mock(FlowRepository.class), providers, files, mock(StudioReferences.class),
-				java.util.Optional.empty(), mock(TravelDestinations.class));
+		controller = new StudioVideoController(jobs, users, providers, files, mock(StudioReferences.class),
+				java.util.Optional.empty(), mock(TravelDestinations.class),
+				new StudioQueries(jobs, providers, files, java.util.Optional.empty()));
 		var image = Files.writeString(temp.resolve("reference.jpg"), "saved reference");
-		when(files.photo(eq(flow), anyInt(), any())).thenReturn(image);
+		when(files.photo(eq(flow), any())).thenReturn(image);
 		when(files.video(flow, null)).thenReturn(Files.writeString(temp.resolve("video.mp4"), "old video"));
 		when(files.hasStoredAsset(eq(flow), any())).thenReturn(true);
 	}
@@ -66,8 +67,9 @@ class StudioRedoTest {
 		when(writer.id()).thenReturn("openai");
 		when(writer.available()).thenReturn(true);
 		var providers = new StudioProviders(List.of(writer), List.of(media), List.of(), "openai", "agnes", "ace-step");
-		var studio = new StudioController(jobs, users, flows, providers, files, mock(StudioReferences.class),
-				java.util.Optional.empty(), mock(TravelDestinations.class));
+		var studio = new StudioScriptController(jobs, users, flows, providers, mock(StudioReferences.class),
+				java.util.Optional.empty(), mock(TravelDestinations.class),
+				new StudioQueries(jobs, providers, files, java.util.Optional.empty()));
 		var stops = List.of("부산 용두산공원", "광안리해수욕장", "태종대");
 		var card = new FlowIdeas.Idea("idea-1", "부산 여행", "부산의 하루", "세 곳을 따라가는 영상", null, stops);
 		var requested = new Studio.Selection("idea-1", card.title(), card.hook(), Studio.AudioMode.SILENT, List.of("다른 장소"));
@@ -77,7 +79,7 @@ class StudioRedoTest {
 		when(flows.findByIdAndOwner(flow, 42L)).thenReturn(Optional.of(new FlowRepository.Flow("부산 홍보영상", List.of(card))));
 		when(jobs.requestScript(flow, 42L, verified, "openai")).thenReturn(StudioRepository.ScriptRequest.QUEUED);
 
-		assertEquals(HttpStatus.ACCEPTED, studio.script(flow, user, requested).getStatusCode());
+		assertEquals(HttpStatus.ACCEPTED, studio.script(flow, user, requested, null).getStatusCode());
 		verify(jobs).requestScript(flow, 42L, verified, "openai");
 	}
 
@@ -85,15 +87,16 @@ class StudioRedoTest {
 	void refusesMissingOrChangedSavedCardsBeforeReservingAnyUsage() {
 		var flows = mock(FlowRepository.class);
 		var providers = mock(StudioProviders.class);
-		var studio = new StudioController(jobs, users, flows, providers, files, mock(StudioReferences.class),
-				Optional.empty(), mock(TravelDestinations.class));
+		var studio = new StudioScriptController(jobs, users, flows, providers, mock(StudioReferences.class),
+				Optional.empty(), mock(TravelDestinations.class),
+				new StudioQueries(jobs, providers, files, Optional.empty()));
 		var card = new FlowIdeas.Idea("idea-1", "서울", "서울의 하루", "돌담길을 따라", null);
 		when(jobs.find(flow, 42L)).thenReturn(Optional.of(job(List.of(), null, null, null, List.of())));
 		when(flows.findByIdAndOwner(flow, 42L)).thenReturn(Optional.of(new FlowRepository.Flow("서울 여행", List.of(card))));
 		var altered = new Studio.Selection("idea-1", card.title(), "다른 내용", Studio.AudioMode.SILENT);
-		assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class, () -> studio.script(flow, user, altered)).getStatusCode());
+		assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class, () -> studio.script(flow, user, altered, null)).getStatusCode());
 		when(flows.findByIdAndOwner(flow, 42L)).thenReturn(Optional.of(new FlowRepository.Flow("서울 여행", null)));
-		assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class, () -> studio.script(flow, user, altered)).getStatusCode());
+		assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class, () -> studio.script(flow, user, altered, null)).getStatusCode());
 		verifyNoInteractions(providers);
 		verify(jobs, never()).requestScript(any(), anyLong(), any(), anyString());
 	}
@@ -116,7 +119,7 @@ class StudioRedoTest {
 		when(jobs.requestReplacement(eq(original), eq(42L), eq(attempt), any(), eq(pendingAssets), eq(replaces)))
 				.thenReturn(true);
 
-		var request = new StudioController.RedoRequest(attempt, null, null, AgnesVideoGenerator.ID, 1, 2);
+		var request = new StudioVideoController.RedoRequest(attempt, null, null, AgnesVideoGenerator.ID, 1, 2);
 		var view = controller.redo(flow, user, request).getBody();
 		assertNotNull(view);
 		assertEquals(List.of(WAITING, WAITING, READY), view.videoPlan().segmentStatuses());
@@ -143,7 +146,7 @@ class StudioRedoTest {
 	void blocksPartialReplacementIfItWouldKeepADifferentModel() {
 		var original = job(existing("another-provider"), Studio.Status.COMPLETE, null, null, List.of());
 		when(jobs.find(flow, 42L)).thenReturn(Optional.of(original));
-		var request = new StudioController.RedoRequest(UUID.randomUUID(), null, null, AgnesVideoGenerator.ID, 1, 2);
+		var request = new StudioVideoController.RedoRequest(UUID.randomUUID(), null, null, AgnesVideoGenerator.ID, 1, 2);
 		var failure = assertThrows(ResponseStatusException.class, () -> controller.redo(flow, user, request));
 		assertEquals(HttpStatus.UNPROCESSABLE_CONTENT, failure.getStatusCode());
 		verify(jobs, never()).requestReplacement(any(), anyLong(), any(), any(), anyList(), anyList());
@@ -154,7 +157,7 @@ class StudioRedoTest {
 	void blocksSubmissionWhenTheConfirmedProviderDiffersFromTheCurrentProvider() {
 		var original = job(existing(AgnesVideoGenerator.ID), Studio.Status.COMPLETE, null, null, List.of());
 		when(jobs.find(flow, 42L)).thenReturn(Optional.of(original));
-		var request = new StudioController.RedoRequest(UUID.randomUUID(), null, null, "provider-shown-earlier", null, 3);
+		var request = new StudioVideoController.RedoRequest(UUID.randomUUID(), null, null, "provider-shown-earlier", null, 3);
 		assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
 				() -> controller.redo(flow, user, request)).getStatusCode());
 		verify(jobs, never()).requestReplacement(any(), anyLong(), any(), any(), anyList(), anyList());
@@ -175,7 +178,7 @@ class StudioRedoTest {
 				original.assets(), null, List.of())));
 		when(jobs.requestReplacement(original, 42L, attempt, base, newAssets, replaced)).thenReturn(true);
 		assertEquals(HttpStatus.ACCEPTED, controller.redo(flow, user,
-				new StudioController.RedoRequest(attempt, null, null, AgnesVideoGenerator.ID, null, newAssets.size())).getStatusCode());
+				new StudioVideoController.RedoRequest(attempt, null, null, AgnesVideoGenerator.ID, null, newAssets.size())).getStatusCode());
 		verify(jobs).requestReplacement(original, 42L, attempt, base, newAssets, replaced);
 	}
 
@@ -189,7 +192,7 @@ class StudioRedoTest {
 		assertEquals(AgnesVideoGenerator.ID, first.videoPlan().provider());
 		assertEquals(30, first.videoPlan().newWork().seconds());
 		var failure = assertThrows(ResponseStatusException.class, () -> controller.createVideo(flow, user,
-				new StudioController.VideoRequest(true, first.videoRevision())));
+				new StudioVideoController.VideoRequest(true, first.videoRevision())));
 		assertEquals(HttpStatus.CONFLICT, failure.getStatusCode());
 		verify(jobs, never()).requestVideo(any(), anyLong(), anyList());
 	}
@@ -201,8 +204,9 @@ class StudioRedoTest {
 		when(music.estimateUsd(30)).thenReturn(new BigDecimal("0.0444"), new BigDecimal("0.075"), null);
 		when(media.estimateUsd(30)).thenReturn(new BigDecimal("1.50"));
 		var providers = new StudioProviders(List.of(), List.of(media), List.of(music), "openai", "agnes", "ace-step");
-		var studio = new StudioController(jobs, users, mock(FlowRepository.class), providers, files, mock(StudioReferences.class),
-				java.util.Optional.empty(), mock(TravelDestinations.class));
+		var studio = new StudioVideoController(jobs, users, providers, files, mock(StudioReferences.class),
+				java.util.Optional.empty(), mock(TravelDestinations.class),
+				new StudioQueries(jobs, providers, files, java.util.Optional.empty()));
 		var audio = new Studio.Selection(selection.ideaId(), selection.title(), selection.hook(), Studio.AudioMode.INSTRUMENTAL);
 		var draft = new Studio.Job(flow, "서울", Studio.Status.REVIEW, audio, script, List.of(), null, null, null,
 				"{}", "[]", "openai", "{}");
@@ -212,7 +216,7 @@ class StudioRedoTest {
 		assertEquals(new BigDecimal("1.5444"), quote.videoPlan().estimatedTotalUsd());
 		assertEquals(music.id(), quote.videoPlan().newAudio().provider());
 		assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class, () -> studio.createVideo(flow, user,
-				new StudioController.VideoRequest(true, quote.videoRevision()))).getStatusCode());
+				new StudioVideoController.VideoRequest(true, quote.videoRevision()))).getStatusCode());
 		verify(jobs, never()).requestVideo(any(), anyLong(), anyList());
 
 		var unknown = studio.view(flow, user).videoPlan();
@@ -234,8 +238,28 @@ class StudioRedoTest {
 		when(jobs.requestVideo(failed, 42L, assets)).thenReturn(true);
 
 		assertEquals(HttpStatus.ACCEPTED, controller.createVideo(flow, user,
-				new StudioController.VideoRequest(true, view.videoRevision())).getStatusCode());
+				new StudioVideoController.VideoRequest(true, view.videoRevision())).getStatusCode());
 		verify(jobs).requestVideo(failed, 42L, assets);
+	}
+
+	@Test
+	void onlyCompletedUnversionedProjectsCanEditWithoutAnExplicitSource() {
+		var assets = existing(AgnesVideoGenerator.ID);
+		var original = job(assets, Studio.Status.COMPLETE, null, null, List.of());
+		var source = StudioQueries.pictureSource(jobs, original, null);
+		assertTrue(source.legacy());
+		assertNull(source.mediaId());
+		assertEquals(script, source.script());
+
+		var id = UUID.randomUUID();
+		var published = job(assets, Studio.Status.COMPLETE, id, id, List.of());
+		var pending = job(assets, Studio.Status.VIDEO_PENDING, id, null, List.of());
+		for (var project : List.of(published, pending)) {
+			assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+					() -> StudioQueries.pictureSource(jobs, project, null)).getStatusCode());
+		}
+		assertEquals(HttpStatus.NOT_FOUND, assertThrows(ResponseStatusException.class,
+				() -> StudioQueries.pictureSource(jobs, published, UUID.randomUUID())).getStatusCode());
 	}
 
 	@Test

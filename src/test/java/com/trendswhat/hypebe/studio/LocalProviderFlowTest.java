@@ -32,7 +32,8 @@ class LocalProviderFlowTest {
 	private final FlowIdeas.Idea card = new FlowIdeas.Idea("idea-1", "서울 여행", "서울 산책", "도심을 걷다", null, route);
 	private final Studio.Selection selection = new Studio.Selection("idea-1", card.title(), card.hook(),
 			Studio.AudioMode.INSTRUMENTAL, route.reversed(), "첫 장면은 천천히");
-	private StudioController controller;
+	private StudioScriptController controller;
+	private StudioQueries queries;
 	private LocalPhotoWorker worker;
 
 	private Studio.Job job(Studio.Status status, String phase) {
@@ -52,13 +53,14 @@ class LocalProviderFlowTest {
 		when(local.instrumentalAvailable()).thenReturn(true);
 		when(jobs.find(id, 42L)).thenReturn(Optional.of(job(null, null)));
 		var providers = new StudioProviders(List.of(writer), List.of(), List.of(), "local", "local", "local");
-		controller = new StudioController(jobs, users, flows, providers, mock(StudioFiles.class), references,
-				Optional.of(local), destinations);
+		queries = new StudioQueries(jobs, providers, mock(StudioFiles.class), Optional.of(local));
+		controller = new StudioScriptController(jobs, users, flows, providers, references,
+				Optional.of(local), destinations, queries);
 		worker = new LocalPhotoWorker(jobs, destinations, mock(PlacePhotos.class), mock(StudioFiles.class), references, providers, artwork);
 	}
 
 	@Test void explicitRequestUsesTheServerWriterAndVerifiedRouteOnlyOnce() {
-		assertEquals(new Studio.Creation(true, true, false, null), controller.view(id, user).creation());
+		assertEquals(new Studio.Creation(true, true, false, null), queries.view(id, 42L).creation());
 		when(jobs.requestScript(id, 42L, selection, Studio.LOCAL_OPENAI)).thenReturn(StudioRepository.ScriptRequest.QUEUED);
 		when(jobs.find(id, 42L)).thenReturn(Optional.of(job(null, null))).thenReturn(Optional.of(job(Studio.Status.SCRIPT_PENDING, null)));
 		var view = controller.script(id, user, selection, "openai");
@@ -76,14 +78,14 @@ class LocalProviderFlowTest {
 		when(local.instrumentalAvailable()).thenReturn(false);
 		assertThrows(ResponseStatusException.class, () -> controller.script(id, user, selection, "openai"));
 		when(writer.available()).thenReturn(false);
-		assertFalse(controller.view(id, user).creation().openAiScript());
+		assertFalse(queries.view(id, 42L).creation().openAiScript());
 		assertThrows(ResponseStatusException.class, () -> controller.script(id, user, selection.withoutScore(), "openai"));
 		verify(jobs, never()).requestScript(any(), anyLong(), any(), any());
 	}
 
 	@Test void oldTabsAndRemovedTemplateRequestsCannotTriggerGenerationOrCharges() {
 		assertThrows(ResponseStatusException.class, () -> controller.script(id, user, selection, "local"));
-		assertThrows(ResponseStatusException.class, () -> controller.script(id, user, selection));
+		assertThrows(ResponseStatusException.class, () -> controller.script(id, user, selection, null));
 		verify(jobs, never()).requestScript(any(), anyLong(), any(), any());
 	}
 

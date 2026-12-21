@@ -105,11 +105,11 @@ class LocalMusic {
 		var work = Files.createTempDirectory("hype-music-");
 		try {
 			Files.write(work.resolve("music.json"), json.writeValueAsBytes(request(style, percussion)));
-			StudioFiles.run(work, List.of(binary.toString(), "--models", models.toString(), "--device", "CPU",
+			MediaProcess.run(work, List.of(binary.toString(), "--models", models.toString(), "--device", "CPU",
 					"--request", "music.json", "--vae-chunk", "448", "--vae-overlap", "32", "--no-batch-cfg"), 600);
 			var output = work.resolve("music0.mp3");
 			if (Files.size(output) < 1024 || Files.size(output) > 2_000_000) throw new IOException("Invalid music size");
-			StudioFiles.run(work, List.of("ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe",
+			MediaProcess.run(work, List.of("ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe",
 					"-select_streams", "a:0", "-show_entries", "stream=codec_name,duration",
 					"-of", "csv=p=0", "music0.mp3"), 10);
 			var meta = Files.readString(work.resolve("process.out")).strip().split(",");
@@ -117,7 +117,7 @@ class LocalMusic {
 				throw new IOException("Invalid music output");
 			return Files.readAllBytes(output);
 		} finally {
-			StudioFiles.clear(work);
+			MediaProcess.clear(work);
 		}
 	}
 }

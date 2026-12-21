@@ -24,7 +24,7 @@ class ExternalVideoPlanTest {
 		ReflectionTestUtils.setField(files, "root", root);
 		var id = UUID.randomUUID();
 		Files.createDirectory(root.resolve(id.toString()));
-		Files.writeString(files.photo(id, 0, photo), "photo");
+		Files.writeString(files.photo(id, photo), "photo");
 		var selection = new Studio.Selection("idea-1", "빛", "시작", Studio.AudioMode.INSTRUMENTAL);
 		return new Studio.Job(id, "private topic", Studio.Status.REVIEW, selection,
 				new Studio.Script("여행", null, List.of(shot(0, 2), shot(2, 15), shot(15, 30))),
@@ -42,7 +42,7 @@ class ExternalVideoPlanTest {
 		assertFalse(snapshot.chosen().getFirst().prompt().contains("노래 내용"));
 		assertFalse(snapshot.chosen().getFirst().prompt().contains("private topic"));
 		assertThrows(ResponseStatusException.class, () -> approve(source, approval, quote(source, files, UUID.randomUUID())));
-		Files.writeString(files.photo(source.id(), 0, photo), "new photo");
+		Files.writeString(files.photo(source.id(), photo), "new photo");
 		assertThrows(ResponseStatusException.class, () -> approve(source, approval, quote(source, files, null)));
 	}
 

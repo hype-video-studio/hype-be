@@ -64,7 +64,7 @@ class HuggingFaceVideoGenerator implements MediaGenerator {
 		try {
 			var function = queueFunction();
 			var body = new LinkedMultiValueMap<String, Object>();
-			body.add("files", new FileSystemResource(files.photo(flow, index, cut.photo())));
+			body.add("files", new FileSystemResource(files.photo(flow, cut.photo())));
 			var upload = api.post().uri("/gradio_api/upload").contentType(MediaType.MULTIPART_FORM_DATA)
 					.body(body).retrieve().body(JsonNode.class);
 			if (upload == null || !upload.path(0).isTextual()) throw new Rejected();

@@ -177,10 +177,10 @@ class LocalMovie {
 				"-threads", "2", "-i", master.toString(), "-map", "0:v:0", "-map", "0:a:0?", "-c:a", "copy",
 				"-vf", "scale=720:1280:flags=lanczos+accurate_rnd" + SDR + ",setsar=1"));
 		encoder(args, EditorResolution.HD, "18", "preview.mp4");
-		StudioFiles.run(work, args, 100);
+		MediaProcess.run(work, args, 100);
 		var preview = work.resolve("preview.mp4");
-		StudioFiles.validatePicture(work, preview);
-		StudioFiles.validateEditorClock(work, preview);
+		MediaProcess.validatePicture(work, preview);
+		MediaProcess.validateEditorClock(work, preview);
 		Files.createLink(target.resolveSibling(StudioFiles.localMaster(preview).getFileName()), master);
 		return preview;
 	}
@@ -191,7 +191,7 @@ class LocalMovie {
 		var work = Files.createTempDirectory(target.getParent(), "compose-");
 		try {
 			if (shots.stream().anyMatch(shot -> shot.credit() != null)) {
-				StudioFiles.prepareTitleFont(work);
+				MediaProcess.prepareTitleFont(work);
 				for (int i = 0; i < shots.size(); i++) {
 					if (shots.get(i).credit() != null)
 						Files.writeString(work.resolve("source-" + i + ".txt"), shots.get(i).credit());
@@ -204,15 +204,15 @@ class LocalMovie {
 				original = files.originalMaster(id);
 				grid = EditorResolution.FHD;
 			}
-			StudioFiles.run(work, replace ? replaceShots(shots, original, grid) : arguments(shots, ownMusic, grid),
+			MediaProcess.run(work, replace ? replaceShots(shots, original, grid) : arguments(shots, ownMusic, grid),
 					grid == EditorResolution.HD ? 100 : 180);
 			Path staged = work.resolve("ready.mp4");
-			StudioFiles.validatePicture(work, staged, grid);
-			StudioFiles.validateEditorClock(work, staged);
+			MediaProcess.validatePicture(work, staged, grid);
+			MediaProcess.validateEditorClock(work, staged);
 			if (grid == EditorResolution.FHD) staged = preview(work, staged, target);
 			publish.accept(staged, target);
 		} finally {
-			StudioFiles.clear(work);
+			MediaProcess.clear(work);
 		}
 	}
 
@@ -222,10 +222,10 @@ class LocalMovie {
 		var rgb = new java.awt.image.BufferedImage(image.getWidth(),image.getHeight(),java.awt.image.BufferedImage.TYPE_INT_RGB);
 		var g = rgb.createGraphics();
 		try { g.drawImage(image,0,0,null); } finally { g.dispose(); }
-		byte[] bytes = StudioFiles.referenceJpeg(rgb);
+		byte[] bytes = ReferenceImages.referenceJpeg(rgb);
 		String hash = Studio.digest(bytes);
 		var photo = Studio.Photo.local(Studio.PhotoOrigin.UPLOAD, hash, hash);
-		Files.write(files.photo(id, 0, photo), bytes);
+		Files.write(files.photo(id, photo), bytes);
 		return photo;
 	}
 
@@ -239,7 +239,7 @@ class LocalMovie {
 			String credit = i == 4 ? "국립공원공단" : "한국관광공사";
 			var photo = new Studio.Photo("urn:hype:sample:gyeongju:" + i, "/edit/gyeongju-credits.txt",credit,
 					"촬영 원본과 음악 출처",null,null,null);
-			resource("frame-"+i+".jpg",files.photo(id,i,photo));
+			resource("frame-"+i+".jpg",files.photo(id, photo));
 			cuts.add(new Studio.Cut(lines.get(i), "경주 "+names.get(i), names.get(i)+"의 풍경을 담은 샘플 영상.",
 					"기존 촬영본에서 구간을 골라 연결합니다.", null, photo, times[i],times[i+1],false));
 		}

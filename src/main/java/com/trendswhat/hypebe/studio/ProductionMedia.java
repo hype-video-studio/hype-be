@@ -49,12 +49,12 @@ class ProductionMedia {
 			model.retrieve(p.ticket, key, file);
 			Files.move(file, target, StandardCopyOption.ATOMIC_MOVE);
 		} finally {
-			StudioFiles.clear(temp);
+			MediaProcess.clear(temp);
 		}
 	}
 
 	StudioAudio.Media soundtrack(UUID id, byte[] audio) throws IOException, InterruptedException {
-		var media = files.saveEditorAudio(id, "Lyria 4 · 프로모션 음악", new ByteArrayInputStream(audio));
+		var media = EditorAudioTracks.save(files, id, "Lyria 4 · 프로모션 음악", new ByteArrayInputStream(audio));
 		if (media.durationFrames() < StudioAudio.TOTAL_FRAMES) {
 			Files.deleteIfExists(files.editorAudio(id, media.id()));
 			throw new IOException("Short soundtrack");
@@ -69,7 +69,7 @@ class ProductionMedia {
 		try {
 			StringBuilder graph = new StringBuilder();
 			for (int i = 0; i < 2; i++) {
-				StudioFiles.run(work, List.of("ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
+				MediaProcess.run(work, List.of("ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
 						"stream=index", "-of", "csv=p=0", clip(id, i).toString()), 15);
 				boolean silent = Files.readString(work.resolve("process.out")).isBlank();
 				graph.append("[" + i + ":v]fps=24,scale=720:1280,setsar=1,tpad=stop_mode=clone:stop_duration=1,trim=duration=15,setpts=PTS-STARTPTS[v" + i + "];");
@@ -77,13 +77,13 @@ class ProductionMedia {
 				graph.append("atrim=duration=15,asetpts=PTS-STARTPTS[a" + i + "];");
 			}
 			graph.append("[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][a]");
-			StudioFiles.run(work, List.of("ffmpeg", "-nostdin", "-v", "error", "-i", clip(id, 0).toString(),
+			MediaProcess.run(work, List.of("ffmpeg", "-nostdin", "-v", "error", "-i", clip(id, 0).toString(),
 					"-i", clip(id, 1).toString(), "-filter_complex", graph.toString(), "-map", "[v]", "-map", "[a]",
 					"-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac",
 					"-movflags", "+faststart", "master.mp4"), 150);
 			var output = work.resolve("master.mp4");
 			if (score != null) {
-				StudioFiles.run(work, List.of("ffmpeg", "-nostdin", "-v", "error", "-i", "master.mp4",
+				MediaProcess.run(work, List.of("ffmpeg", "-nostdin", "-v", "error", "-i", "master.mp4",
 						"-i", files.editorAudio(id, score.id()).toString(), "-filter_complex",
 						"[1:a]atrim=duration=30,volume=0.32,afade=t=in:d=0.5,afade=t=out:st=28.5:d=1.5[bg];"
 						+ "[0:a][bg]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95:latency=1[mix]",
@@ -92,7 +92,7 @@ class ProductionMedia {
 			}
 			Files.move(output, master, StandardCopyOption.ATOMIC_MOVE);
 		} finally {
-			StudioFiles.clear(work);
+			MediaProcess.clear(work);
 		}
 	}
 }

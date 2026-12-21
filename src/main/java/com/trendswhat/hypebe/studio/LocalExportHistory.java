@@ -84,8 +84,8 @@ class LocalExportHistory {
 	UUID restore(UUID flow, long owner, String id, String name) {
 		var snapshot = load(flow, owner, id);
 		var job = jobs.find(flow, owner).orElseThrow(LocalExportHistory::missing);
-		var source = StudioTimelineController.pictureSource(jobs, job, snapshot.picture());
-		if (!Files.isRegularFile(files.video(flow, source.legacy() ? null : source.id()))) throw missing();
+		var source = StudioQueries.pictureSource(jobs, job, snapshot.picture());
+		if (!Files.isRegularFile(files.video(flow, source.mediaId()))) throw missing();
 		var copy = copies.create(flow, owner, name);
 		if (source.id() != null && !source.id().equals(job.publishedRenderId())
 				&& !jobs.publish(jobs.find(copy, owner).orElseThrow(), owner, source.id())) throw conflict();

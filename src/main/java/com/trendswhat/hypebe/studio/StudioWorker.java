@@ -95,7 +95,7 @@ class StudioWorker {
 				return;
 			}
 			if (!jobs.checkpoint(job, assets)) return;
-			files.assemble(job, assets);
+			StudioAssembler.assemble(files, job, assets);
 			jobs.finish(job, COMPLETE, job.script(), null, 0);
 		} catch (IOException | RuntimeException ex) {
 			log.warn("Could not assemble flow {} ({})", job.id(), ex.getClass().getSimpleName());

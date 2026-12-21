@@ -93,8 +93,7 @@ class SecurityConfiguration {
 								PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.PUT,
 										"/api/flows/{id}/studio/timeline"),
 								PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.PUT,
-										"/api/flows/{id}/studio/script/order"))
-						.ignoringRequestMatchers(PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.DELETE, "/api/flows/{id}")))
+										"/api/flows/{id}/studio/script/order")))
 				.logout(logout -> logout
 						.logoutUrl("/api/auth/logout")
 						.deleteCookies("HYPE_SESSION")

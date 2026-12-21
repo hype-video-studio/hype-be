@@ -59,7 +59,7 @@ class StudioReferenceFallbackTest {
 		when(places.candidates(second.place())).thenReturn(Stream.of(real));
 		when(places.candidates(third.place())).thenAnswer(call -> Stream.empty());
 		doReturn(true).when(files).savePhoto(flow, real);
-		doReturn("verified-real-photo").when(files).photoFingerprint(flow, 1, real);
+		doReturn("verified-real-photo").when(files).photoFingerprint(flow, real);
 		when(images.available()).thenReturn(true);
 		when(images.id()).thenReturn("fixture-model");
 		when(images.generate(third)).thenReturn(StudioPhotoLinksTest.sample(320, 480).readAllBytes());
@@ -76,7 +76,7 @@ class StudioReferenceFallbackTest {
 		assertNull(generated.sourceUrl());
 
 		var cached = new Studio.Script(script.title(), null, List.of(first, result.cuts().get(1), third));
-		doReturn("verified-real-photo").when(files).photoFingerprint(flow, 1, result.cuts().get(1).photo());
+		doReturn("verified-real-photo").when(files).photoFingerprint(flow, result.cuts().get(1).photo());
 		assertEquals(generated, references.resolve(flow, cached, ignored -> true).orElseThrow().cuts().get(2).photo());
 		var retitled = new Studio.Cut("수정한 제목", third.place(), third.scene() + " 메모", third.motion(), null, null, 20, 30, false);
 		var edited = cached.withCuts(List.of(first, result.cuts().get(1), retitled));
@@ -101,7 +101,7 @@ class StudioReferenceFallbackTest {
 		var separate = cut("첨성대", 20, null);
 		when(places.candidates("첨성대")).thenAnswer(call -> Stream.of(another));
 		doReturn(true).when(files).savePhoto(flow, another);
-		doReturn("other-fingerprint").when(files).photoFingerprint(eq(flow), eq(2), argThat(p -> another.url().equals(p.url())));
+		doReturn("other-fingerprint").when(files).photoFingerprint(eq(flow), argThat(p -> another.url().equals(p.url())));
 
 		var references = new StudioReferences(places, files, new ObjectMapper(), images);
 		var prepared = references.resolve(flow, new Studio.Script("경주", null, List.of(first, linked, separate)));

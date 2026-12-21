@@ -6,6 +6,13 @@ Reference uploads accept JPEG and PNG files up to 12 MB. The editor serves them 
 
 Production serves those links from `https://api.hype.trendswhat.com`. A local Agnes instance needs a public HTTPS address for its own backend, configured through `studio.references.public-origin`. Without one, the editor can still prepare and preview the images. Providers that upload media directly can render them without a public address.
 
+## Studio code map
+
+- The script, photo, soundtrack and video controllers handle requests under `/api/flows/{id}/studio`. `StudioQueries` resolves versions and builds the view and generation quote. `Studio.Job` decides whether an edit requires photo work.
+- `StudioFiles` owns project paths and storage. `ReferenceImages` handles image conversion and `MediaProcess` runs and validates media commands. `StudioAssembler` combines generated clips.
+- The editor imports media through `EditorVisuals` and `EditorAudioTracks`. `EditorFrames` reads frames and scene changes. `EditorPictureRenderer` composes the timeline and `EditorExport` mixes audio and binds captions.
+- Move one or more projects with `POST /api/flows/trash/move` and an `ids` array. `ProjectTrash` checks ownership and active work for the entire selection in one transaction.
+
 ## Conversational production
 
 The non-local flow uses the existing `OPENAI_API_KEY` for directing two 15-second cuts and optional references. Set `GEMINI_API_KEY` on the backend for [Gemini Omni](https://aistudio.google.com/docs/omni) and [Lyria 4](https://aistudio.google.com/docs/music-generation). Both calls use the paid Gemini project. The legacy providers below serve earlier studio projects.

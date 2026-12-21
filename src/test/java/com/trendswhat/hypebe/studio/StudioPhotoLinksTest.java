@@ -37,8 +37,8 @@ class StudioPhotoLinksTest {
 		var photo = files.saveLocalPhoto(flow, sample(300, 480), Studio.PhotoOrigin.UPLOAD, null);
 		assertEquals(Studio.PhotoOrigin.UPLOAD, photo.origin());
 		assertNull(photo.sourceUrl());
-		assertEquals(photo.contentHash(), files.photoFingerprint(flow, 0, photo));
-		assertEquals(300, ImageIO.read(files.photo(flow, 0, photo).toFile()).getWidth());
+		assertEquals(photo.contentHash(), files.photoFingerprint(flow, photo));
+		assertEquals(300, ImageIO.read(files.photo(flow, photo).toFile()).getWidth());
 
 		var origin = "https://api.example.com";
 		var links = new StudioPhotoLinks(files, origin, clock);
@@ -58,7 +58,7 @@ class StudioPhotoLinksTest {
 	@Test
 	void keepsPortraitDetailForTheMasterAndLimitsOversizedPhotos() throws Exception {
 		for (var size : new int[][]{{720, 1280, 720, 1280}, {1080, 1920, 1080, 1920}, {1440, 2560, 1080, 1920}}) {
-			var stored = files.prepareVisual(flow, "seaside.png", StudioVisual.Kind.PHOTO, sample(size[0], size[1]), null);
+			var stored = EditorVisuals.prepare(files, flow, "seaside.png", StudioVisual.Kind.PHOTO, sample(size[0], size[1]), null);
 			assertEquals(size[2] == 1080 ? EditorResolution.FHD : EditorResolution.HD, stored.grid());
 			var picture = ImageIO.read(files.editorVisual(flow, stored.asset()).toFile());
 			assertEquals(size[2], picture.getWidth());
@@ -76,7 +76,7 @@ class StudioPhotoLinksTest {
 		}
 		var photo = temp.resolve("source.png");
 		ImageIO.write(original, "png", photo.toFile());
-		var bytes = StudioFiles.motionInput(photo);
+		var bytes = ReferenceImages.motionInput(photo);
 		assertTrue(java.util.Base64.getEncoder().encode(bytes).length + 32_000 < 4_000_000);
 		var decoded = ImageIO.read(new ByteArrayInputStream(bytes));
 		assertArrayEquals(original.getRGB(0, 0, 720, 1280, null, 0, 720),
@@ -86,7 +86,7 @@ class StudioPhotoLinksTest {
 	@Test
 	void uploadedFhdReferenceRetainsItsFullHeightForCameraLock() throws IOException {
 		var photo = files.saveLocalPhoto(flow, sample(1080, 1920), Studio.PhotoOrigin.UPLOAD, null);
-		var saved = files.photo(flow, 0, photo);
+		var saved = files.photo(flow, photo);
 		assertTrue(Files.size(saved) <= StudioFiles.MAX_PHOTO_BYTES);
 		var decoded = ImageIO.read(saved.toFile());
 		assertEquals(1080, decoded.getWidth());

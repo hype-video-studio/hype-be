@@ -37,7 +37,7 @@ class WanVideoJobsTest {
 		when(copies.eligible(source, 8L)).thenReturn(job);
 		when(copies.stage(eq(source), eq(8L), any(), eq("rev"))).thenReturn(job);
 		when(files.video(any())).thenReturn(Files.createDirectories(root.resolve("output")).resolve("preview.mp4"));
-		when(files.photo(any(), anyInt(), any())).thenReturn(image);
+		when(files.photo(any(), any())).thenReturn(image);
 		var profiles = List.of(Profile.STAGED);
 		when(model.inspect()).thenReturn(new Machine("Test", 8192, 7000, 16384, 8000, 0, profiles, profiles, null,
 				true, true, true, null, java.util.Map.of()));

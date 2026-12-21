@@ -13,7 +13,6 @@ import java.util.UUID;
 import javax.imageio.ImageIO;
 
 import com.trendswhat.hypebe.auth.repository.Users;
-import com.trendswhat.hypebe.flow.repository.FlowRepository;
 import com.trendswhat.hypebe.flow.service.TravelDestinations;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -47,7 +46,7 @@ class StudioPhotoRecoveryTest {
 		try (var content = response.getBody().getInputStream()) {
 			assertArrayEquals(original, content.readAllBytes());
 		}
-		assertTrue(Files.isRegularFile(files.photo(flow, 0, photo)));
+		assertTrue(Files.isRegularFile(files.photo(flow, photo)));
 	}
 
 	@Test
@@ -59,7 +58,7 @@ class StudioPhotoRecoveryTest {
 
 		var error = assertThrows(ResponseStatusException.class, () -> controller.photo(flow, 0, owner()));
 		assertEquals(HttpStatus.NOT_FOUND, error.getStatusCode());
-		assertFalse(Files.exists(files.photo(flow, 0, photo)));
+		assertFalse(Files.exists(files.photo(flow, photo)));
 	}
 
 	private StudioFiles filesReturning(Studio.Photo photo, byte[] source) {
@@ -72,7 +71,7 @@ class StudioPhotoRecoveryTest {
 		return files;
 	}
 
-	private static StudioController editor(UUID flow, Studio.Photo photo, StudioFiles files) {
+	private static StudioPhotoController editor(UUID flow, Studio.Photo photo, StudioFiles files) {
 		var jobs = mock(StudioRepository.class);
 		var users = mock(Users.class);
 		when(users.idForSubject("owner")).thenReturn(42L);
@@ -81,8 +80,9 @@ class StudioPhotoRecoveryTest {
 		var job = new Studio.Job(flow, "여행", Studio.Status.REVIEW, null, script,
 				List.of(), null, null, null, null, null, null, null);
 		when(jobs.find(flow, 42L)).thenReturn(Optional.of(job));
-		return new StudioController(jobs, users, mock(FlowRepository.class), mock(StudioProviders.class), files, mock(StudioReferences.class),
-				java.util.Optional.empty(), mock(TravelDestinations.class));
+		return new StudioPhotoController(jobs, users, files, mock(StudioReferences.class),
+				java.util.Optional.empty(), mock(TravelDestinations.class),
+				new StudioQueries(jobs, mock(StudioProviders.class), files, java.util.Optional.empty()));
 	}
 
 	private static Principal owner() {

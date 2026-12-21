@@ -35,7 +35,7 @@ final class DepthRenderer {
 			var cut = cuts.get(i);
 			var text = LocalStoryboards.credit(cut.photo());
 			if (text == null) continue;
-			if (credits.isEmpty()) StudioFiles.prepareTitleFont(work);
+			if (credits.isEmpty()) MediaProcess.prepareTitleFont(work);
 			Files.writeString(work.resolve("source-" + i + ".txt"), text);
 			credits.add("drawtext=fontfile=" + TravelVideoTitles.FONT_FILE
 					+ ":textfile=source-" + i + ".txt:expansion=none:fontsize=16:"
@@ -47,8 +47,8 @@ final class DepthRenderer {
 		command.addAll(List.of("-t", "30", "-bf", "0", "-video_track_timescale", "12288"));
 		encode(work, command, frames, "19", "ready.mp4");
 		var staged = work.resolve("ready.mp4");
-		StudioFiles.validatePicture(work, staged);
-		StudioFiles.validateEditorClock(work, staged);
+		MediaProcess.validatePicture(work, staged);
+		MediaProcess.validateEditorClock(work, staged);
 		return staged;
 	}
 

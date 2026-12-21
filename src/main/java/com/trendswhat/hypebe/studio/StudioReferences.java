@@ -10,22 +10,22 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
-import java.util.Optional;
-import java.util.function.Predicate;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.trendswhat.hypebe.flow.service.TravelBrief;
-import org.springframework.stereotype.Component;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
@@ -75,7 +75,7 @@ class StudioReferences {
 	private ScriptGenerator.PhotoInput storyboardPhoto(UUID flow, String place) throws IOException {
 		for (var photo : places.snapshot(place).stream().limit(2).toList()) {
 			if (photo.origin() != null || !files.savePhoto(flow, photo)) continue;
-			var hash = files.photoFingerprint(flow, 0, photo);
+			var hash = files.photoFingerprint(flow, photo);
 			if (hash != null) {
 				return new ScriptGenerator.PhotoInput(place, photo.withHash(hash), files.storyboardPhoto(flow, photo));
 			}
@@ -103,8 +103,8 @@ class StudioReferences {
 					cuts.set(index, cut.withPhoto(cuts.get(index - 1).photo()));
 					continue;
 				}
-				if (!Files.isRegularFile(files.photo(flow, index, cut.photo()))) files.savePhoto(flow, cut.photo());
-				var found = reserve(flow, index, cut.photo(), urls, fingerprints);
+				if (!Files.isRegularFile(files.photo(flow, cut.photo()))) files.savePhoto(flow, cut.photo());
+				var found = reserve(flow, cut.photo(), urls, fingerprints);
 				cuts.set(index, cut.withPhoto(found));
 			}
 		}
@@ -126,8 +126,8 @@ class StudioReferences {
 			while (candidates.hasNext()) {
 				var photo = candidates.next();
 				if (!urls.contains(photo.url()) && files.savePhoto(flow, photo)
-						&& light.matches(photo, files.photo(flow, index, photo))) {
-					var found = reserve(flow, index, photo, urls, fingerprints);
+						&& light.matches(photo, files.photo(flow, photo))) {
+					var found = reserve(flow, photo, urls, fingerprints);
 					if (found != null) {
 						cuts.set(index, cut.withPhoto(found));
 						var progress = script.withCuts(List.copyOf(cuts));
@@ -145,7 +145,7 @@ class StudioReferences {
 				if (accepted == null) {
 					var generated = generate(flow, index, cut);
 					if (generated == null) break;
-					accepted = reserve(flow, index, generated, urls, fingerprints);
+					accepted = reserve(flow, generated, urls, fingerprints);
 				}
 				if (accepted != null) {
 					cuts.set(index, cut.withPhoto(accepted));
@@ -206,7 +206,7 @@ class StudioReferences {
 		var photo = files.generatedPhoto(flow, legacy);
 		if (photo == null) return null;
 		var view = PhotoDirection.from(cut);
-		return view.details().isEmpty() && view.light().matches(photo, files.photo(flow, index, photo)) ? photo : null;
+		return view.details().isEmpty() && view.light().matches(photo, files.photo(flow, photo)) ? photo : null;
 	}
 
 	boolean imageGenerationAvailable() { return images.available(); }
@@ -254,7 +254,7 @@ class StudioReferences {
 		var fingerprints = new HashSet<String>();
 		for (int i = 0; i < job.script().cuts().size(); i++) {
 			var other = job.script().cuts().get(i).photo();
-			if (i != index && other != null) reserve(job.id(), i, other, urls, fingerprints);
+			if (i != index && other != null) reserve(job.id(), other, urls, fingerprints);
 		}
 		var options = new ArrayList<Choice>();
 		var light = ShotLight.forCut(cut);
@@ -264,8 +264,8 @@ class StudioReferences {
 		while (options.size() < 6 && iterator.hasNext()) {
 			var photo = iterator.next();
 			if (photo.titleCard() || urls.contains(photo.url()) || !files.savePhoto(job.id(), photo)) continue;
-			if (photo != cut.photo() && !light.matches(photo, files.photo(job.id(), index, photo))) continue;
-			var found = reserve(job.id(), index, photo, urls, fingerprints);
+			if (photo != cut.photo() && !light.matches(photo, files.photo(job.id(), photo))) continue;
+			var found = reserve(job.id(), photo, urls, fingerprints);
 			if (found != null) options.add(new Choice(StudioFiles.photoKey(found), found).forLight(light));
 		}
 		if (options.isEmpty()) return List.of();
@@ -295,10 +295,10 @@ class StudioReferences {
 		var saved = json.readValue(Files.readString(path), CHOICES);
 		// Old choice files can contain title cards and predate time-of-day matching.
 		var valid = saved.stream().filter(c -> !c.photo().titleCard())
-				.filter(c -> Files.isRegularFile(files.photo(job.id(), index, c.photo())))
+				.filter(c -> Files.isRegularFile(files.photo(job.id(), c.photo())))
 				.filter(c -> !light.specified() || light.label().equals(c.timeOfDay()) ||
 						(cut.photo() != null && c.photo().url().equals(cut.photo().url())) ||
-						light.matches(c.photo(), files.photo(job.id(), index, c.photo())))
+						light.matches(c.photo(), files.photo(job.id(), c.photo())))
 				.map(c -> c.forLight(light)).toList();
 		return valid.isEmpty() ? null : valid;
 	}
@@ -310,14 +310,14 @@ class StudioReferences {
 			var cut = script.cuts().get(index);
 			if (index > 0 && cut.continuesFrom(script.cuts().get(index - 1))) continue;
 			var photo = cut.photo();
-			if (photo == null || reserve(flow, index, photo, urls, fingerprints) == null) return false;
+			if (photo == null || reserve(flow, photo, urls, fingerprints) == null) return false;
 		}
 		return true;
 	}
 
-	Studio.Photo reserve(UUID flow, int index, Studio.Photo photo, Set<String> urls, Set<String> fingerprints) {
+	Studio.Photo reserve(UUID flow, Studio.Photo photo, Set<String> urls, Set<String> fingerprints) {
 		if (urls.contains(photo.url())) return null;
-		var fingerprint = files.photoFingerprint(flow, index, photo);
+		var fingerprint = files.photoFingerprint(flow, photo);
 		if (fingerprint == null || (photo.contentHash() != null && !photo.contentHash().equals(fingerprint))
 				|| !fingerprints.add(fingerprint)) return null;
 		urls.add(photo.url());

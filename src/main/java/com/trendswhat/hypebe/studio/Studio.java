@@ -275,6 +275,8 @@ final class Studio {
 
 	record Version(UUID id, boolean legacy, Selection selection, Script script, List<Asset> assets,
 			String audioUpload, List<Integer> replacedSegments) {
+		UUID mediaId() { return legacy ? null : id; }
+
 		VersionView view() {
 			return new VersionView(id, legacy, assets.stream().map(Asset::segment)
 					.filter(java.util.Objects::nonNull).toList(), replacedSegments);
@@ -351,6 +353,21 @@ final class Studio {
 
 		boolean localPipeline() {
 			return "local".equals(scriptProvider) || LOCAL_OPENAI.equals(scriptProvider);
+		}
+
+		// Retitling a cut, uploading a different image or moving an existing gap should not
+		// silently submit another paid request for a previously unsuccessful place.
+		boolean needsPhotoWork(Script updated, boolean local) {
+			// A different edit must not replay a paid request whose outcome is unknown.
+			if (general() || pendingImageDecision(updated)) return false;
+			var gaps = new ArrayList<String>();
+			if (local) {
+				for (var cut : script.cuts()) if (cut.photo() == null) gaps.add(cut.place());
+			}
+			for (var cut : updated.cuts()) {
+				if (cut.photo() == null && !gaps.remove(cut.place())) return true;
+			}
+			return false;
 		}
 
 		boolean pendingImageDecision(Script updated) {

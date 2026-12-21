@@ -169,16 +169,16 @@ class ProductionTest {
 		var id = UUID.randomUUID();
 		var dir = Files.createDirectories(files.video(id).getParent());
 		try {
-			StudioFiles.run(dir, List.of("ffmpeg","-v","error","-f","lavfi","-i","color=blue:s=90x160:r=24",
+			MediaProcess.run(dir, List.of("ffmpeg","-v","error","-f","lavfi","-i","color=blue:s=90x160:r=24",
 					"-f","lavfi","-i","sine=frequency=500","-t","15",media.clip(id,0).toString()),30);
-			StudioFiles.run(dir, List.of("ffmpeg","-v","error","-f","lavfi","-i","color=red:s=90x160:r=24",
+			MediaProcess.run(dir, List.of("ffmpeg","-v","error","-f","lavfi","-i","color=red:s=90x160:r=24",
 					"-t","15",media.clip(id,1).toString()),30);
-			StudioFiles.run(dir, List.of("ffmpeg","-v","error","-f","lavfi","-i","sine=frequency=750","-t","45","song.wav"),30);
+			MediaProcess.run(dir, List.of("ffmpeg","-v","error","-f","lavfi","-i","sine=frequency=750","-t","45","song.wav"),30);
 			var score = media.soundtrack(id, Files.readAllBytes(dir.resolve("song.wav")));
 			media.mix(id, score);
 			assertTrue(Files.isRegularFile(files.editorAudio(id, score.id())));
 			for (var output : List.of(files.video(id), media.preview(id))) {
-				StudioFiles.run(dir, List.of("ffprobe","-v","error","-show_entries","stream=codec_type,duration",
+				MediaProcess.run(dir, List.of("ffprobe","-v","error","-show_entries","stream=codec_type,duration",
 						"-of","json",output.toString()),10);
 				var streams = json.readTree(Files.readString(dir.resolve("process.out"))).path("streams");
 				assertEquals("video", streams.get(0).get("codec_type").asString());

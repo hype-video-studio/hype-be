@@ -11,8 +11,8 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-import jakarta.annotation.PreDestroy;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import jakarta.annotation.PreDestroy;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -62,7 +62,7 @@ class WanVideoJobs {
 			int last = -1;
 			for (Integer i : cuts) {
 				if (i == null || i <= last || i >= original.script().cuts().size() ||
-						original.script().cuts().get(i).photo().url().startsWith("urn:hype:card:")) throw conflict();
+						original.script().cuts().get(i).photo().titleCard()) throw conflict();
 				last = i;
 			}
 		}
@@ -226,16 +226,16 @@ class WanVideoJobs {
 	}
 
 	private static void clean(Path folder) {
-		try { StudioFiles.clear(folder); } catch (IOException ignored) {}
+		try { MediaProcess.clear(folder); } catch (IOException ignored) {}
 	}
 
 	private ShotTime receive(Task task, Selection selection, Studio.Job job, int index, Path work)
 			throws IOException, InterruptedException {
 		var cut = job.script().cuts().get(index);
-		var photo = files.photo(task.id, index, cut.photo());
-		var background = task.areaTop == null ? null : StudioFiles.portraitReference(photo);
+		var photo = files.photo(task.id, cut.photo());
+		var background = task.areaTop == null ? null : ReferenceImages.portraitReference(photo);
 		boolean fullWidth = task.profile == WanVideoModel.Profile.STAGED_FHD_AREA;
-		var image = task.areaTop == null ? StudioFiles.motionInput(photo) :
+		var image = task.areaTop == null ? ReferenceImages.motionInput(photo) :
 				fullWidth ? MotionArea.fullWidth(background, task.areaTop) : MotionArea.extract(background, task.areaTop);
 		var framing = task.areaTop == null ? "Realistic vertical travel film, stable geometry, natural light. " :
 				fullWidth ? "Photorealistic observational travel video. Fixed tripod, no cuts. " :
@@ -253,7 +253,7 @@ class WanVideoJobs {
 		int seconds = cut.endSecond() - cut.startSecond();
 		if (task.enhancementRequested) {
 			task.phase = "ENHANCE";
-			var reference = task.stabilizationRequested ? StudioFiles.portraitReference(photo) : background;
+			var reference = task.stabilizationRequested ? ReferenceImages.portraitReference(photo) : background;
 			var output = model.enhance(request, clip, seconds, reference, task.areaTop);
 			if (task.cancelled.get()) return null;
 			if (output != null) {
@@ -264,7 +264,7 @@ class WanVideoJobs {
 		task.phase = "TIMING";
 		Files.write(source, clip);
 		if (task.areaTop != null) MotionArea.cover(background, task.areaTop, work.resolve("still.png"));
-		StudioFiles.run(work, timing(task.profile.frames, seconds, index, task.areaTop, fullWidth), Math.max(100, seconds * 6));
+		MediaProcess.run(work, timing(task.profile.frames, seconds, index, task.areaTop, fullWidth), Math.max(100, seconds * 6));
 		Files.deleteIfExists(source);
 		return task.cancelled.get() ? null : ShotTime.stop(index, start, generated, false, false);
 	}
@@ -316,7 +316,7 @@ class WanVideoJobs {
 				int i = shots.size();
 				var image = cut.photo();
 				boolean animated = ready.contains(i);
-				var input = animated ? work.resolve("shot-" + i + ".mp4") : files.photo(task.id, i, image);
+				var input = animated ? work.resolve("shot-" + i + ".mp4") : files.photo(task.id, image);
 				shots.add(new LocalMovie.Shot(input, animated, cut.endSecond() - cut.startSecond(), LocalStoryboards.credit(image)));
 			}
 			var original = new LocalRenditions.Original(job);

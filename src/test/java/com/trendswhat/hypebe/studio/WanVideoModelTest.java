@@ -130,11 +130,11 @@ class WanVideoModelTest {
 
 	@Test void optionalReferencePreservesTheFhdCrop(@TempDir Path root) throws Exception {
 		var path = root.resolve("portrait.png");
-		assertNull(StudioFiles.portraitReference(path));
+		assertNull(ReferenceImages.portraitReference(path));
 		var picture = new java.awt.image.BufferedImage(1200, 1920, java.awt.image.BufferedImage.TYPE_INT_RGB);
 		picture.setRGB(60, 0, 0xffc070);
 		javax.imageio.ImageIO.write(picture, "png", path.toFile());
-		var bytes = StudioFiles.portraitReference(path);
+		var bytes = ReferenceImages.portraitReference(path);
 		assertNotNull(bytes);
 		var result = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(bytes));
 		assertEquals(1080, result.getWidth());

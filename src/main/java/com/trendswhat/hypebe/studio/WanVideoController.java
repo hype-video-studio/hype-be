@@ -39,7 +39,7 @@ class WanVideoController {
 		var scenes = java.util.stream.IntStream.range(0, cuts.size()).mapToObj(i -> {
 			var cut = cuts.get(i);
 			return new Scene(i, cut.title(), cut.endSecond() - cut.startSecond(),
-					!cut.photo().url().startsWith("urn:hype:card:"));
+					!cut.photo().titleCard());
 		}).toList();
 		return new Menu(project.generationRevision(), scenes, model.inspect(), jobs.latest(id, owner), csrf.getToken());
 	}

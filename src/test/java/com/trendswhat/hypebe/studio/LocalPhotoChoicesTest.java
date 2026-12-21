@@ -38,7 +38,9 @@ class LocalPhotoChoicesTest {
 	private final Studio.Job job = new Studio.Job(flow, "경주 여행", Studio.Status.REVIEW, null,
 			new Studio.Script("경주", null, List.of(cut)), List.of(), null, null, null, "saved", null, "local", null);
 
-	private StudioController controller() throws Exception {
+	private StudioScriptController scripts;
+
+	private StudioPhotoController controller() throws Exception {
 		var users = mock(Users.class);
 		when(user.getName()).thenReturn("owner");
 		when(users.idForSubject("owner")).thenReturn(21L);
@@ -47,15 +49,18 @@ class LocalPhotoChoicesTest {
 		when(studio.choices(job, 0)).thenReturn(List.of(saved));
 		ReflectionTestUtils.setField(files, "root", tmp);
 		var references = new StudioReferences(places, files, new ObjectMapper(), images);
-		return new StudioController(jobs, users, mock(FlowRepository.class), mock(StudioProviders.class),
-				files, references, Optional.of(studio), destinations);
+		var providers = mock(StudioProviders.class);
+		var queries = new StudioQueries(jobs, providers, files, Optional.of(studio));
+		scripts = new StudioScriptController(jobs, users, mock(FlowRepository.class), providers, references,
+				Optional.of(studio), destinations, queries);
+		return new StudioPhotoController(jobs, users, files, references, Optional.of(studio), destinations, queries);
 	}
 
 	@Test void onlyOffersPhotographsAndServesTheirPreviewsFromTheRevisionCache() throws Exception {
 		var endpoint = controller();
 		when(places.candidates(cut.place())).thenAnswer(call -> Stream.of(actual, actual));
 		doReturn(true).when(files).savePhoto(flow, actual);
-		var file = files.photo(flow, 0, actual);
+		var file = files.photo(flow, actual);
 		Files.createDirectories(file.getParent());
 		Files.write(file, StudioPhotoLinksTest.sample(400, 300).readAllBytes());
 		var choices = endpoint.photoChoices(flow, 0, user);
@@ -100,7 +105,7 @@ class LocalPhotoChoicesTest {
 		when(images.available()).thenReturn(true);
 		when(images.generate(cut)).thenReturn(StudioPhotoLinksTest.sample(420, 600).readAllBytes());
 		when(jobs.reservePhotoChoice(job, 21L)).thenReturn(true);
-		var request = new StudioController.PhotoChoiceRequest(job.scriptRevision());
+		var request = new StudioPhotoController.PhotoChoiceRequest(job.scriptRevision());
 		var result = endpoint.generatePhoto(flow, 0, user, request);
 		assertEquals(Studio.PhotoOrigin.AI, result.photo().origin());
 		assertEquals(result, endpoint.generatePhoto(flow, 0, user, request));
@@ -108,7 +113,7 @@ class LocalPhotoChoicesTest {
 		assertEquals("no-store", response.getHeaders().getCacheControl());
 		assertEquals(result.id(), response.getBody().alternativeId());
 		assertEquals(List.of(result), response.getBody().choices());
-		assertEquals(files.photo(flow, 0, result.photo()), endpoint.photoChoicePreview(flow, 0, result.id(), user)
+		assertEquals(files.photo(flow, result.photo()), endpoint.photoChoicePreview(flow, 0, result.id(), user)
 				.getBody().getFile().toPath());
 		assertEquals(card, job.script().cuts().getFirst().photo());
 		verify(images, times(1)).generate(cut);
@@ -119,9 +124,9 @@ class LocalPhotoChoicesTest {
 
 	@Test void refusesStaleUnconfiguredDisallowedAndOverBudgetGenerationsBeforeCharging() throws Exception {
 		var endpoint = controller();
-		var request = new StudioController.PhotoChoiceRequest(job.scriptRevision());
+		var request = new StudioPhotoController.PhotoChoiceRequest(job.scriptRevision());
 		assertEquals(409, assertThrows(ResponseStatusException.class, () -> endpoint.generatePhoto(flow, 0, user,
-				new StudioController.PhotoChoiceRequest("stale"))).getStatusCode().value());
+				new StudioPhotoController.PhotoChoiceRequest("stale"))).getStatusCode().value());
 		assertEquals(503, assertThrows(ResponseStatusException.class,
 				() -> endpoint.generatePhoto(flow, 0, user, request)).getStatusCode().value());
 		verify(jobs, never()).reservePhotoChoice(any(), anyLong());
@@ -138,7 +143,7 @@ class LocalPhotoChoicesTest {
 
 	@Test void twoTabsCannotSubmitTheSamePaidRequestAtOnce() throws Exception {
 		var endpoint = controller();
-		var request = new StudioController.PhotoChoiceRequest(job.scriptRevision());
+		var request = new StudioPhotoController.PhotoChoiceRequest(job.scriptRevision());
 		when(images.available()).thenReturn(true);
 		when(jobs.reservePhotoChoice(job, 21L)).thenReturn(true);
 		when(images.generate(cut)).thenAnswer(call -> {
@@ -161,7 +166,7 @@ class LocalPhotoChoicesTest {
 				shot(2, "낮", picked),
 				shot(3, "낮", actual)), null);
 		when(jobs.updateScriptAndPrepare(eq(saved), eq(21L), any())).thenReturn(true);
-		endpoint.editScript(flow, user, new Studio.ScriptEdit(saved.scriptRevision(), "경주", null, List.of(
+		scripts.editScript(flow, user, new Studio.ScriptEdit(saved.scriptRevision(), "경주", null, List.of(
 				change("한낮", false), change("야경", true), change("야경", false), change("야경", false))));
 		var captured = org.mockito.ArgumentCaptor.forClass(Studio.Script.class);
 		verify(jobs).updateScriptAndPrepare(eq(saved), eq(21L), captured.capture());
@@ -177,7 +182,7 @@ class LocalPhotoChoicesTest {
 		var saved = editable(List.of(shot(0, "한낮", null), shot(1, "낮", actual), shot(2, "낮", actual.picked())),
 				"IMAGE_RESPONSE_UNCERTAIN");
 		when(jobs.updateScript(eq(saved), eq(21L), any())).thenReturn(true);
-		endpoint.editScript(flow, user, new Studio.ScriptEdit(saved.scriptRevision(), "경주", null, List.of(
+		scripts.editScript(flow, user, new Studio.ScriptEdit(saved.scriptRevision(), "경주", null, List.of(
 				change("한낮", false), change("야경", false), change("낮", false))));
 		verify(jobs, never()).updateScriptAndPrepare(any(), anyLong(), any());
 		var captured = org.mockito.ArgumentCaptor.forClass(Studio.Script.class);

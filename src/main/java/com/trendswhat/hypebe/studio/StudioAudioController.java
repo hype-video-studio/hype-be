@@ -78,7 +78,7 @@ class StudioAudioController {
 		if (audio.media(id).size() >= StudioAudio.MAX_ASSETS) throw new ResponseStatusException(HttpStatus.CONFLICT);
 		if (!ffmpeg.tryAcquire()) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
 		try (var input = request.getInputStream()) {
-			var media = files.saveEditorAudio(id, label, input);
+			var media = EditorAudioTracks.save(files, id, label, input);
 			boolean stored = false;
 			try {
 				stored = audio.add(id, owner, media);
@@ -113,7 +113,7 @@ class StudioAudioController {
 		var asset = audio.media(id).stream().filter(item -> item.id().equals(media)).findFirst()
 				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
 		try {
-			return files.audioWaveform(id, asset);
+			return EditorAudioTracks.waveform(files, id, asset);
 		} catch (IOException error) {
 			throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 		}
@@ -153,8 +153,8 @@ class StudioAudioController {
 		var job = load(id, owner);
 		var edit = audio.arrangement(id);
 		if (edit.revision() != request.revision()) throw new ResponseStatusException(HttpStatus.CONFLICT);
-		var source = StudioTimelineController.pictureSource(jobs, job, request.pictureVersion());
-		var picture = files.video(id, source.legacy() ? null : source.id());
+		var source = StudioQueries.pictureSource(jobs, job, request.pictureVersion());
+		var picture = files.video(id, source.mediaId());
 		if (!Files.isRegularFile(picture)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 		var timeline = request.timelineRevision() == null ? null : exportTimeline(id, source, request.timelineRevision());
 		if (!ffmpeg.tryAcquire()) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
@@ -163,17 +163,17 @@ class StudioAudioController {
 			if (timeline == null) {
 				if (resolution == EditorResolution.FHD) {
 					var original = StudioTimeline.original(StudioTimeline.sourceCuts(source));
-					picture = files.renderEditorPicture(id, source, original, java.util.Map.of(), List.of(), resolution);
+					picture = EditorPictureRenderer.render(files, id, source, original, java.util.Map.of(), List.of(), resolution);
 				}
-				return new Export(files.mixEditorAudio(id, picture, edit, resolution), false, null, resolution);
+				return new Export(EditorExport.mix(files, id, picture, edit, resolution), false, null, resolution);
 			}
 			var cues = StudioTimeline.captionCues(timeline, StudioTimeline.sourceCuts(source));
 			boolean burn = !Boolean.FALSE.equals(request.burnCaptions());
 			boolean combine = burn && !cues.isEmpty() && (resolution == EditorResolution.FHD || StudioTimeline.needsRender(timeline));
-			var sequence = files.renderEditorPicture(id, source, timeline, visuals.check(id, timeline),
+			var sequence = EditorPictureRenderer.render(files, id, source, timeline, visuals.check(id, timeline),
 					combine ? cues : List.of(), resolution);
-			var mixed = files.mixEditorAudio(id, sequence, edit, resolution);
-			var output = cues.isEmpty() ? mixed : files.bindEditorCaptions(id, mixed, cues, burn && !combine);
+			var mixed = EditorExport.mix(files, id, sequence, edit, resolution);
+			var output = cues.isEmpty() ? mixed : EditorExport.bindCaptions(files, id, mixed, cues, burn && !combine);
 			var version = history.isEmpty() ? null : history.get().remember(id, owner, source, timeline, edit,
 					output, !cues.isEmpty(), burn, resolution);
 			return new Export(output, !cues.isEmpty(), version, resolution);

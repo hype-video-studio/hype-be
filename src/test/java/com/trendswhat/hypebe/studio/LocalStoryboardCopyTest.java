@@ -60,14 +60,14 @@ class LocalStoryboardCopyTest {
 		var photo = source.script().cuts().getFirst().photo();
 		Files.createDirectory(root.resolve(source.id().toString()));
 		Files.writeString(files.video(source.id()), "movie");
-		Files.writeString(files.photo(source.id(), 0, photo), "cover");
+		Files.writeString(files.photo(source.id(), photo), "cover");
 		Files.writeString(files.referenceFile(source.id(), "unused"), "unused");
 		assertThrows(java.nio.file.NoSuchFileException.class, () -> files.copyStoryboard(source, copy));
 		Files.writeString(files.audio(source.id(), source.audioUpload()), "mp3");
 		TransactionSynchronizationManager.initSynchronization();
 		try {
 			files.copyStoryboard(source, copy);
-			assertEquals("cover", Files.readString(files.photo(copy, 0, photo)));
+			assertEquals("cover", Files.readString(files.photo(copy, photo)));
 			assertEquals("mp3", Files.readString(files.audio(copy, source.audioUpload())));
 			assertFalse(Files.exists(files.video(copy)));
 			assertFalse(Files.exists(files.referenceFile(copy, "unused")));

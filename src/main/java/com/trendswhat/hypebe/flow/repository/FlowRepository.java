@@ -132,15 +132,4 @@ public class FlowRepository {
 		db.sql("UPDATE flow SET ideas = ? WHERE id = ? AND user_id = ?")
 				.params(json.writeValueAsString(result), id.toString(), ownerId).update();
 	}
-
-	public boolean deleteByOwner(UUID id, long ownerId) {
-		var flowId = id.toString();
-		int affected = db.sql("""
-				UPDATE flow SET deleted_at = CURRENT_TIMESTAMP(6)
-				WHERE id = ? AND user_id = ? AND deleted_at IS NULL
-				""").params(flowId, ownerId).update();
-		if (affected == 1) return true;
-		return db.sql("SELECT EXISTS (SELECT 1 FROM flow WHERE id = ? AND user_id = ? AND deleted_at IS NOT NULL)")
-				.params(flowId, ownerId).query(Boolean.class).single();
-	}
 }

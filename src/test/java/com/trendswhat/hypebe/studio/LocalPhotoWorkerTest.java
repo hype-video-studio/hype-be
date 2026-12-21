@@ -62,7 +62,7 @@ class LocalPhotoWorkerTest {
 		when(jobs.claimLocalPhotos()).thenReturn(Optional.of(job));
 		when(photos.realPhotos(eq("월정교"), any())).thenAnswer(c -> Stream.of(actual));
 		doReturn(true).when(files).savePhoto(id, actual);
-		doReturn("verified").when(files).photoFingerprint(id, 2, actual);
+		doReturn("verified").when(files).photoFingerprint(id, actual);
 		worker.work();
 		var order = inOrder(photos, jobs, images);
 		// Both independently scheduled lookups must precede the first billable call.
@@ -159,7 +159,7 @@ class LocalPhotoWorkerTest {
 		var dark = new Studio.Photo("https://tong.visitkorea.or.kr/bridge-night.jpg", null, "한국관광공사", "공공누리");
 		for (var candidate : List.of(actual, dark)) {
 			doReturn(true).when(files).savePhoto(id, candidate);
-			var photo = files.photo(id, 0, candidate);
+			var photo = files.photo(id, candidate);
 			java.nio.file.Files.createDirectories(photo.getParent());
 			var im = new java.awt.image.BufferedImage(320, 480, java.awt.image.BufferedImage.TYPE_INT_RGB);
 			var g = im.createGraphics();
@@ -187,7 +187,7 @@ class LocalPhotoWorkerTest {
 		var job = pending(cut);
 		var wrong = new Studio.Photo("https://tong.visitkorea.or.kr/daylight.jpg", null, "한국관광공사", "공공누리");
 		when(photos.realPhotos(eq(cut.place()), eq(ShotLight.NIGHT), any())).thenAnswer(c -> Stream.of(wrong));
-		var path = files.photo(id, 0, wrong);
+		var path = files.photo(id, wrong);
 		java.nio.file.Files.createDirectories(path.getParent());
 		java.nio.file.Files.write(path, StudioPhotoLinksTest.sample(320, 480).readAllBytes());
 		worker.prepare(job);
@@ -218,7 +218,7 @@ class LocalPhotoWorkerTest {
 			return Stream.of(actual);
 		});
 		doReturn(true).when(files).savePhoto(id, actual);
-		doReturn("same").when(files).photoFingerprint(eq(id), anyInt(), eq(actual));
+		doReturn("same").when(files).photoFingerprint(eq(id), eq(actual));
 		var job = pending(cut("월정교", 0), cut("첨성대", 1));
 		worker.prepare(job);
 		var result = finished(job, null);

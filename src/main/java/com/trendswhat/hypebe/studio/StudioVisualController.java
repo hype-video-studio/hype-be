@@ -64,7 +64,7 @@ class StudioVisualController {
 		if (visuals.assets(id).size() >= StudioVisual.MAX_ASSETS) throw new ResponseStatusException(HttpStatus.CONFLICT);
 		if (!slots.tryAcquire()) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
 		try (var input = request.getInputStream()) {
-			var asset = files.saveEditorVisual(id, label, kind, input);
+			var asset = EditorVisuals.save(files, id, label, kind, input);
 			boolean stored = false;
 			try {
 				stored = visuals.add(id, owner, asset);

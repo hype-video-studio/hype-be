@@ -68,8 +68,8 @@ class DepthVideoController {
 
 	private DepthCamera camera(UUID id, Studio.Job job, Request request, Grid grid) throws IOException {
 		var photo = job.script().cuts().get(grid.index()).photo();
-		var source = files.photo(id, grid.index(), photo);
-		return new DepthCamera(StudioFiles.portrait(source), grid.map(), request.path(), request.strength(), grid.index());
+		var source = files.photo(id, photo);
+		return new DepthCamera(ReferenceImages.portrait(source), grid.map(), request.path(), request.strength(), grid.index());
 	}
 
 	@PostMapping(value = "/preview", consumes = MediaType.APPLICATION_JSON_VALUE, produces = "video/mp4")
@@ -83,7 +83,7 @@ class DepthVideoController {
 			try {
 				DepthRenderer.single(work, camera(id, job, body, body.grids().getFirst()), 4, true, "check.mp4");
 				return Files.readAllBytes(work.resolve("check.mp4"));
-			} finally { StudioFiles.clear(work); }
+			} finally { MediaProcess.clear(work); }
 		} finally { slots.release(); }
 	}
 
@@ -122,7 +122,7 @@ class DepthVideoController {
 			for (var cut : job.script().cuts()) {
 				int i = shots.size();
 				var crop = body.views().stream().filter(view -> view.index() == i).findFirst().orElse(null);
-				var source = files.photo(target, i, cut.photo());
+				var source = files.photo(target, cut.photo());
 				shots.add(new LocalMovie.Shot(source, false, cut.endSecond() - cut.startSecond(),
 						LocalStoryboards.credit(cut.photo()), null, crop));
 			}
@@ -165,7 +165,7 @@ class DepthVideoController {
 			int i = shots.size();
 			int seconds = cut.endSecond() - cut.startSecond();
 			var grid = body.grids().stream().filter(g -> g.index() == i).findFirst().orElse(null);
-			var source = files.photo(target, i, cut.photo());
+			var source = files.photo(target, cut.photo());
 			if (grid != null) {
 				String name = "clip-" + i + ".mp4";
 				DepthRenderer.single(work, camera(target, job, body, grid), seconds, false, name);
@@ -177,6 +177,6 @@ class DepthVideoController {
 	}
 
 	private static void clean(Path work) {
-		try { StudioFiles.clear(work); } catch (IOException ignored) {}
+		try { MediaProcess.clear(work); } catch (IOException ignored) {}
 	}
 }

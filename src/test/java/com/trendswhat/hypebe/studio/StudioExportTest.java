@@ -18,15 +18,15 @@ class StudioExportTest {
 		try {
 			Files.writeString(picture, "test data");
 			var captions = List.of(new StudioTimeline.Caption(0, 48, "한강의 새벽"));
-			var first = files.bindEditorCaptions(flow, "example", captions, false);
+			var first = EditorExport.bindCaptions(files, flow, "example", captions, false);
 			assertTrue(Files.isSameFile(picture, files.editorExport(flow, first)));
-			assertEquals(first, files.bindEditorCaptions(flow, "example", captions, false));
-			var second = files.bindEditorCaptions(flow, "example", List.of(new StudioTimeline.Caption(0, 72, "다시 서울")), false);
+			assertEquals(first, EditorExport.bindCaptions(files, flow, "example", captions, false));
+			var second = EditorExport.bindCaptions(files, flow, "example", List.of(new StudioTimeline.Caption(0, 72, "다시 서울")), false);
 			assertNotEquals(first, second);
 			assertTrue(Files.readString(files.editorCaptionFile(flow, second)).contains("다시 서울"));
 			assertEquals(StudioTimeline.captions(captions), Files.readString(files.editorCaptionFile(flow, first)));
 		} finally {
-			StudioFiles.clear(folder);
+			MediaProcess.clear(folder);
 		}
 	}
 

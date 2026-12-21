@@ -69,7 +69,7 @@ class LocalStoryboards {
 
 	static String credit(Studio.Photo photo) {
 		if (photo.origin() == Studio.PhotoOrigin.AI) return "OpenAI  ·  AI 생성 이미지";
-		return photo.origin() == null && !photo.url().startsWith("urn:hype:card:")
+		return photo.origin() == null && !photo.titleCard()
 				? limit(photo.credit() + "  ·  " + photo.license(), 44) : null;
 	}
 
@@ -102,7 +102,7 @@ class LocalStoryboards {
 			for (var cut : job.script().cuts()) {
 				var photo = cut.photo();
 				if (photo == null) throw new ResponseStatusException(HttpStatus.CONFLICT);
-				shots.add(new LocalMovie.Shot(files.photo(job.id(), shots.size(), photo), false,
+				shots.add(new LocalMovie.Shot(files.photo(job.id(), photo), false,
 						cut.endSecond() - cut.startSecond(), credit(photo)));
 			}
 			Path generated = job.usesGeneratedMusic() ? score(job) : null;

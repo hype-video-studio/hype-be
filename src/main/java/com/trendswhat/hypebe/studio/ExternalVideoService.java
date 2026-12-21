@@ -58,7 +58,7 @@ class ExternalVideoService {
 		if (!job.phase().active() || !job.snapshot().consent().cuts().contains(index)) throw conflict();
 		var cut = job.snapshot().script().cuts().get(index);
 		try {
-			return StudioFiles.portraitJpeg(files.photo(job.id(), index, cut.photo()));
+			return ReferenceImages.portraitJpeg(files.photo(job.id(), cut.photo()));
 		} catch (IOException | RuntimeException invalid) {
 			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
 		}
@@ -121,12 +121,12 @@ class ExternalVideoService {
 				// Normalize timebase and discard the remote audio before using local music.
 				var grid = job.snapshot().consent().model().grid;
 				var dimensions = grid.width + ":" + grid.height;
-				StudioFiles.run(work, List.of("ffmpeg", "-v", "error", "-nostdin", "-protocol_whitelist", "file,pipe",
+				MediaProcess.run(work, List.of("ffmpeg", "-v", "error", "-nostdin", "-protocol_whitelist", "file,pipe",
 						"-threads", "2", "-f", "mov", "-i", "clip.mp4", "-an", "-sn", "-dn", "-map", "0:v:0",
 						"-vf", timing(selected) + "scale=" + dimensions + ":force_original_aspect_ratio=increase,crop=" + dimensions + ",setsar=1",
 						"-frames:v", Integer.toString(24 * selected.seconds()), "-threads:v", "2",
 						"-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p", "ready.mp4"), 60);
-				StudioFiles.run(work, List.of("ffprobe", "-v", "error", "-select_streams", "v:0",
+				MediaProcess.run(work, List.of("ffprobe", "-v", "error", "-select_streams", "v:0",
 						"-show_entries", "stream=nb_frames", "-of", "csv=p=0", "ready.mp4"), 12);
 				if (!Files.readString(work.resolve("process.out")).strip().equals(Integer.toString(24 * selected.seconds())))
 					throw new IOException("Incomplete video");
@@ -146,7 +146,7 @@ class ExternalVideoService {
 		} catch (IOException | RuntimeException failed) {
 			return retry(checking, owner, "POLL_FAILED");
 		} finally {
-			if (work != null) try { StudioFiles.clear(work); } catch (IOException ignored) {}
+			if (work != null) try { MediaProcess.clear(work); } catch (IOException ignored) {}
 		}
 		int next = job.position() + 1;
 		Phase phase = next == job.snapshot().chosen().size() ? Phase.ASSEMBLE : Phase.READY;
@@ -182,7 +182,7 @@ class ExternalVideoService {
 				int index = shots.size();
 				var photo = cut.photo();
 				boolean external = received.contains(index);
-				var source = external ? clip(job, index) : files.photo(job.id(), index, photo);
+				var source = external ? clip(job, index) : files.photo(job.id(), photo);
 				shots.add(new LocalMovie.Shot(source, external, cut.endSecond() - cut.startSecond(), LocalStoryboards.credit(photo)));
 			}
 			try {
@@ -198,6 +198,6 @@ class ExternalVideoService {
 	}
 
 	private void clearStaging(Job job) {
-		try { StudioFiles.clear(files.video(job.id()).getParent()); } catch (IOException ignored) {}
+		try { MediaProcess.clear(files.video(job.id()).getParent()); } catch (IOException ignored) {}
 	}
 }

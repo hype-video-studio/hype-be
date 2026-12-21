@@ -34,6 +34,8 @@ import org.springframework.web.bind.annotation.RestController;
 import static org.hamcrest.Matchers.containsString;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.RETURNS_SELF;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -42,7 +44,6 @@ import static org.springframework.http.HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN;
 import static org.springframework.http.HttpHeaders.ACCESS_CONTROL_REQUEST_HEADERS;
 import static org.springframework.http.HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD;
 import static org.springframework.http.HttpHeaders.ORIGIN;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -292,21 +293,35 @@ class HypeBeApplicationTests {
 	}
 
 	@Test
-	void onlyTheAuthenticatedOwnerCanDeleteAFlow() throws Exception {
+	void movingOneProjectToTrashChecksTheAuthenticatedOwner() throws Exception {
 		var id = UUID.randomUUID();
+		var path = "/api/flows/trash/move";
+		var body = "{\"ids\":[\"" + id + "\"]}";
+		mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content(body))
+				.andExpect(status().isUnauthorized());
+		verifyNoInteractions(db);
+
 		when(users.idForSubject("owner")).thenReturn(42L);
 		when(users.idForSubject("other")).thenReturn(43L);
-		when(flows.deleteByOwner(id, 42L)).thenReturn(true);
+		var selected = mock(JdbcClient.StatementSpec.class, RETURNS_SELF);
+		var update = mock(JdbcClient.StatementSpec.class, RETURNS_SELF);
+		when(db.sql(contains("SELECT f.id"))).thenReturn(selected);
+		when(db.sql(contains("UPDATE flow SET"))).thenReturn(update);
+		@SuppressWarnings("unchecked") JdbcClient.MappedQuerySpec<String> ids = mock(JdbcClient.MappedQuerySpec.class);
+		when(selected.query(String.class)).thenReturn(ids);
+		when(ids.list()).thenReturn(List.of()).thenReturn(List.of(id.toString()));
+		when(update.update()).thenReturn(1);
 
-		mvc.perform(delete("/api/flows/{id}", id)).andExpect(status().isUnauthorized());
-		mvc.perform(delete("/api/flows/{id}", id).session(signedIn("other")))
-				.andExpect(status().isNotFound());
-		mvc.perform(delete("/api/flows/{id}", id).session(signedIn("owner"))
-						.header(ORIGIN, "https://outside.example"))
-				.andExpect(status().isForbidden());
-		mvc.perform(delete("/api/flows/{id}", id).session(signedIn("owner")))
-				.andExpect(status().isNoContent());
-		verify(flows).deleteByOwner(id, 42L);
+		mvc.perform(post(path).session(signedIn("other")).contentType(MediaType.APPLICATION_JSON).content(body))
+				.andExpect(status().isConflict());
+		verify(selected).param("owner", 43L);
+		verifyNoInteractions(update);
+		mvc.perform(post(path).session(signedIn("owner")).contentType(MediaType.APPLICATION_JSON).content(body))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.count").value(1));
+		verify(selected).param("owner", 42L);
+		verify(update).param("owner", 42L);
+		verify(update).param("ids", List.of(id.toString()));
+		verify(update).update();
 	}
 
 	@Test

@@ -85,7 +85,7 @@ class LocalRenditions {
 	// under that lock and retain its timeline key with the staged inputs.
 	void stageFiles(Studio.Job job, UUID id) throws IOException {
 		Studio.Version base = job.publishedRenderId() == null ? null : published(job);
-		var render = base == null || base.legacy() ? null : base.id();
+		var render = base == null ? null : base.mediaId();
 		files.stageRendition(job, id, render);
 		if (job.status() == Studio.Status.COMPLETE) {
 			Files.writeString(files.renditionTimeline(id), base == null ? "legacy" : StudioTimeline.sourceKey(base));

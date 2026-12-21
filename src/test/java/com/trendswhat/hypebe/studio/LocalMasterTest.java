@@ -36,8 +36,8 @@ class LocalMasterTest {
 		var cut = new Studio.Cut("여름", "부산", "", "", null, null, 0, 30, false);
 		var video = new Studio.Version(null, true, null, new Studio.Script("부산", null, List.of(cut)), List.of(), null, List.of());
 		var timeline = StudioTimeline.original(StudioTimeline.sourceCuts(video));
-		assertEquals(master, files.renderEditorPicture(flow, video, timeline, Map.of(), List.of(), FHD));
-		assertEquals(preview, files.renderEditorPicture(flow, video, timeline, Map.of(), List.of(), HD));
+		assertEquals(master, EditorPictureRenderer.render(files, flow, video, timeline, Map.of(), List.of(), FHD));
+		assertEquals(preview, EditorPictureRenderer.render(files, flow, video, timeline, Map.of(), List.of(), HD));
 	}
 
 	@Test void composesReplacementsAndCreditsWithoutDownsamplingTheMaster() {

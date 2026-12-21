@@ -38,7 +38,7 @@ final class PortraitCamera {
 	}
 
 	static boolean available(Studio.Photo photo) {
-		return photo != null && !photo.url().startsWith("urn:hype:card:");
+		return photo != null && !photo.titleCard();
 	}
 
 	record Request(String revision, List<View> views) {

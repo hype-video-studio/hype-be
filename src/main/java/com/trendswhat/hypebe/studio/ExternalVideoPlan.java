@@ -69,12 +69,12 @@ final class ExternalVideoPlan {
 		var cuts = new ArrayList<Cut>();
 		for (int i = 0; i < shots.size(); i++) {
 			var cut = shots.get(i);
-			if (cut.photo() == null || !Files.isRegularFile(files.photo(job.id(), i, cut.photo())))
+			if (cut.photo() == null || !Files.isRegularFile(files.photo(job.id(), cut.photo())))
 				return unavailable("MISSING_PHOTO");
 			int seconds = cut.endSecond() - cut.startSecond();
 			if (seconds < 1 || seconds > Studio.TOTAL_SECONDS || (i > 0 && shots.get(i - 1).endSecond() != cut.startSecond()))
 				return unavailable("CHECK_LENGTH");
-			var fingerprint = files.photoFingerprint(job.id(), i, cut.photo());
+			var fingerprint = files.photoFingerprint(job.id(), cut.photo());
 			if (fingerprint == null) return unavailable("MISSING_PHOTO");
 			// Import descriptions contain local file names. Keep them out of the external model input.
 			String prompt = job.script().titleCaptions() != null || cut.photo().url().startsWith("urn:hype:sample:")

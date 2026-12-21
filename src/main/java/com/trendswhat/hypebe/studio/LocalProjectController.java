@@ -76,7 +76,7 @@ class LocalProjectController {
 			throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
 		} finally {
 			if (!sample) slots.release();
-			if (created && !saved) StudioFiles.clear(folder);
+			if (created && !saved) MediaProcess.clear(folder);
 		}
 	}
 
@@ -104,7 +104,7 @@ class LocalProjectController {
 		try {
 			return compose(id, title, sources, media, work, fileCaptions);
 		} finally {
-			if (work != null) StudioFiles.clear(work);
+			if (work != null) MediaProcess.clear(work);
 		}
 	}
 
@@ -120,7 +120,7 @@ class LocalProjectController {
 			boolean video = input.kind() == StudioVisual.Kind.VIDEO;
 			var sound = work != null && video ? work.resolve("clip-" + i + ".wav") : null;
 			try (var in = input.file().getInputStream()) {
-				var prepared = files.prepareVisual(id, input.name(), input.kind(), in, sound);
+				var prepared = EditorVisuals.prepare(files, id, input.name(), input.kind(), in, sound);
 				asset = prepared.asset();
 				if (prepared.grid() == EditorResolution.FHD) grid = EditorResolution.FHD;
 			}

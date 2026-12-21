@@ -94,7 +94,7 @@ class StudioTimelineController {
 		if (!StudioTimeline.needsRender(normalized)) return new Preview(null);
 		if (!ffmpeg.tryAcquire()) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
 		try {
-			var path = files.renderEditorPicture(id, source, normalized, assets);
+			var path = EditorPictureRenderer.render(files, id, source, normalized, assets, List.of(), EditorResolution.HD);
 			var filename = path.getFileName().toString();
 			return new Preview(filename.substring("editor-picture-".length(), filename.length() - ".mp4".length()));
 		} catch (IOException ex) {
@@ -125,7 +125,7 @@ class StudioTimelineController {
 		var source = sourceForEditor(id, version, users.idForSubject(user.getName()));
 		if (!ffmpeg.tryAcquire()) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
 		try {
-			return files.editorSceneChanges(files.video(id, source.legacy() ? null : source.id()));
+			return EditorFrames.sceneChanges(files.video(id, source.mediaId()));
 		} catch (IOException | NumberFormatException error) {
 			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
 		} catch (InterruptedException ex) {
@@ -143,7 +143,7 @@ class StudioTimelineController {
 		if (cut < 0 || cut >= source.script().cuts().size()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 		var photo = source.script().cuts().get(cut).photo();
 		if (photo == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
-		var reference = files.photo(id, cut, photo);
+		var reference = files.photo(id, photo);
 		if (!Files.isRegularFile(reference)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.IMAGE_JPEG)
 				.body(new FileSystemResource(reference));
@@ -154,14 +154,14 @@ class StudioTimelineController {
 			Principal user) {
 		if (frame < 0 || frame >= StudioAudio.TOTAL_FRAMES) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 		var source = sourceForEditor(id, version, users.idForSubject(user.getName()));
-		var picture = files.video(id, source.legacy() ? null : source.id());
+		var picture = files.video(id, source.mediaId());
 		try {
-			var still = files.editorFrame(picture, frame);
+			var still = EditorFrames.framePath(picture, frame);
 			if (!Files.isRegularFile(still)) {
 				// A previous editor tab can still be finishing a thumbnail when the next one opens.
 				if (!stills.tryAcquire(1200, TimeUnit.MILLISECONDS)) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
 				try {
-					files.extractEditorFrame(picture, frame, still);
+					EditorFrames.extract(picture, frame, still);
 				} finally {
 					stills.release();
 				}
@@ -178,21 +178,10 @@ class StudioTimelineController {
 
 	private Studio.Version sourceForEditor(UUID id, UUID version, long owner) {
 		var job = jobs.find(id, owner).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
-		var source = pictureSource(jobs, job, version);
-		if (!Files.isRegularFile(files.video(id, source.legacy() ? null : source.id()))) {
+		var source = StudioQueries.pictureSource(jobs, job, version);
+		if (!Files.isRegularFile(files.video(id, source.mediaId()))) {
 			throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 		}
 		return source;
 	}
-
-	static Studio.Version pictureSource(StudioRepository jobs, Studio.Job job, UUID version) {
-		if (version != null) {
-			return jobs.findVersion(job.id(), version).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
-		}
-		if (job.status() != Studio.Status.COMPLETE || job.publishedRenderId() != null || job.script() == null) {
-			throw new ResponseStatusException(HttpStatus.CONFLICT);
-		}
-		return new Studio.Version(null, true, job.selection(), job.script(), job.assets(), job.audioUpload(), List.of());
-	}
-
 }

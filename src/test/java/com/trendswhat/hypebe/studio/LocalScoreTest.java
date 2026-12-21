@@ -3,14 +3,10 @@ package com.trendswhat.hypebe.studio;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.Principal;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-import com.trendswhat.hypebe.auth.repository.Users;
-import com.trendswhat.hypebe.flow.repository.FlowRepository;
-import com.trendswhat.hypebe.flow.service.TravelDestinations;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -39,17 +35,10 @@ class LocalScoreTest {
 	}
 
 	@Test void quoteOnlyIncludesARequestedScoreAndBindsTheAudioToTheReviewedRevision() {
-		var user = mock(Principal.class);
-		var users = mock(Users.class);
-		when(user.getName()).thenReturn("owner");
-		when(users.idForSubject("owner")).thenReturn(7L);
-		var controller = new StudioController(jobs, users, mock(FlowRepository.class), mock(StudioProviders.class),
-				files, mock(StudioReferences.class), Optional.of(mock(LocalStoryboards.class)), mock(TravelDestinations.class));
-		when(jobs.find(id, 7L)).thenReturn(Optional.of(job(choice, null))).thenReturn(Optional.of(job(choice, "my-track")))
-				.thenReturn(Optional.of(job(choice.withoutScore(), null)));
-		var scored = controller.view(id, user);
-		var uploaded = controller.view(id, user);
-		var silent = controller.view(id, user);
+		var queries = new StudioQueries(jobs, mock(StudioProviders.class), files, Optional.of(mock(LocalStoryboards.class)));
+		var scored = queries.view(job(choice, null));
+		var uploaded = queries.view(job(choice, "my-track"));
+		var silent = queries.view(job(choice.withoutScore(), null));
 		assertEquals("local-photo", scored.videoPlan().provider());
 		assertEquals(30, scored.videoPlan().newWork().seconds());
 		assertEquals("ace-step-local", scored.videoPlan().newAudio().provider());

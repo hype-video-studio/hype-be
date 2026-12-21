@@ -38,13 +38,13 @@ class LocalArtwork {
 		if (font != null) return font;
 		var directory = Files.createTempDirectory("hype-type-");
 		try {
-			font = StudioFiles.prepareTitleFont(directory);
+			font = MediaProcess.prepareTitleFont(directory);
 			return font;
 		} catch (InterruptedException ex) {
 			Thread.currentThread().interrupt();
 			throw new IOException("Font preparation interrupted", ex);
 		} finally {
-			StudioFiles.clear(directory);
+			MediaProcess.clear(directory);
 		}
 	}
 
@@ -91,10 +91,10 @@ class LocalArtwork {
 	}
 
 	private Studio.Photo write(UUID id, Studio.Photo photo, byte[] bytes) throws IOException {
-		var path = files.photo(id, 0, photo);
+		var path = files.photo(id, photo);
 		Files.createDirectories(path.getParent());
 		var hash = Studio.digest(bytes);
-		if (!hash.equals(files.photoFingerprint(id, 0, photo))) {
+		if (!hash.equals(files.photoFingerprint(id, photo))) {
 			var staged = Files.createTempFile(path.getParent(), ".local-", ".jpg");
 			try {
 				Files.write(staged, bytes);
@@ -123,12 +123,12 @@ class LocalArtwork {
 		for (var cut : script.cuts()) {
 			var photo = cut.photo();
 			var previous = cuts.isEmpty() ? null : cuts.getLast();
-			if (photo == null || !Files.isRegularFile(files.photo(id, cuts.size(), photo))) {
+			if (photo == null || !Files.isRegularFile(files.photo(id, photo))) {
 				var place = places.find(cut.place());
 				if (previous != null && cut.continuesMotionFrom(previous)) photo = previous.photo();
 				else if (place.isPresent() && !used.contains(place.get().source())) {
 					var candidate = image(id, place.get());
-					photo = ShotLight.forCut(cut).matches(candidate, files.photo(id, cuts.size(), candidate)) ? candidate : null;
+					photo = ShotLight.forCut(cut).matches(candidate, files.photo(id, candidate)) ? candidate : null;
 				} else photo = lookup ? null : card(id, cut.place(), cuts.size());
 			}
 			cuts.add(cut.withPhoto(photo));
@@ -142,14 +142,14 @@ class LocalArtwork {
 	List<StudioReferences.Choice> choices(Studio.Job job, int index) throws IOException {
 		var cut = job.script().cuts().get(index);
 		var photos = new ArrayList<Studio.Photo>();
-		if (cut.photo() != null && !cut.photo().titleCard() && Files.isRegularFile(files.photo(job.id(), index, cut.photo()))) {
-			photos.add(cut.photo().withHash(files.photoFingerprint(job.id(), index, cut.photo())));
+		if (cut.photo() != null && !cut.photo().titleCard() && Files.isRegularFile(files.photo(job.id(), cut.photo()))) {
+			photos.add(cut.photo().withHash(files.photoFingerprint(job.id(), cut.photo())));
 		}
 		var place = places.find(cut.place());
 		if (place.isPresent() && job.script().cuts().stream().noneMatch(c -> c.photo() != null
 				&& c.photo().url().equals(place.get().source()))) {
 			var candidate = image(job.id(), place.get());
-			if (ShotLight.forCut(cut).matches(candidate, files.photo(job.id(), index, candidate))) photos.add(candidate);
+			if (ShotLight.forCut(cut).matches(candidate, files.photo(job.id(), candidate))) photos.add(candidate);
 		}
 		return photos.stream().map(p -> new StudioReferences.Choice(StudioFiles.photoKey(p), p)).toList();
 	}

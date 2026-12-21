@@ -78,7 +78,7 @@ class LocalRenditionsTest {
 		// Identical preview bytes can correspond to different full-resolution renders.
 		var ready = Files.writeString(stage.resolveSibling("ready.mp4"), "preview");
 		Files.writeString(stage.resolveSibling(StudioFiles.localMaster(ready).getFileName()), "derived master");
-		Files.writeString(media.photo(target, 0, photo), "photo");
+		Files.writeString(media.photo(target, photo), "photo");
 		String upload = UUID.randomUUID().toString();
 		Files.writeString(media.audio(target, upload), "upload");
 
@@ -88,11 +88,11 @@ class LocalRenditionsTest {
 		assertTrue(Files.isSameFile(ready, version));
 		assertEquals("baseline master", Files.readString(StudioFiles.localMaster(initial)));
 		assertEquals("derived master", Files.readString(StudioFiles.localMaster(version)));
-		assertEquals("photo", Files.readString(media.photo(flow, 0, photo)));
+		assertEquals("photo", Files.readString(media.photo(flow, photo)));
 		assertEquals("upload", Files.readString(media.audio(flow, upload)));
 		assertEquals(4, linked.size());
 
-		StudioFiles.clear(stage.getParent());
+		MediaProcess.clear(stage.getParent());
 		assertEquals("preview", Files.readString(version));
 		assertEquals("preview", Files.readString(initial));
 		assertEquals("derived master", Files.readString(StudioFiles.localMaster(version)));
@@ -114,7 +114,7 @@ class LocalRenditionsTest {
 		Files.createDirectories(stage.getParent());
 		Files.writeString(initial, "initial");
 		var ready = Files.writeString(stage.resolveSibling("ready.mp4"), "ready");
-		Files.writeString(media.photo(target, 0, photo), "photo");
+		Files.writeString(media.photo(target, photo), "photo");
 		Files.writeString(media.renditionTimeline(target), "legacy");
 		var timelines = mock(StudioTimelineRepository.class);
 		var job = complete(null, null);

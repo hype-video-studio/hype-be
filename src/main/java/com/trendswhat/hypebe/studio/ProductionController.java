@@ -53,7 +53,7 @@ class ProductionController {
 		switch (asset) {
 			case "reference-0", "reference-1" -> {
 				if (p.photos[i] == null) throw missing();
-				path = files.photo(id, i, p.photos[i]);
+				path = files.photo(id, p.photos[i]);
 				type = "image/jpeg";
 			}
 			case "cut-0", "cut-1" -> {

@@ -101,7 +101,7 @@ final class StudioPictureGraph {
 			if (asset.kind() == StudioVisual.Kind.PHOTO) args.addAll(List.of("-loop", "1", "-framerate", "24"));
 			args.addAll(List.of("-threads", "1", "-i", media.apply(asset).toString()));
 			boolean full = clip.layer() == StudioVisual.Layer.REPLACEMENT;
-			var scale = StudioFiles.containedScale(full ? grid.width : grid.pixels(clip.bounds().width),
+			var scale = EditorVisuals.containedScale(full ? grid.width : grid.pixels(clip.bounds().width),
 					full ? grid.height : grid.pixels(clip.bounds().height));
 			graph.append(";[").append(ranges.size() + index + 1).append(":v]trim=start_frame=").append(clip.sourceInFrame())
 					.append(":end_frame=").append(clip.sourceInFrame() + clip.durationFrames()).append(',').append(scale)

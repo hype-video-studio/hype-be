@@ -24,7 +24,6 @@ import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -187,13 +186,5 @@ class FlowController {
 	@ResponseStatus(HttpStatus.NO_CONTENT)
 	void restore(@PathVariable UUID id, Principal user) {
 		if (!flows.restore(id, users.idForSubject(user.getName()))) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
-	}
-
-	@DeleteMapping("/api/flows/{id}")
-	@ResponseStatus(HttpStatus.NO_CONTENT)
-	void delete(@PathVariable UUID id, Principal user) {
-		if (!flows.deleteByOwner(id, users.idForSubject(user.getName()))) {
-			throw new ResponseStatusException(HttpStatus.NOT_FOUND);
-		}
 	}
 }

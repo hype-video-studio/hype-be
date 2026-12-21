@@ -92,7 +92,7 @@ class LocalPhotoWorker {
 		String issue = null;
 		for (int i = 0; i < cuts.size(); i++) {
 			var source = cuts.get(i).photo();
-			if (source != null) references.reserve(job.id(), i, source, urls, hashes);
+			if (source != null) references.reserve(job.id(), source, urls, hashes);
 		}
 
 		// Searches for different places can wait for the network concurrently. At the same place, process
@@ -111,12 +111,11 @@ class LocalPhotoWorker {
 					issue = "PHOTO_UNVERIFIED";
 					continue;
 				}
-				int index = i;
 				var previous = byPlace.getOrDefault(place, CompletableFuture.completedFuture(null));
 				var search = previous.thenApplyAsync(ignored -> {
 					slots.acquireUninterruptibly();
 					try {
-						return find(job.id(), index, place, ShotLight.forCut(cut), urls, hashes);
+						return find(job.id(), place, ShotLight.forCut(cut), urls, hashes);
 					} finally {
 						slots.release();
 					}
@@ -169,7 +168,7 @@ class LocalPhotoWorker {
 					if (!save(job, cuts, "IMAGE_SUBMITTING")) return;
 					source = references.generate(job.id(), i, cut);
 				}
-				if (source != null) source = references.reserve(job.id(), i, source, urls, hashes);
+				if (source != null) source = references.reserve(job.id(), source, urls, hashes);
 			}
 			if (source == null) {
 				issue = "IMAGE_REQUEST_FAILED";
@@ -187,7 +186,7 @@ class LocalPhotoWorker {
 
 	private record Search(Studio.Photo photo, boolean failed) {}
 
-	private Search find(UUID id, int index, String place, ShotLight light, Set<String> urls, Set<String> hashes) {
+	private Search find(UUID id, String place, ShotLight light, Set<String> urls, Set<String> hashes) {
 		var failed = new boolean[1];
 		Runnable failure = () -> failed[0] = true;
 		try (var candidates = light.specified() ? places.realPhotos(place, light, failure) : places.realPhotos(place, failure)) {
@@ -201,9 +200,9 @@ class LocalPhotoWorker {
 					failed[0] = true;
 					continue;
 				}
-				if (!light.matches(candidate, files.photo(id, index, candidate))) continue;
+				if (!light.matches(candidate, files.photo(id, candidate))) continue;
 				synchronized (urls) {
-					var photo = references.reserve(id, index, candidate, urls, hashes);
+					var photo = references.reserve(id, candidate, urls, hashes);
 					if (photo != null) return new Search(photo, false);
 				}
 			}
