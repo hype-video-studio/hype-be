@@ -5,10 +5,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 
+import com.trendswhat.hypebe.common.DomainException;
+import com.trendswhat.hypebe.flow.domain.PlanningThread;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.stereotype.Service;
-import org.springframework.http.HttpStatus;
-import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.json.JsonMapper;
 
 /** A conversation can stay in discussion for as many turns as needed before a pitch. */
@@ -49,8 +49,8 @@ public class VideoConversation {
 		this.json = json;
 	}
 
-	Reply respond(List<PlanningThread.Turn> turns, String message, PlanningThread.Progress progress) {
-		if (!chat.available()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+	Reply respond(List<PlanningThread.Turn> turns, String message, PlanningProgress progress) {
+		if (!chat.available()) throw DomainException.unavailable();
 		var history = turns.stream().skip(Math.max(0, turns.size() - 16L)).map(turn -> Map.of(
 				"user", turn.message(), "assistant", turn.answer(),
 				"pitches", turn.ideas().stream().map(card -> List.of(card.title(), card.hook())).toList())).toList();

@@ -5,6 +5,11 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import com.trendswhat.hypebe.common.DomainException;
+import com.trendswhat.hypebe.flow.domain.Flow;
+import com.trendswhat.hypebe.flow.domain.FlowIdeas;
+import com.trendswhat.hypebe.flow.domain.PlanningThread;
+import com.trendswhat.hypebe.flow.repository.CityPromotionCatalog;
 import com.trendswhat.hypebe.flow.repository.FlowRepository;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -15,7 +20,6 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.openai.OpenAiChatOptions;
-import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Flux;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -37,7 +41,7 @@ class VideoConversationTest {
 		var previous = new PlanningThread.Turn("안녕", "반가워요",
 				List.of(new PlanningThread.Step("web", "hidden", List.of())), List.of(), 9);
 		var events = new ArrayList<PlanningThread.Step>();
-		var answer = conversation.respond(List.of(previous), "아이디어가 필요해", new PlanningThread.Progress(events::add));
+		var answer = conversation.respond(List.of(previous), "아이디어가 필요해", new PlanningProgress(events::add));
 		assertEquals(VideoConversation.Action.CHAT, answer.action());
 		assertEquals(List.of("안녕", "하세요!"), events.stream().map(PlanningThread.Step::label).toList());
 		var prompt = ArgumentCaptor.forClass(Prompt.class);
@@ -57,13 +61,13 @@ class VideoConversationTest {
 		var usage = mock(IdeaUsage.class);
 		var service = new FlowIdeaService(flows, generator, catalog, Optional.empty(), destinations, chat, usage);
 		var id = UUID.randomUUID();
-		var progress = new PlanningThread.Progress(step -> {});
-		when(flows.lockForGeneration(id, 3L)).thenReturn(Optional.of(new FlowRepository.Flow("안녕", null)));
+		var progress = new PlanningProgress(step -> {});
+		when(flows.lockForGeneration(id, 3L)).thenReturn(Optional.of(new Flow("안녕", null)));
 		when(chat.respond(List.of(), "안녕", progress)).thenReturn(new VideoConversation.Reply("어떤 이야기가 좋으세요?", VideoConversation.Action.CHAT, ""));
 		var first = service.plan(id, 3L, "안녕", "", 0, progress);
 		assertTrue(first.turns().getFirst().ideas().isEmpty());
 		verifyNoInteractions(generator);
-		when(flows.lockForGeneration(id, 3L)).thenReturn(Optional.of(new FlowRepository.Flow("안녕", null, first)));
+		when(flows.lockForGeneration(id, 3L)).thenReturn(Optional.of(new Flow("안녕", null, first)));
 		var message = "집에서 딸기 라테를 만드는 영상";
 		when(chat.respond(first.turns(), message, progress)).thenReturn(new VideoConversation.Reply("홈카페로 해볼게요.", VideoConversation.Action.GENERAL, "홈카페"));
 		var cards = new FlowIdeas(java.util.stream.Stream.of("idea-1", "idea-2", "idea-3").map(ideaId ->
@@ -73,7 +77,7 @@ class VideoConversationTest {
 		verify(flows).saveThread(id, 3L, "안녕", null, checkpoint);
 		assertNotNull(checkpoint.pending());
 		var saved = json.readValue(json.writeValueAsString(checkpoint), PlanningThread.class);
-		when(flows.lockForGeneration(id, 3L)).thenReturn(Optional.of(new FlowRepository.Flow("안녕", null, saved)));
+		when(flows.lockForGeneration(id, 3L)).thenReturn(Optional.of(new Flow("안녕", null, saved)));
 		assertThrows(IllegalStateException.class, () -> service.completePitches(id, 3L, checkpoint, progress));
 		var replay = service.plan(id, 3L, "안녕", message, 1, progress);
 		assertEquals(checkpoint, replay);
@@ -84,9 +88,9 @@ class VideoConversationTest {
 		assertTrue(second.general());
 		assertEquals(second, json.readValue(json.writeValueAsString(second), PlanningThread.class));
 		verify(flows).saveThread(id, 3L, "홈카페", cards, second);
-		when(flows.lockForGeneration(id, 3L)).thenReturn(Optional.of(new FlowRepository.Flow("홈카페", cards.ideas(), second)));
+		when(flows.lockForGeneration(id, 3L)).thenReturn(Optional.of(new Flow("홈카페", cards.ideas(), second)));
 		assertEquals(second, service.plan(id, 3L, "안녕", message, 1, progress));
-		assertThrows(ResponseStatusException.class, () -> service.plan(id, 3L, "안녕", "다른 요청", 1, progress));
+		assertThrows(DomainException.class, () -> service.plan(id, 3L, "안녕", "다른 요청", 1, progress));
 		verify(usage, times(2)).reserve(3L);
 		verifyNoInteractions(destinations, catalog);
 	}

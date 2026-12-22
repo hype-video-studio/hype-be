@@ -1,7 +1,5 @@
 package com.trendswhat.hypebe.flow.service;
 
-import com.trendswhat.hypebe.flow.service.PlanningThread.Step;
-import org.springframework.ai.chat.messages.part.UnknownPart;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -10,20 +8,25 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 
+import com.trendswhat.hypebe.common.DomainException;
+import com.trendswhat.hypebe.flow.domain.FlowIdeas;
+import com.trendswhat.hypebe.flow.domain.IdeaIdentity;
+import com.trendswhat.hypebe.flow.domain.PlanningThread.Step;
+import com.trendswhat.hypebe.flow.domain.TravelBrief;
+import com.trendswhat.hypebe.flow.repository.CityPromotionCatalog;
+import com.trendswhat.hypebe.flow.repository.TourismPlaceRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.messages.part.UnknownPart;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.openai.responses.HostedTool;
 import org.springframework.ai.openai.responses.OpenAiResponsesChatModel;
 import org.springframework.ai.openai.responses.OpenAiResponsesChatOptions;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.HttpStatus;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
-import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.json.JsonMapper;
 
 @Service
@@ -44,27 +47,27 @@ public class TourismIdeaGenerator {
 
 	private final OpenAiResponsesChatModel model;
 	private final Optional<OpenAiIdeaPlanner> studioPlanner;
-	private final JdbcClient db;
+	private final TourismPlaceRepository places;
 	private final JsonMapper json;
 	private final CityPromotionCatalog cityPromotions;
 	private final TravelDestinations destinations;
 	private final IdeaUsage usage;
 
 	@Autowired
-	TourismIdeaGenerator(JdbcClient db, JsonMapper json, CityPromotionCatalog cityPromotions, @Value("${OPENAI_API_KEY:disabled}") String key,
+	TourismIdeaGenerator(TourismPlaceRepository places, JsonMapper json, CityPromotionCatalog cityPromotions, @Value("${OPENAI_API_KEY:disabled}") String key,
 			Optional<OpenAiIdeaPlanner> studioPlanner, TravelDestinations destinations, IdeaUsage usage) {
-		this(db, json, cityPromotions, studioPlanner, destinations, usage,
+		this(places, json, cityPromotions, studioPlanner, destinations, usage,
 				studioPlanner.isPresent() || key.isBlank() || key.equals("disabled") ? null
 				: OpenAiResponsesChatModel.builder().options(OpenAiResponsesChatOptions.builder()
 						.apiKey(key).model(IDEA_MODEL)
 						.timeout(Duration.ofSeconds(90)).maxRetries(0).build()).build());
 	}
 
-	TourismIdeaGenerator(JdbcClient db, JsonMapper json, CityPromotionCatalog cityPromotions, Optional<OpenAiIdeaPlanner> studioPlanner,
+	TourismIdeaGenerator(TourismPlaceRepository places, JsonMapper json, CityPromotionCatalog cityPromotions, Optional<OpenAiIdeaPlanner> studioPlanner,
 			TravelDestinations destinations, IdeaUsage usage, OpenAiResponsesChatModel model) {
 		this.usage = usage;
 		this.destinations = destinations;
-		this.db = db;
+		this.places = places;
 		this.json = json;
 		this.cityPromotions = cityPromotions;
 		this.studioPlanner = studioPlanner;
@@ -77,7 +80,7 @@ public class TourismIdeaGenerator {
 		return generate(prompt, owner, null, List.of(), "");
 	}
 
-	FlowIdeas generate(String prompt, long owner, PlanningThread.Progress progress,
+	FlowIdeas generate(String prompt, long owner, PlanningProgress progress,
 			List<FlowIdeas.Idea> prior, String followUp) {
 		if (studioPlanner.isPresent()) return studioPlanner.get().plan(prompt, owner, List.of());
 		var brief = destinations.brief(prompt);
@@ -91,7 +94,7 @@ public class TourismIdeaGenerator {
 			log.info("Tourism ideas from verified DB routes in {} ms", elapsedMillis(started));
 			return cityIdeas.get();
 		}
-		if (model == null) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+		if (model == null) throw DomainException.unavailable();
 		var hint = cityPromotions.searchHint(prompt);
 		var landmark = cityPromotions.exactLandmark(prompt, hint);
 		// Database names and a vocabulary of travel themes replace the free-text
@@ -102,7 +105,7 @@ public class TourismIdeaGenerator {
 		var routes = cityIdeas.map(cards -> cards.ideas().stream().map(FlowIdeas.Idea::itinerary).toList())
 				.orElseGet(() -> landmark.map(place -> java.util.Collections.nCopies(3, List.of(place.title())))
 						.orElseGet(List::of));
-		var candidates = routes.isEmpty() ? evidence(search, hint) : List.<Map<String, Object>>of();
+		var candidates = routes.isEmpty() ? places.evidence(search.region(), search.keywords(), hint) : List.<Map<String, Object>>of();
 		if (progress != null) {
 			var names = routes.isEmpty() ? candidates.stream().map(row -> String.valueOf(row.get("title"))).toList()
 					: routes.stream().flatMap(List::stream).distinct().toList();
@@ -169,8 +172,8 @@ public class TourismIdeaGenerator {
 		return cards;
 	}
 
-	FlowIdeas general(String topic, List<FlowIdeas.Idea> prior, PlanningThread.Progress progress, boolean research) {
-		if (model == null) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+	FlowIdeas general(String topic, List<FlowIdeas.Idea> prior, PlanningProgress progress, boolean research) {
+		if (model == null) throw DomainException.unavailable();
 		var input = json.writeValueAsString(Map.of("brief", topic, "previousPitches",
 				prior.stream().map(i -> List.of(i.title(), i.hook())).toList()));
 		var options = requestOptions(THREAD_SCHEMA);
@@ -198,7 +201,7 @@ public class TourismIdeaGenerator {
 		return parse(result, progress, List.of());
 	}
 
-	private FlowIdeas parse(String result, PlanningThread.Progress progress, List<List<String>> routes) {
+	private FlowIdeas parse(String result, PlanningProgress progress, List<List<String>> routes) {
 		var reply = json.readValue(result, Reply.class);
 		if (reply.ideas().size() > 3) throw new IllegalArgumentException("Too many pitches");
 		var cards = new FlowIdeas(java.util.stream.IntStream.range(0, reply.ideas().size()).mapToObj(index -> {
@@ -211,29 +214,6 @@ public class TourismIdeaGenerator {
 		return cards;
 	}
 
-	private List<Map<String, Object>> evidence(Search search, Optional<CityPromotionCatalog.SearchHint> hint) {
-		return db.sql("""
-				SELECT title, address, LEFT(overview, 500) AS overview, LEFT(CAST(visit_info AS CHAR), 800) AS visit_info, score
-				FROM tourism_places p
-				CROSS JOIN LATERAL (
-				    SELECT COALESCE(SUM(
-				        6 * (LOCATE(k.word, p.title) > 0) + 2 * (LOCATE(k.word, COALESCE(p.overview,'')) > 0)
-				        + (LOCATE(k.word, COALESCE(CAST(p.visit_info AS CHAR),'')) > 0)
-				    ), 0) AS score
-				    FROM JSON_TABLE(:keywords, '$[*]' COLUMNS(word VARCHAR(120) PATH '$')) k
-				    WHERE k.word <> ''
-				) matches_by_keyword
-				WHERE (:regionCode = '' OR region_code = :regionCode)
-				  AND (:district = '' OR SUBSTRING_INDEX(SUBSTRING_INDEX(TRIM(address), ' ', 2), ' ', -1) = :district)
-				  AND (:regionCode <> '' OR :region = '' OR LOCATE(:region, p.address) > 0 OR LOCATE(:region, p.title) > 0)
-				  AND (:region <> '' OR score > 0 OR JSON_LENGTH(:keywords) = 0)
-				ORDER BY score DESC, source_modified_at DESC, content_id LIMIT 10
-				""").param("keywords", json.writeValueAsString(search.keywords())).param("region", search.region())
-				.param("regionCode", hint.map(CityPromotionCatalog.SearchHint::code).orElse(""))
-				.param("district", hint.map(CityPromotionCatalog.SearchHint::district).orElse(""))
-				.query().listOfRows();
-	}
-
 	private static long elapsedMillis(long started) {
 		return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
 	}
@@ -243,7 +223,7 @@ public class TourismIdeaGenerator {
 		return OpenAiResponsesChatOptions.builder().model(IDEA_MODEL).reasoningEffort("low").outputSchema(schema);
 	}
 
-	private String call(String instructions, String input, OpenAiResponsesChatOptions options, PlanningThread.Progress progress) {
+	private String call(String instructions, String input, OpenAiResponsesChatOptions options, PlanningProgress progress) {
 		var countPolicy = """
 				Choose the number of pitches by relevance. Default to ONE focused concept for a specific
 				brief or a request to combine directions. Add alternatives only if each is genuinely useful

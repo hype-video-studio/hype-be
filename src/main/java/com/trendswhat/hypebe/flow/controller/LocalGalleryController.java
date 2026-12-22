@@ -5,12 +5,11 @@ import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 
-import com.trendswhat.hypebe.auth.repository.Users;
-import com.trendswhat.hypebe.flow.repository.FlowRepository;
+import com.trendswhat.hypebe.auth.service.AuthService;
+import com.trendswhat.hypebe.flow.domain.TravelBrief;
+import com.trendswhat.hypebe.flow.service.FlowService;
 import com.trendswhat.hypebe.flow.service.LocalPlaceSearch;
 import com.trendswhat.hypebe.flow.service.LocalPlaces;
-import com.trendswhat.hypebe.flow.service.TravelBrief;
-
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.io.Resource;
 import org.springframework.http.CacheControl;
@@ -28,22 +27,21 @@ import org.springframework.web.server.ResponseStatusException;
 class LocalGalleryController {
 	private final LocalPlaces places;
 	private final LocalPlaceSearch search;
-	private final FlowRepository flows;
-	private final Users users;
+	private final FlowService flows;
+	private final AuthService auth;
 
-	LocalGalleryController(LocalPlaces places, LocalPlaceSearch search, FlowRepository flows, Users users) {
+	LocalGalleryController(LocalPlaces places, LocalPlaceSearch search, FlowService flows, AuthService auth) {
 		this.places = places;
 		this.search = search;
 		this.flows = flows;
-		this.users = users;
+		this.auth = auth;
 	}
 
 	@GetMapping("/api/flows/{id}/studio/places")
 	ResponseEntity<List<LocalPlaceSearch.Option>> options(@PathVariable UUID id, Principal user,
 			@RequestParam(defaultValue = "") String q) {
 		if (q.length() > 100 || !TravelBrief.allowed(q)) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
-		var flow = flows.findByIdAndOwner(id, users.idForSubject(user.getName()))
-				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+		var flow = flows.owned(id, auth.userId(user));
 		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(search.find(flow.ideas(), q));
 	}
 

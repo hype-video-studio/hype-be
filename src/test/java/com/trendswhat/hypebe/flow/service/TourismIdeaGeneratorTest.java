@@ -4,6 +4,12 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Optional;
 
+import com.trendswhat.hypebe.common.DomainException;
+import com.trendswhat.hypebe.flow.domain.FlowIdeas;
+import com.trendswhat.hypebe.flow.domain.PlanningThread;
+import com.trendswhat.hypebe.flow.domain.TravelDestination;
+import com.trendswhat.hypebe.flow.repository.CityPromotionCatalog;
+import com.trendswhat.hypebe.flow.repository.TourismPlaceRepository;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -11,11 +17,9 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.openai.responses.HostedTool;
-import org.springframework.ai.openai.responses.OpenAiResponsesChatOptions;
 import org.springframework.ai.openai.responses.OpenAiResponsesChatModel;
-import org.springframework.http.HttpStatus;
+import org.springframework.ai.openai.responses.OpenAiResponsesChatOptions;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.json.JsonMapper;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -29,7 +33,7 @@ class TourismIdeaGeneratorTest {
 	private final OpenAiResponsesChatModel model = mock(OpenAiResponsesChatModel.class);
 	private final LocalPlaces places = new LocalPlaces();
 	private final TravelDestinations destinations = new TravelDestinations(places, catalog);
-	private final TourismIdeaGenerator generator = new TourismIdeaGenerator(db, json, catalog, Optional.empty(),
+	private final TourismIdeaGenerator generator = new TourismIdeaGenerator(new TourismPlaceRepository(db, json), json, catalog, Optional.empty(),
 			destinations, usage, model);
 	private final String topic = "경주 월정교 주말 야경 여행, 개인 메모는 기기에 보관";
 	private final FlowIdeas cards = new FlowIdeas(java.util.stream.Stream.of("idea-1", "idea-2", "idea-3").map(id ->
@@ -51,7 +55,7 @@ class TourismIdeaGeneratorTest {
 		var message = AssistantMessage.builder().parts(List.of(tool, new AssistantMessage(text).getParts().getFirst())).build();
 		when(model.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(new Generation(message))));
 		var events = new java.util.ArrayList<PlanningThread.Step>();
-		var result = generator.generate(topic, 42L, new PlanningThread.Progress(events::add), cards.ideas(), "2안처럼 천천히");
+		var result = generator.generate(topic, 42L, new PlanningProgress(events::add), cards.ideas(), "2안처럼 천천히");
 		var ids = result.ideas().stream().map(card -> java.util.UUID.fromString(card.id())).toList();
 		assertEquals(3, ids.stream().distinct().count());
 		assertEquals(result, json.readValue(json.writeValueAsString(result), FlowIdeas.class));
@@ -81,7 +85,7 @@ class TourismIdeaGeneratorTest {
 		var message = AssistantMessage.builder().parts(List.of(tool, text.getParts().getFirst())).build();
 		when(model.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(new Generation(message))));
 		var events = new java.util.ArrayList<PlanningThread.Step>();
-		var result = generator.general("역삼역 SSAFY", List.of(), new PlanningThread.Progress(events::add), true);
+		var result = generator.general("역삼역 SSAFY", List.of(), new PlanningProgress(events::add), true);
 		assertEquals(1, result.ideas().size());
 		var prompt = ArgumentCaptor.forClass(Prompt.class);
 		verify(model).call(prompt.capture());
@@ -99,7 +103,7 @@ class TourismIdeaGeneratorTest {
 			var response = json.writeValueAsString(java.util.Map.of("summary", "추천 영상", "ideas",
 					cards.ideas().subList(0, count)));
 			when(model.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(new Generation(new AssistantMessage(response)))));
-			var result = generator.general("교육과 일상을 한 편에", List.of(), new PlanningThread.Progress(step -> {}), false);
+			var result = generator.general("교육과 일상을 한 편에", List.of(), new PlanningProgress(step -> {}), false);
 			assertEquals(count, result.ideas().size());
 			assertEquals(result, json.readValue(json.writeValueAsString(result), FlowIdeas.class));
 		}
@@ -174,28 +178,28 @@ class TourismIdeaGeneratorTest {
 	@Test
 	void studioUsesOnlyTheApiPlannerAndRejectsInvalidPromptsBeforeBilling() {
 		var planner = mock(OpenAiIdeaPlanner.class);
-		var studio = new TourismIdeaGenerator(db, json, catalog, Optional.of(planner), destinations, usage, model);
+		var studio = new TourismIdeaGenerator(new TourismPlaceRepository(db, json), json, catalog, Optional.of(planner), destinations, usage, model);
 		when(planner.plan("경주 홍보영상", 42L, List.of())).thenReturn(cards);
 		assertEquals(cards, studio.generate("경주 홍보영상", 42L));
 		verify(planner).plan("경주 홍보영상", 42L, List.of());
 		verify(catalog, never()).ideasFor(anyString());
-		assertThrows(TravelDestinations.Required.class, () -> generator.generate("경주 여행, 소스 코드 작성", 42L));
+		assertThrows(TravelDestination.Required.class, () -> generator.generate("경주 여행, 소스 코드 작성", 42L));
 		for (var prompt : List.of("서울 맛집", "서울 카페 추천", "서울 박물관", "부산 광안리 호텔 예약")) {
-			assertThrows(TravelDestinations.Required.class, () -> generator.generate(prompt, 42L));
+			assertThrows(TravelDestination.Required.class, () -> generator.generate(prompt, 42L));
 		}
 		verifyNoInteractions(db, usage, model);
 	}
 
 	@Test
 	void missingServiceAndExhaustedAllowanceStopBeforeCallingModel() {
-		var disabled = new TourismIdeaGenerator(db, json, catalog, "disabled", Optional.empty(), destinations, usage);
-		assertEquals(HttpStatus.SERVICE_UNAVAILABLE, assertThrows(ResponseStatusException.class,
-				() -> disabled.generate(topic, 42L)).getStatusCode());
+		var disabled = new TourismIdeaGenerator(new TourismPlaceRepository(db, json), json, catalog, "disabled", Optional.empty(), destinations, usage);
+		assertEquals(DomainException.Reason.UNAVAILABLE, assertThrows(DomainException.class,
+				() -> disabled.generate(topic, 42L)).reason());
 		verifyNoInteractions(usage);
 		verifiedLandmark();
-		doThrow(new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS)).when(usage).reserve(42L);
-		assertEquals(HttpStatus.TOO_MANY_REQUESTS, assertThrows(ResponseStatusException.class,
-				() -> generator.generate(topic, 42L)).getStatusCode());
+		doThrow(DomainException.limitReached()).when(usage).reserve(42L);
+		assertEquals(DomainException.Reason.LIMIT_REACHED, assertThrows(DomainException.class,
+				() -> generator.generate(topic, 42L)).reason());
 		verifyNoInteractions(model);
 	}
 }

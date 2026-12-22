@@ -2,7 +2,11 @@ package com.trendswhat.hypebe.flow.service;
 
 import java.io.IOException;
 import java.util.List;
+
+import com.trendswhat.hypebe.flow.domain.FlowIdeas;
+import com.trendswhat.hypebe.flow.repository.CityPromotionCatalog;
 import org.junit.jupiter.api.Test;
+
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 

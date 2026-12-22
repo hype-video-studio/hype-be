@@ -8,6 +8,13 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
+import com.trendswhat.hypebe.flow.domain.LocalPlaceNames;
+import com.trendswhat.hypebe.flow.domain.TravelBrief;
+import com.trendswhat.hypebe.flow.domain.TravelDestination;
+import com.trendswhat.hypebe.flow.domain.TravelDestination.Issue;
+import com.trendswhat.hypebe.flow.domain.TravelDestination.Required;
+import com.trendswhat.hypebe.flow.domain.TravelTheme;
+import com.trendswhat.hypebe.flow.repository.CityPromotionCatalog;
 import org.springframework.stereotype.Service;
 
 /** Resolve a place before any project write or generation request. No network lookups. */
@@ -21,20 +28,6 @@ public class TravelDestinations {
 		this.catalog = catalog;
 	}
 
-	record Destination(String name, List<String> stops, List<String> anchors, List<TravelTheme> themes, Map<String, String> categories) {
-		boolean matches(TravelTheme theme, String name) { return theme.matches(name, categories.get(name)); }
-	}
-	public enum Issue { DESTINATION, DINING, CAFE, BUSINESS, NO_MATCH }
-	public static final class Required extends RuntimeException {
-		public final Issue issue;
-		public final String suggestion;
-
-		public Required() { this(Issue.DESTINATION, null); }
-		Required(Issue issue, String suggestion) {
-			this.issue = issue;
-			this.suggestion = suggestion;
-		}
-	}
 	private static final List<String> ARCHIVE_PLACES = List.of("광화문광장 터널분수", "광화문광장 세종대왕동상", "경복궁 근정전");
 
 	public void require(String prompt) {
@@ -72,7 +65,7 @@ public class TravelDestinations {
 			"(?:\\s|\\p{P}|\\d+초|(?:소개|홍보)(?:하는)?|시장|보내는|영상|숏폼|릴스|쇼츠|브이로그|만들어\\s*(?:줘|주세요)|부탁해|추천|"
 			+ "하루|아침|오후|저녁|밤|봄|여름|가을|겨울|감성|풍경|주말|광역시|특별시|특별자치도|시|도|군|구|비\\s*오는\\s*날|의|에서|를|을)");
 
-	Optional<Destination> resolve(String prompt) {
+	Optional<TravelDestination> resolve(String prompt) {
 		if (prompt == null || prompt.isBlank() || prompt.length() > 2000 || !TravelBrief.allowed(prompt)) return Optional.empty();
 		String compact = TravelTheme.compact(prompt);
 		var issue = TravelTheme.unsupported(compact);
@@ -147,7 +140,7 @@ public class TravelDestinations {
 			if (regions.contains(photo.city())) stops.add(photo.label());
 		}
 		categories.keySet().retainAll(stops);
-		return Optional.of(new Destination(region, List.copyOf(stops), anchors, themes, Map.copyOf(categories)));
+		return Optional.of(new TravelDestination(region, List.copyOf(stops), anchors, themes, Map.copyOf(categories)));
 	}
 
 	private List<String> names(CityPromotionCatalog.SearchHint area, Map<String, String> categories) {

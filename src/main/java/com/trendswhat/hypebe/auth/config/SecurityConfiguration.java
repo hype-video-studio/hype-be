@@ -1,7 +1,6 @@
 package com.trendswhat.hypebe.auth.config;
 
-import com.trendswhat.hypebe.auth.repository.Users;
-
+import com.trendswhat.hypebe.auth.service.AuthService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -10,29 +9,15 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
-import org.springframework.security.oauth2.client.oidc.userinfo.OidcUserService;
-import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
-import org.springframework.security.oauth2.core.OAuth2Error;
-import org.springframework.security.core.userdetails.User;
-import org.springframework.security.core.userdetails.UserDetailsService;
-import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.oauth2.client.oidc.userinfo.OidcUserService;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.HttpStatusEntryPoint;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 
 @Configuration(proxyBeanMethods = false)
 class SecurityConfiguration {
-
 	private static final String GUEST_LOGIN = "/api/auth/guest";
-
-	@Bean
-	UserDetailsService guestAccounts(Users users) {
-		return number -> {
-			var guest = users.guest(number).orElseThrow(() -> new UsernameNotFoundException("Unknown guest"));
-			return User.withUsername("guest:" + guest.number()).password(guest.passwordHash()).roles("GUEST").build();
-		};
-	}
 
 	@Bean
 	BCryptPasswordEncoder guestPasswordEncoder() {
@@ -40,7 +25,7 @@ class SecurityConfiguration {
 	}
 
 	@Bean
-	SecurityFilterChain security(HttpSecurity http, Users users,
+	SecurityFilterChain security(HttpSecurity http, AuthService authService,
 			@Value("${app.cors.allowed-origin}") String frontend) throws Exception {
 		var guestLogin = PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, GUEST_LOGIN);
 		var google = new OidcUserService();
@@ -106,10 +91,7 @@ class SecurityConfiguration {
 				.oauth2Login(login -> login
 						.userInfoEndpoint(info -> info.oidcUserService(request -> {
 							var user = google.loadUser(request);
-							if (user.getEmail() == null || !Boolean.TRUE.equals(user.getEmailVerified())) {
-								throw new OAuth2AuthenticationException(new OAuth2Error("unverified_email"));
-							}
-							users.recordLogin(user.getSubject(), user.getEmail());
+							authService.recordGoogleLogin(user);
 							return user;
 						}))
 						.defaultSuccessUrl(frontend + "/", true)

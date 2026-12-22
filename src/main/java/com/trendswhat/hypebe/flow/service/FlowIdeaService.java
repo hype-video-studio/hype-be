@@ -6,11 +6,16 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
+import com.trendswhat.hypebe.common.DomainException;
+import com.trendswhat.hypebe.flow.domain.Flow;
+import com.trendswhat.hypebe.flow.domain.FlowIdeas;
+import com.trendswhat.hypebe.flow.domain.PlanningThread;
+import com.trendswhat.hypebe.flow.domain.TravelDestination;
+import com.trendswhat.hypebe.flow.domain.TravelTheme;
+import com.trendswhat.hypebe.flow.repository.CityPromotionCatalog;
 import com.trendswhat.hypebe.flow.repository.FlowRepository;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class FlowIdeaService {
@@ -48,10 +53,10 @@ public class FlowIdeaService {
 	@Transactional
 	public FlowIdeas getOrGenerate(UUID id, long ownerId) {
 		var flow = flows.lockForGeneration(id, ownerId)
-				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+				.orElseThrow(DomainException::missing);
 		var replacement = upgrade(flow);
 		if (flow.ideas() != null && replacement.isEmpty()) return new FlowIdeas(flow.ideas());
-		if (flows.hasStudio(id)) throw new ResponseStatusException(HttpStatus.CONFLICT);
+		if (flows.hasStudio(id)) throw DomainException.conflict();
 		requireDestination(flow.prompt());
 		var result = replacement.orElseGet(() -> generator.generate(flow.prompt(), ownerId));
 		flows.saveIdeas(id, ownerId, result);
@@ -61,27 +66,27 @@ public class FlowIdeaService {
 	@Transactional
 	public FlowIdeas addRecommendation(UUID id, long owner, int knownCount, String previous) {
 		var flow = flows.lockForGeneration(id, owner)
-				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+				.orElseThrow(DomainException::missing);
 		var saved = flow.ideas();
 		if (saved == null || !flow.prompt().equals(previous) || saved.size() < knownCount || knownCount < 1
-				|| flows.hasStudio(id)) throw new ResponseStatusException(HttpStatus.CONFLICT);
+				|| flows.hasStudio(id)) throw DomainException.conflict();
 		// A retry after a missed response or another tab's addition gets the cards already paid for.
 		if (saved.size() > knownCount) return new FlowIdeas(saved);
-		if (saved.size() >= FlowIdeas.MAX_IDEAS) throw new ResponseStatusException(HttpStatus.CONFLICT);
+		if (saved.size() >= FlowIdeas.MAX_IDEAS) throw DomainException.conflict();
 		requireDestination(flow.prompt());
-		var planner = studioPlanner.orElseThrow(() -> new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE));
+		var planner = studioPlanner.orElseThrow(DomainException::unavailable);
 		var result = planner.plan(flow.prompt(), owner, saved);
 		flows.saveIdeas(id, owner, result);
 		return result;
 	}
 
 	@Transactional
-	public PlanningThread plan(UUID id, long owner, String previous, String message, int count, PlanningThread.Progress progress) {
+	public PlanningThread plan(UUID id, long owner, String previous, String message, int count, PlanningProgress progress) {
 		var start = System.nanoTime();
 		var flow = flows.lockForGeneration(id, owner)
-				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+				.orElseThrow(DomainException::missing);
 		if (studioPlanner.isPresent() || flows.hasStudio(id))
-			throw new ResponseStatusException(HttpStatus.CONFLICT);
+			throw DomainException.conflict();
 		var turns = new ArrayList<PlanningThread.Turn>();
 		boolean general = flow.thread() != null && flow.thread().general();
 		if (flow.thread() != null) turns.addAll(flow.thread().turns());
@@ -92,7 +97,7 @@ public class FlowIdeaService {
 		if (turns.size() == count + 1 && turns.getLast().message().equals(text))
 			return flow.thread() != null ? flow.thread() : new PlanningThread(turns, flow.prompt(), general);
 		if (!flow.prompt().equals(previous) || turns.size() != count || (count > 0 && message.isEmpty()))
-			throw new ResponseStatusException(HttpStatus.CONFLICT);
+			throw DomainException.conflict();
 		usage.reserve(owner);
 		var reply = conversation.respond(List.copyOf(turns), text, progress);
 		var pending = reply.action() == VideoConversation.Action.CHAT ? null :
@@ -107,12 +112,12 @@ public class FlowIdeaService {
 	}
 
 	@Transactional
-	public PlanningThread completePitches(UUID id, long owner, PlanningThread checkpoint, PlanningThread.Progress progress) {
+	public PlanningThread completePitches(UUID id, long owner, PlanningThread checkpoint, PlanningProgress progress) {
 		var start = System.nanoTime();
 		var flow = flows.lockForGeneration(id, owner)
-				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+				.orElseThrow(DomainException::missing);
 		if (!checkpoint.equals(flow.thread()) || flows.hasStudio(id) || checkpoint.pending() == null)
-			throw new ResponseStatusException(HttpStatus.CONFLICT);
+			throw DomainException.conflict();
 		var turns = new ArrayList<>(checkpoint.turns());
 		var last = turns.removeLast();
 		var topic = checkpoint.pending().brief();
@@ -131,17 +136,17 @@ public class FlowIdeaService {
 	private boolean registered(String topic) {
 		try {
 			return destinations.resolve(topic).isPresent();
-		} catch (TravelDestinations.Required unsupported) {
+		} catch (TravelDestination.Required unsupported) {
 			return false;
 		}
 	}
 
-	public FlowRepository.Flow forDisplay(FlowRepository.Flow flow) {
+	public Flow forDisplay(Flow flow) {
 		// The existing idea request persists the replacement while holding the flow's lock.
-		return upgrade(flow).isEmpty() ? flow : new FlowRepository.Flow(flow.prompt(), null);
+		return upgrade(flow).isEmpty() ? flow : new Flow(flow.prompt(), null);
 	}
 
-	private Optional<FlowIdeas> upgrade(FlowRepository.Flow flow) {
+	private Optional<FlowIdeas> upgrade(Flow flow) {
 		// Never rewrite saved work or charge for a refresh of earlier studio cards.
 		if (studioPlanner.isPresent() || flow.thread() != null) return Optional.empty();
 		return flow.ideas() != null && flow.ideas().stream().allMatch(idea -> idea.itinerary().isEmpty())

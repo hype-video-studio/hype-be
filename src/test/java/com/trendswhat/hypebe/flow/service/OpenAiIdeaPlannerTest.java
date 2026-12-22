@@ -6,6 +6,12 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.IntStream;
+
+import com.trendswhat.hypebe.common.DomainException;
+import com.trendswhat.hypebe.flow.domain.Flow;
+import com.trendswhat.hypebe.flow.domain.FlowIdeas;
+import com.trendswhat.hypebe.flow.domain.TravelDestination;
+import com.trendswhat.hypebe.flow.repository.CityPromotionCatalog;
 import com.trendswhat.hypebe.flow.repository.FlowRepository;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -16,8 +22,6 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.openai.OpenAiChatOptions;
-import org.springframework.http.HttpStatus;
-import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.json.JsonMapper;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -46,7 +50,7 @@ class OpenAiIdeaPlannerTest {
 		var generator = new TourismIdeaGenerator(null, json, catalog, Optional.of(planner), destinations, usage, null);
 		service = new FlowIdeaService(flows, generator, catalog, Optional.of(planner), destinations, mock(VideoConversation.class), mock(IdeaUsage.class));
 		when(flows.lockForGeneration(id, owner)).thenAnswer(call ->
-				Optional.of(new FlowRepository.Flow(prompt, saved.get())));
+				Optional.of(new Flow(prompt, saved.get())));
 		doAnswer(call -> {
 			FlowIdeas cards = call.getArgument(2);
 			saved.set(json.readValue(json.writeValueAsString(cards), FlowIdeas.class).ideas());
@@ -80,9 +84,9 @@ class OpenAiIdeaPlannerTest {
 			assertEquals(next, service.getOrGenerate(id, owner));
 		}
 		assertEquals(IntStream.rangeClosed(1,8).mapToObj(i -> pitch(i).title()).toList(), saved.get().stream().map(FlowIdeas.Idea::title).toList());
-		assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
-				() -> service.addRecommendation(id, owner, 8, prompt)).getStatusCode());
-		assertThrows(ResponseStatusException.class, () -> planner.plan(prompt, owner, saved.get()));
+		assertEquals(DomainException.Reason.CONFLICT, assertThrows(DomainException.class,
+				() -> service.addRecommendation(id, owner, 8, prompt)).reason());
+		assertThrows(DomainException.class, () -> planner.plan(prompt, owner, saved.get()));
 		var nine = new java.util.ArrayList<>(saved.get());
 		nine.add(saved.get().getFirst());
 		assertThrows(IllegalArgumentException.class, () -> new FlowIdeas(nine));
@@ -93,7 +97,7 @@ class OpenAiIdeaPlannerTest {
 		for (var plan : request.getAllValues()) {
 			var payload = json.readTree(plan.getUserMessage().getText());
 			assertEquals(1, payload.path("lightSequence").size());
-			assertEquals("밤", payload.path("lightSequence").path(0).asText());
+			assertEquals("밤", payload.path("lightSequence").path(0).asString());
 			var options = assertInstanceOf(OpenAiChatOptions.class, plan.getOptions());
 			assertEquals("gpt-6.1-terra", options.getModel());
 			assertEquals("none", options.getReasoningEffort());
@@ -123,8 +127,8 @@ class OpenAiIdeaPlannerTest {
 				.thenThrow(new IllegalStateException("provider unavailable"));
 		var initial = service.getOrGenerate(id, owner);
 		for (int i=0; i<3; i++) {
-			assertEquals(HttpStatus.BAD_GATEWAY, assertThrows(ResponseStatusException.class,
-					() -> service.addRecommendation(id, owner, 3, prompt)).getStatusCode());
+			assertEquals(DomainException.Reason.PROVIDER_FAILURE, assertThrows(DomainException.class,
+					() -> service.addRecommendation(id, owner, 3, prompt)).reason());
 			assertEquals(initial.ideas(), saved.get());
 		}
 		verify(flows).saveIdeas(eq(id), eq(owner), any());
@@ -134,11 +138,11 @@ class OpenAiIdeaPlannerTest {
 	@Test void staleTopicsOtherOwnersAndCompletedProjectsCannotStartAnotherRequest() {
 		when(model.call(any(Prompt.class))).thenReturn(response(List.of(pitch(1),pitch(2),pitch(3))));
 		var initial = service.getOrGenerate(id, owner);
-		assertThrows(ResponseStatusException.class, () -> service.addRecommendation(id, owner + 1, 3, prompt));
-		assertThrows(ResponseStatusException.class, () -> service.addRecommendation(id, owner, 3, "부산 야경"));
-		assertThrows(ResponseStatusException.class, () -> service.addRecommendation(id, owner, 7, prompt));
+		assertThrows(DomainException.class, () -> service.addRecommendation(id, owner + 1, 3, prompt));
+		assertThrows(DomainException.class, () -> service.addRecommendation(id, owner, 3, "부산 야경"));
+		assertThrows(DomainException.class, () -> service.addRecommendation(id, owner, 7, prompt));
 		when(flows.hasStudio(id)).thenReturn(true);
-		assertThrows(ResponseStatusException.class, () -> service.addRecommendation(id, owner, 3, prompt));
+		assertThrows(DomainException.class, () -> service.addRecommendation(id, owner, 3, prompt));
 		assertEquals(initial.ideas(), saved.get());
 		verify(usage).reserve(owner);
 		verify(model).call(any(Prompt.class));
@@ -147,12 +151,12 @@ class OpenAiIdeaPlannerTest {
 	@Test void disabledConnectionAndNonTravelRequestsNeverFallBackToTemplates() {
 		var offline = new OpenAiIdeaPlanner(new OpenAiTravelChat(ChatClient.builder(model), "disabled", "https://api.openai.com/v1"),
 				destinations, gallery, usage, json);
-		assertEquals(HttpStatus.SERVICE_UNAVAILABLE, assertThrows(ResponseStatusException.class,
-				() -> offline.plan("경주 여행", owner, List.of())).getStatusCode());
-		assertThrows(TravelDestinations.Required.class, () -> planner.plan("비 오는 날 따뜻한 차 한 잔",owner,List.of()));
-		assertThrows(TravelDestinations.Required.class, () -> planner.plan("서울 맛집", owner, List.of()));
-		doThrow(new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS)).when(usage).reserve(owner);
-		assertEquals(HttpStatus.TOO_MANY_REQUESTS, assertThrows(ResponseStatusException.class, () -> service.getOrGenerate(id,owner)).getStatusCode());
+		assertEquals(DomainException.Reason.UNAVAILABLE, assertThrows(DomainException.class,
+				() -> offline.plan("경주 여행", owner, List.of())).reason());
+		assertThrows(TravelDestination.Required.class, () -> planner.plan("비 오는 날 따뜻한 차 한 잔",owner,List.of()));
+		assertThrows(TravelDestination.Required.class, () -> planner.plan("서울 맛집", owner, List.of()));
+		doThrow(DomainException.limitReached()).when(usage).reserve(owner);
+		assertEquals(DomainException.Reason.LIMIT_REACHED, assertThrows(DomainException.class, () -> service.getOrGenerate(id,owner)).reason());
 		verify(model, never()).call(any(Prompt.class));
 		verify(flows, never()).saveIdeas(any(), anyLong(), any());
 	}

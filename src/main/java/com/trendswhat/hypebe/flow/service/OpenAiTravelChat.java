@@ -1,6 +1,7 @@
 package com.trendswhat.hypebe.flow.service;
 
 import java.net.URI;
+
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;

@@ -2,25 +2,20 @@ package com.trendswhat.hypebe.flow.repository;
 
 import java.util.List;
 import java.util.Optional;
-import com.trendswhat.hypebe.flow.service.FlowIdeas;
-import com.trendswhat.hypebe.flow.service.PlanningThread;
-import tools.jackson.databind.json.JsonMapper;
 import java.util.UUID;
 
+import com.trendswhat.hypebe.flow.domain.Flow;
+import com.trendswhat.hypebe.flow.domain.FlowIdeas;
+import com.trendswhat.hypebe.flow.domain.PlanningThread;
+import com.trendswhat.hypebe.flow.domain.RecentFlow;
 import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.jdbc.UncategorizedSQLException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
+import tools.jackson.databind.json.JsonMapper;
 
 @Repository
 public class FlowRepository {
-
-	public record RecentFlow(UUID id, String title, String status, Integer coverCutIndex, java.time.Instant modifiedAt) {
-		public RecentFlow(UUID id, String title, String status, Integer coverCutIndex) {
-			this(id, title, status, coverCutIndex, null);
-		}
-	}
-
 	private final JdbcClient db;
 
 	private final JsonMapper json;
@@ -83,10 +78,6 @@ public class FlowRepository {
 				WHERE id = ? AND user_id = ? AND deleted_at IS NULL AND prompt = ?
 				  AND NOT EXISTS (SELECT 1 FROM flow_studio s WHERE s.flow_id = flow.id)
 				""").params(prompt, id.toString(), owner, previous).update() == 1;
-	}
-
-	public record Flow(String prompt, List<FlowIdeas.Idea> ideas, PlanningThread thread) {
-		public Flow(String prompt, List<FlowIdeas.Idea> ideas) { this(prompt, ideas, null); }
 	}
 
 	public Optional<Flow> findByIdAndOwner(UUID id, long ownerId) {

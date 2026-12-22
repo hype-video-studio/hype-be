@@ -10,13 +10,16 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.IntStream;
 
+import com.trendswhat.hypebe.common.DomainException;
+import com.trendswhat.hypebe.flow.domain.FlowIdeas;
+import com.trendswhat.hypebe.flow.domain.IdeaIdentity;
+import com.trendswhat.hypebe.flow.domain.TravelBrief;
+import com.trendswhat.hypebe.flow.domain.TravelDestination;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.json.JsonMapper;
 
 /** OpenAI writes every new card. The server owns the travel evidence, request size and photo IDs. */
@@ -59,7 +62,7 @@ class OpenAiIdeaPlanner {
 	record Evidence(TravelBrief travel, List<Stop> places, List<Integer> requiredInOrder,
 			List<List<Integer>> requiredGroups, int placesPerFilm) {}
 
-	static Evidence evidence(TravelDestinations.Destination resolved, String prompt) {
+	static Evidence evidence(TravelDestination resolved, String prompt) {
 		var named = resolved.anchors();
 		var themes = resolved.themes();
 		var choices = resolved.stops().stream().filter(place -> {
@@ -67,21 +70,21 @@ class OpenAiIdeaPlanner {
 			if (!themes.isEmpty()) return themes.stream().anyMatch(theme -> resolved.matches(theme, place));
 			return named.isEmpty();
 		}).limit(12).toList();
-		if (choices.isEmpty() || !choices.containsAll(named)) throw new TravelDestinations.Required();
+		if (choices.isEmpty() || !choices.containsAll(named)) throw new TravelDestination.Required();
 		var places = IntStream.range(0, choices.size()).mapToObj(i -> new Stop(i + 1, choices.get(i))).toList();
 		var groups = themes.stream().map(theme -> places.stream()
 				.filter(stop -> resolved.matches(theme, stop.name())).map(Stop::number).toList()).toList();
-		if (groups.stream().anyMatch(List::isEmpty)) throw new TravelDestinations.Required();
+		if (groups.stream().anyMatch(List::isEmpty)) throw new TravelDestination.Required();
 		var brief = TravelBrief.from(resolved, prompt);
 		return new Evidence(new TravelBrief(brief.area(), named, brief.themes(), choices), places,
 				named.stream().map(place -> choices.indexOf(place) + 1).toList(), groups, Math.min(4, choices.size()));
 	}
 
 	FlowIdeas plan(String prompt, long owner, List<FlowIdeas.Idea> existing) {
-		if (existing.size() >= FlowIdeas.MAX_IDEAS) throw new ResponseStatusException(HttpStatus.CONFLICT);
-		var resolved = destinations.resolve(prompt).orElseThrow(TravelDestinations.Required::new);
+		if (existing.size() >= FlowIdeas.MAX_IDEAS) throw DomainException.conflict();
+		var resolved = destinations.resolve(prompt).orElseThrow(TravelDestination.Required::new);
 		var evidence = evidence(resolved, prompt);
-		if (!chat.available()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+		if (!chat.available()) throw DomainException.unavailable();
 		int requested = existing.isEmpty() ? 3 : 1;
 		// The client cannot supply candidate names, other prompts, prior pitches or a custom model.
 		var prior = existing.stream().map(card -> Map.of("title", card.title(), "hook", card.hook())).toList();
@@ -145,7 +148,7 @@ class OpenAiIdeaPlanner {
 			log.warn("Travel recommendation failed during {} ({})", received ? "validation" : "request",
 					failed.getClass().getSimpleName());
 			// The provider may already have accepted the request. No automatic second submission.
-			throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Could not prepare travel ideas");
+			throw new DomainException(DomainException.Reason.PROVIDER_FAILURE, "Could not prepare travel ideas");
 		}
 	}
 

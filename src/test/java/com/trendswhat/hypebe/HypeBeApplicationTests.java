@@ -4,21 +4,25 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-import com.trendswhat.hypebe.auth.repository.Users;
-import com.trendswhat.hypebe.flow.service.TourismIdeaGenerator;
-import com.trendswhat.hypebe.flow.service.FlowIdeas;
-import org.springframework.dao.CannotAcquireLockException;
-import static org.mockito.Mockito.verifyNoInteractions;
+import com.trendswhat.hypebe.auth.domain.GuestAccount;
+import com.trendswhat.hypebe.auth.domain.UserProfile;
+import com.trendswhat.hypebe.auth.repository.UserRepository;
+import com.trendswhat.hypebe.common.DomainException;
+import com.trendswhat.hypebe.flow.domain.Flow;
+import com.trendswhat.hypebe.flow.domain.FlowIdeas;
+import com.trendswhat.hypebe.flow.domain.RecentFlow;
+import com.trendswhat.hypebe.flow.repository.CityPromotionCatalog;
 import com.trendswhat.hypebe.flow.repository.FlowRepository;
-import com.trendswhat.hypebe.flow.service.CityPromotionCatalog;
-import com.trendswhat.hypebe.flow.repository.FlowRepository.RecentFlow;
-
+import com.trendswhat.hypebe.flow.service.TourismIdeaGenerator;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.mock.web.MockHttpSession;
@@ -29,15 +33,17 @@ import org.springframework.security.web.context.HttpSessionSecurityContextReposi
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestController;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.RETURNS_SELF;
-import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.http.HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS;
 import static org.springframework.http.HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN;
@@ -61,12 +67,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 @Import(HypeBeApplicationTests.ApiProbe.class)
 class HypeBeApplicationTests {
-
 	@Autowired
 	private MockMvc mvc;
 
 	@MockitoBean
-	private Users users;
+	private UserRepository users;
 
 	@MockitoBean
 	private FlowRepository flows;
@@ -95,7 +100,7 @@ class HypeBeApplicationTests {
 
 	@Test
 	void returnsProfileForAuthenticatedUser() throws Exception {
-		when(users.profile("owner")).thenReturn(new Users.Profile(42L, "owner@example.com", true));
+		when(users.profile("owner")).thenReturn(new UserProfile(42L, "owner@example.com", true));
 
 		mvc.perform(get("/api/auth/me").session(signedIn("owner")))
 				.andExpect(status().isOk())
@@ -108,8 +113,8 @@ class HypeBeApplicationTests {
 	void guestLoginCreatesAnOwnerSessionAndRejectsWrongCredentials() throws Exception {
 		var number = "1234567";
 		var hash = new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(4).encode(number);
-		when(users.guest(number)).thenReturn(Optional.of(new Users.Guest(number, hash)));
-		when(users.profile("guest:" + number)).thenReturn(new Users.Profile(50L, null, false));
+		when(users.guest(number)).thenReturn(Optional.of(new GuestAccount(number, hash)));
+		when(users.profile("guest:" + number)).thenReturn(new UserProfile(50L, null, false));
 
 		var path = "/api/auth/guest";
 		mvc.perform(post(path).param("username", number).param("password", number))
@@ -165,7 +170,7 @@ class HypeBeApplicationTests {
 	void doesNotSendAnOldUnplannedNonTravelTopicToTheModel() throws Exception {
 		var id = UUID.randomUUID();
 		when(users.idForSubject("owner")).thenReturn(42L);
-		when(flows.lockForGeneration(id, 42L)).thenReturn(Optional.of(new FlowRepository.Flow("집에서 차 한 잔", null)));
+		when(flows.lockForGeneration(id, 42L)).thenReturn(Optional.of(new Flow("집에서 차 한 잔", null)));
 		mvc.perform(post("/api/flows/{id}/ideas", id).session(signedIn("owner")).contentType(MediaType.APPLICATION_JSON))
 				.andExpect(status().isUnprocessableContent())
 				.andExpect(jsonPath("$.code").value("TRAVEL_DESTINATION_REQUIRED"));
@@ -177,7 +182,7 @@ class HypeBeApplicationTests {
 		var id = UUID.randomUUID();
 		when(users.idForSubject("owner")).thenReturn(42L);
 		when(users.idForSubject("other")).thenReturn(43L);
-		when(flows.findByIdAndOwner(id, 42L)).thenReturn(Optional.of(new FlowRepository.Flow("여행 영상", null)));
+		when(flows.findByIdAndOwner(id, 42L)).thenReturn(Optional.of(new Flow("여행 영상", null)));
 
 		mvc.perform(get("/api/flows/{id}", id).session(signedIn("owner")))
 				.andExpect(status().isOk())
@@ -193,16 +198,30 @@ class HypeBeApplicationTests {
 		var cards = java.util.stream.Stream.of("idea-1", "idea-2", "idea-3")
 				.map(ideaId -> new FlowIdeas.Idea(ideaId, null, "제목", "첫 장면", null)).toList();
 		when(users.idForSubject("owner")).thenReturn(42L);
-		when(flows.lockForGeneration(id, 42L)).thenReturn(Optional.of(new FlowRepository.Flow("경주 여행", cards)));
+		when(flows.lockForGeneration(id, 42L)).thenReturn(Optional.of(new Flow("경주 여행", cards)));
+		var stream = requestTurn(id);
+		assertTrue(stream.contains("event:result") && stream.contains("경주 여행"), stream);
+		verifyNoInteractions(generator);
+	}
+
+	@Test
+	void streamsMissingFlowAsFailureWithoutCallingTheModel() throws Exception {
+		var id = UUID.randomUUID();
+		when(users.idForSubject("owner")).thenReturn(42L);
+		when(flows.lockForGeneration(id, 42L)).thenReturn(Optional.empty());
+		var stream = requestTurn(id);
+		assertTrue(stream.contains("event:failure") && stream.lines().anyMatch(line -> line.matches("data: *404")), stream);
+		verifyNoInteractions(generator);
+	}
+
+	private String requestTurn(UUID id) throws Exception {
 		var result = mvc.perform(post("/api/flows/{id}/ideas?stream=true", id).session(signedIn("owner"))
 				.contentType(MediaType.APPLICATION_JSON).accept(MediaType.TEXT_EVENT_STREAM)
 				.content("""
 						{"previous":"경주 여행","message":"","count":0}
 						""")).andReturn();
 		result.getAsyncResult(5000);
-		var stream = result.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
-		assertTrue(stream.contains("event:result") && stream.contains("경주 여행"), stream);
-		verifyNoInteractions(generator);
+		return result.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
 	}
 
 	@Test
@@ -211,7 +230,7 @@ class HypeBeApplicationTests {
 		var cards = java.util.stream.Stream.of("idea-1", "idea-2", "idea-3")
 				.map(ideaId -> new FlowIdeas.Idea(ideaId, null, "제목", "첫 장면", null)).toList();
 		when(users.idForSubject("owner")).thenReturn(42L);
-		when(flows.lockForGeneration(id, 42L)).thenReturn(Optional.of(new FlowRepository.Flow("여행", cards)));
+		when(flows.lockForGeneration(id, 42L)).thenReturn(Optional.of(new Flow("여행", cards)));
 		mvc.perform(post("/api/flows/{id}/ideas", id).session(signedIn("owner"))
 						.contentType(MediaType.APPLICATION_JSON))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.ideas[2].id").value("idea-3"));
@@ -226,7 +245,7 @@ class HypeBeApplicationTests {
 				"idea-" + i, "경주", "경주 산책 " + i, "첫 장면 " + i, null)).toList();
 		when(users.idForSubject("owner")).thenReturn(42L);
 		when(users.idForSubject("other")).thenReturn(43L);
-		when(flows.lockForGeneration(id, 42L)).thenReturn(Optional.of(new FlowRepository.Flow("경주 여행", cards)));
+		when(flows.lockForGeneration(id, 42L)).thenReturn(Optional.of(new Flow("경주 여행", cards)));
 		var current = """
 				{"knownCount":8,"previous":"경주 여행"}
 				""";
@@ -432,6 +451,16 @@ class HypeBeApplicationTests {
 				.andExpect(status().isBadRequest());
 	}
 
+	@ParameterizedTest
+	@CsvSource({"MISSING,404", "CONFLICT,409", "INVALID_SELECTION,400", "INVALID_ROUTE,422",
+			"UNSUPPORTED_MEDIA,415", "MEDIA_TOO_LARGE,413", "INVALID_INPUT,400", "PROCESSING_FAILED,422",
+			"PROVIDER_FAILURE,502", "UNAVAILABLE,503", "LIMIT_REACHED,429", "INSUFFICIENT_RESOURCES,507",
+			"REQUIREMENTS_CHANGED,412"})
+	void domainRejectionsKeepTheApiStatus(DomainException.Reason reason, int expected) throws Exception {
+		mvc.perform(get("/api/probe/{reason}", reason).session(signedIn("owner")))
+				.andExpect(status().is(expected));
+	}
+
 	private MockHttpSession signedIn(String subject) {
 		var user = mock(OidcUser.class);
 		when(user.getName()).thenReturn(subject);
@@ -444,6 +473,10 @@ class HypeBeApplicationTests {
 
 	@RestController
 	static class ApiProbe {
+		@GetMapping("/api/probe/{reason}")
+		void reject(@PathVariable DomainException.Reason reason) {
+			throw new DomainException(reason);
+		}
 
 		@GetMapping("/api/probe")
 		String probe() {

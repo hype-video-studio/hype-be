@@ -6,6 +6,24 @@ Reference uploads accept JPEG and PNG files up to 12 MB. The editor serves them 
 
 Production serves those links from `https://api.hype.trendswhat.com`. A local Agnes instance needs a public HTTPS address for its own backend, configured through `studio.references.public-origin`. Without one, the editor can still prepare and preview the images. Providers that upload media directly can render them without a public address.
 
+## Source layout
+
+The [application packages](src/main/java/com/trendswhat/hypebe) group code by domain. Tests mirror those packages under `src/test/java`.
+
+| Package | Responsibility |
+| --- | --- |
+| `auth` | Guest and OIDC accounts, profile access and security configuration |
+| `flow` | Planning conversations, travel ideas, destinations and recent work |
+| `project` | Local imports, project copies and trash |
+| `studio` | Scripts, photos, soundtracks, video versions and media processing |
+| `editor` | Imported tracks, timeline edits, previews and exports |
+| `generation` | Device models, camera effects, Wan and external video jobs |
+| `production` | Conversational production, approvals and background stages |
+
+Each domain has five packages. A `controller` reads the HTTP request and calls a `service` to coordinate the operation. A `repository` handles persistence. The `domain` package holds models and business rules, and `dto` defines the data exchanged with clients.
+
+Shared HTTP responses and error mapping live in `common/web`. [ArchitectureTest](src/test/java/com/trendswhat/hypebe/ArchitectureTest.java) checks layer dependencies and JDBC access as part of `./gradlew test`.
+
 ## Studio code map
 
 - The script, photo, soundtrack and video controllers handle requests under `/api/flows/{id}/studio`. `StudioQueries` resolves versions and builds the view and generation quote. `Studio.Job` decides whether an edit requires photo work.

@@ -2,8 +2,14 @@ package com.trendswhat.hypebe.flow.service;
 
 import java.io.IOException;
 import java.util.List;
+
+import com.trendswhat.hypebe.flow.domain.FlowIdeas;
+import com.trendswhat.hypebe.flow.domain.LocalPlaceNames;
+import com.trendswhat.hypebe.flow.domain.TravelDestination;
+import com.trendswhat.hypebe.flow.repository.CityPromotionCatalog;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.ObjectMapper;
+
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -14,7 +20,7 @@ class TravelEvidenceTest {
 	private OpenAiIdeaPlanner.Evidence evidence(String text) { return evidence(destinations, text); }
 
 	private static OpenAiIdeaPlanner.Evidence evidence(TravelDestinations resolver, String text) {
-		return OpenAiIdeaPlanner.evidence(resolver.resolve(text).orElseThrow(TravelDestinations.Required::new), text);
+		return OpenAiIdeaPlanner.evidence(resolver.resolve(text).orElseThrow(TravelDestination.Required::new), text);
 	}
 
 	private List<String> names(String text) { return evidence(text).travel().candidates(); }
@@ -29,7 +35,7 @@ class TravelEvidenceTest {
 		for (var prompt : List.of("서울 맛집", "경복궁 주변 맛집", "부산맛집 추천", "서울 여행 브런치 맛 집", "해운대 횟집 투어",
 				"전주 한옥마을 식당 순위", "경주 여행 카페 추천", "부산 여행 숙소 예약", "제주 호텔 비교", "서울 쇼핑몰 투어",
 				"서울 바다", "전주 기차여행", "서울 폭포와 박물관", "경주 월정교에서 시작하는 바다와 카페거리 여행")) {
-			assertThrows(TravelDestinations.Required.class, () -> evidence(prompt), prompt);
+			assertThrows(TravelDestination.Required.class, () -> evidence(prompt), prompt);
 		}
 	}
 
@@ -43,12 +49,12 @@ class TravelEvidenceTest {
 		candidates.addAll(food);
 		when(catalog.localCandidates(seoul)).thenReturn(directory(candidates));
 		var destinations = new TravelDestinations(places, catalog);
-		var rejected = assertThrows(TravelDestinations.Required.class, () -> destinations.require("서울 맛집"));
-		assertEquals(TravelDestinations.Issue.DINING, rejected.issue);
+		var rejected = assertThrows(TravelDestination.Required.class, () -> destinations.require("서울 맛집"));
+		assertEquals(TravelDestination.Issue.DINING, rejected.issue);
 		assertEquals("서울 먹거리 골목", rejected.suggestion);
-		assertEquals("서울 카페거리", assertThrows(TravelDestinations.Required.class, () -> destinations.require("서울 카페 추천")).suggestion);
+		assertEquals("서울 카페거리", assertThrows(TravelDestination.Required.class, () -> destinations.require("서울 카페 추천")).suggestion);
 		assertDoesNotThrow(() -> destinations.require(rejected.suggestion));
-		assertThrows(TravelDestinations.Required.class, () -> destinations.brief("서울 맛집"));
+		assertThrows(TravelDestination.Required.class, () -> destinations.brief("서울 맛집"));
 		var candidatesForFood = evidence(destinations, "서울 먹거리 골목");
 		assertTrue(food.containsAll(candidatesForFood.travel().candidates()));
 		assertEquals(4, candidatesForFood.placesPerFilm());
@@ -78,7 +84,7 @@ class TravelEvidenceTest {
 				new CityPromotionCatalog.Candidate("화랑대 철도공원", "VE030100"),
 				new CityPromotionCatalog.Candidate("홍제천인공폭포", "NA050100")));
 		var local = new TravelDestinations(places, catalog);
-		assertThrows(TravelDestinations.Required.class, () -> evidence(local, "서울 해변"));
+		assertThrows(TravelDestination.Required.class, () -> evidence(local, "서울 해변"));
 		assertEquals(List.of("화랑대 철도공원"), evidence(local, "서울 기차여행").travel().candidates());
 		assertEquals(List.of("홍제천인공폭포"), evidence(local, "서울 폭포").travel().candidates());
 	}
@@ -89,7 +95,7 @@ class TravelEvidenceTest {
 				"자동차 경주 홍보 영상", "서울 주식시장 분석", "부산 부동산 시장 전망", "제주 감귤로 만드는 차",
 				"전주곡 연주", "서울우유 만들기", "부산물 처리", "모르는 경우도 있어", "안목을 높이는 방법",
 				"아무 여행 영상", "여행지 추천", "가족과 산책", "주말 여행", "가".repeat(2000))) {
-			assertThrows(TravelDestinations.Required.class, () -> evidence(topic), topic);
+			assertThrows(TravelDestination.Required.class, () -> evidence(topic), topic);
 		}
 	}
 
