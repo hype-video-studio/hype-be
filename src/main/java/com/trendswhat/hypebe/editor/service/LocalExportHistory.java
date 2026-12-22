@@ -74,8 +74,7 @@ public class LocalExportHistory {
 		var original = StudioTimeline.original(source.sourceCuts());
 		var current = timelines.arrangement(copy, key, original);
 		var timeline = snapshot.timeline();
-		timelines.save(copy, owner, key, original, new StudioTimeline.Arrangement(current.revision(), timeline.clips(),
-				timeline.markers(), timeline.captions(), timeline.visuals(), timeline.captionsEnabled()))
+		timelines.save(copy, owner, key, original, timeline.withRevision(current.revision()))
 				.orElseThrow(DomainException::conflict);
 		audio.save(copy, owner, new StudioAudio.Arrangement(audio.arrangement(copy).revision(),
 				snapshot.audio().keepOriginal(), snapshot.audio().clips())).orElseThrow(DomainException::conflict);

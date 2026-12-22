@@ -70,6 +70,11 @@ class StudioTimelineController {
 		return StudioResources.file(timeline.photo(id, cut, version, auth.userId(user)), MediaType.IMAGE_JPEG);
 	}
 
+	@GetMapping("/filmstrip")
+	ResponseEntity<Resource> filmstrip(@PathVariable UUID id, @RequestParam(required = false) UUID version, Principal user) {
+		return StudioResources.file(timeline.frame(id, null, version, auth.userId(user)), MediaType.IMAGE_JPEG);
+	}
+
 	@GetMapping("/frames/{frame}")
 	ResponseEntity<Resource> frame(@PathVariable UUID id, @PathVariable int frame, @RequestParam(required = false) UUID version,
 			Principal user) {

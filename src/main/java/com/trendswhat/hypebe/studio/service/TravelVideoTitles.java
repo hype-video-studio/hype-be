@@ -64,7 +64,7 @@ public final class TravelVideoTitles {
 
 	public record Layout(String filters, String metadata) {}
 
-	static Layout prepare(Path work, Font font, Studio.Script script, Function<Studio.Photo, Path> picture) throws IOException {
+	public static Layout prepare(Path work, Font font, Studio.Script script, Function<Studio.Photo, Path> picture) throws IOException {
 		var spans = IntStream.range(0, script.cuts().size()).mapToObj(index -> {
 			var cut = script.cuts().get(index);
 			return new StudioTimeline.SourceSpan(index, cut.startSecond() * StudioTimeline.FRAMES_PER_SECOND,
@@ -73,7 +73,7 @@ public final class TravelVideoTitles {
 		return prepare(work, font, script, spans, picture);
 	}
 
-	static Layout prepare(Path work, Font font, Studio.Script script, List<StudioTimeline.SourceSpan> spans,
+	public static Layout prepare(Path work, Font font, Studio.Script script, List<StudioTimeline.SourceSpan> spans,
 			Function<Studio.Photo, Path> picture) throws IOException {
 		return prepare(work, font, script, spans, picture, EditorResolution.HD);
 	}
@@ -88,14 +88,44 @@ public final class TravelVideoTitles {
 	}
 
 	public static String subtitles(Path work, Font font, List<StudioTimeline.Caption> cues, EditorResolution resolution) throws IOException {
+		return subtitles(work, font, cues, resolution, StudioTimeline.Canvas.PORTRAIT);
+	}
+
+	public static String subtitles(Path work, Font font, List<StudioTimeline.Caption> cues, EditorResolution resolution,
+			StudioTimeline.Canvas canvas) throws IOException {
 		var layout = new TravelVideoTitles(work, font, resolution);
+		var fonts = new java.util.EnumMap<StudioTimeline.Typeface, Font>(StudioTimeline.Typeface.class);
+		fonts.put(StudioTimeline.Typeface.SERIF, font);
 		for (var cue : cues) {
-			var text = cue.text().lines().flatMap(line -> layout.lines(line, 30).stream())
+			var style = cue.style();
+			var face = style == null || style.font() == null ? StudioTimeline.Typeface.SERIF : style.font();
+			if (!fonts.containsKey(face)) {
+				try {
+					String family = face == StudioTimeline.Typeface.BOLD ? "Noto Sans CJK KR:style=Bold" : "Noto Sans CJK KR";
+					fonts.put(face, MediaProcess.prepareFont(work, family, captionFont(face)));
+				} catch (InterruptedException stopped) {
+					Thread.currentThread().interrupt();
+					throw new IOException("Font selection interrupted", stopped);
+				}
+			}
+			var metrics = new TravelVideoTitles(work, fonts.get(face), resolution);
+			int size = style == null || style.size() == null ? 30 : style.size();
+			var text = cue.text().lines().flatMap(line -> metrics.lines(line, size).stream())
 					.collect(java.util.stream.Collectors.joining("\n"));
-			layout.appendText(text, 30, CENTER, "min(h*0.79-th/2,h-th-" + resolution.pixels(174) + ")",
-					frames(cue.startFrame(), cue.endFrame()), TextStyle.CAPTION);
+			String y = style != null && style.position() == StudioTimeline.Position.TOP ? "h*0.12"
+					: style != null && style.position() == StudioTimeline.Position.CENTER ? "(h-th)/2"
+					: "min(h*0.79-th/2,h-th-" + resolution.pixels(canvas == StudioTimeline.Canvas.PORTRAIT ? 174 : 98) + ")";
+			layout.appendText(text, size, CENTER, y, frames(cue.startFrame(), cue.endFrame()), TextStyle.CAPTION, style);
 		}
 		return layout.filters.substring(1);
+	}
+
+	private static String captionFont(StudioTimeline.Typeface face) {
+		return switch (face) {
+			case SERIF -> FONT_FILE;
+			case SANS -> "subtitle-sans.ttc";
+			case BOLD -> "subtitle-bold.ttc";
+		};
 	}
 
 	private Layout layout(Studio.Script script, List<StudioTimeline.SourceSpan> spans,
@@ -120,7 +150,9 @@ public final class TravelVideoTitles {
 					+ (photo.licenseUrl() == null ? "" : " " + photo.licenseUrl()));
 		}
 
-		var ending = "gte(t," + (Studio.TOTAL_SECONDS - ENDING_SECONDS) + ")";
+		int lastFrame = spans.stream().mapToInt(StudioTimeline.SourceSpan::endFrame).max().orElse(StudioTimeline.TOTAL_FRAMES);
+		var ending = "gte(t," + java.math.BigDecimal.valueOf(Math.max(0,
+				(double) lastFrame / StudioTimeline.FRAMES_PER_SECOND - ENDING_SECONDS)).stripTrailingZeros().toPlainString() + ")";
 		var titleTiming = "lt(n," + OPENING_END_FRAME + ")+" + ending;
 		var destination = script.destination();
 		var titleText = normalized(destination == null ? script.title() : destination.name());
@@ -149,12 +181,28 @@ public final class TravelVideoTitles {
 	}
 
 	private void appendText(String text, int size, String x, String y, String timing, TextStyle style) throws IOException {
+		appendText(text, size, x, y, timing, style, null);
+	}
+
+	private void appendText(String text, int size, String x, String y, String timing, TextStyle style, StudioTimeline.CaptionStyle custom)
+			throws IOException {
 		var file = (style == TextStyle.CAPTION ? "subtitle-" : "title-") + nextFile++ + ".txt";
 		Files.writeString(work.resolve(file), text);
-		filters.append(",drawtext=fontfile=").append(FONT_FILE).append(":textfile=").append(file)
+		String font = "fontfile=" + FONT_FILE;
+		String appearance = style.filter(resolution);
+		if (custom != null) {
+			if (custom.font() != null) font = "fontfile=" + captionFont(custom.font());
+			if (custom.color() != null) {
+				if (!custom.color().matches("#[0-9A-Fa-f]{6}")) throw new IllegalArgumentException("Invalid subtitle color");
+				appearance = appearance.replace("fontcolor=white", "fontcolor=0x" + custom.color().substring(1));
+			}
+			if (Boolean.FALSE.equals(custom.box())) appearance = appearance.substring(0, appearance.indexOf(":box="))
+					+ ":borderw=" + resolution.pixels(2) + ":bordercolor=black@0.85";
+		}
+		filters.append(",drawtext=").append(font).append(":textfile=").append(file)
 				.append(":expansion=none:fontsize=").append(resolution.pixels(size))
 				.append(":x='").append(x).append("':y='").append(y).append('\'')
-				.append(style.filter(resolution)).append(":enable='").append(timing).append('\'');
+				.append(appearance).append(":enable='").append(timing).append('\'');
 	}
 
 	private static String frames(int start, int end) {

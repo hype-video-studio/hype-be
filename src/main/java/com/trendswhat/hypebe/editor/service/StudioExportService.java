@@ -62,7 +62,7 @@ public class StudioExportService {
 			boolean combine = burn && !cues.isEmpty() && (resolution == EditorResolution.FHD || StudioTimeline.needsRender(timeline));
 			var sequence = EditorPictureRenderer.render(files, id, source, timeline, visuals.check(id, timeline),
 					combine ? cues : List.of(), resolution);
-			var mixed = EditorExport.mix(files, id, sequence, edit, resolution);
+			var mixed = EditorExport.mix(files, id, sequence, edit, resolution, timeline.frames(), timeline.aspect());
 			var output = cues.isEmpty() ? mixed : EditorExport.bindCaptions(files, id, mixed, cues, burn && !combine);
 			var version = history.isEmpty() ? null : history.get().remember(id, owner, source, timeline, edit,
 					output, !cues.isEmpty(), burn, resolution);
@@ -79,7 +79,7 @@ public class StudioExportService {
 		var cuts = source.sourceCuts();
 		var timeline = timelines.arrangement(id, source.timelineKey(), StudioTimeline.original(cuts));
 		if (timeline.revision() != revision) throw DomainException.conflict();
-		if (!StudioTimeline.validClips(timeline.clips(), cuts.size())) {
+		if (!StudioTimeline.validClips(timeline.clips(), cuts.size(), timeline.durationFrames())) {
 			throw DomainException.processingFailed();
 		}
 		return timeline;

@@ -54,7 +54,7 @@ public final class StudioVisual {
 	}
 	public record Asset(UUID id, String name, Kind kind, int durationFrames) {}
 	public record Placement(@NotNull UUID id, @NotNull UUID assetId, @NotNull Layer layer,
-			@Min(0) @Max(TOTAL_FRAMES - 1) int startFrame,
+			@Min(0) @Max(StudioTimeline.MAX_EDIT_FRAMES - 1) int startFrame,
 			@Min(0) @Max(TOTAL_FRAMES - 1) int sourceInFrame,
 			@Min(1) @Max(TOTAL_FRAMES) int durationFrames,
 			@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) Corner corner,
@@ -76,6 +76,10 @@ public final class StudioVisual {
 	}
 
 	public static List<Placement> normalize(List<Placement> placements) {
+		return normalize(placements, TOTAL_FRAMES);
+	}
+
+	public static List<Placement> normalize(List<Placement> placements, int frames) {
 		if (placements == null) return List.of();
 		if (placements.size() > MAX_PLACEMENTS) throw new IllegalArgumentException("Too many visual items");
 		var sorted = placements.stream().sorted(Comparator.comparing(Placement::layer)
@@ -85,7 +89,7 @@ public final class StudioVisual {
 		for (var item : sorted) {
 			if (!ids.add(item.id()) || item.sourceInFrame() < 0 || item.durationFrames() < 1
 					|| item.startFrame() < ends.getOrDefault(item.layer(), 0)
-					|| item.endFrame() > TOTAL_FRAMES) throw new IllegalArgumentException("Invalid visual placement");
+					|| item.endFrame() > frames) throw new IllegalArgumentException("Invalid visual placement");
 			ends.put(item.layer(), item.endFrame());
 		}
 		return sorted;

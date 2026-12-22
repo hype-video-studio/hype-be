@@ -13,6 +13,7 @@ import com.trendswhat.hypebe.editor.domain.EditorResolution;
 import com.trendswhat.hypebe.editor.domain.StudioAudio;
 import com.trendswhat.hypebe.editor.domain.StudioTimeline;
 import com.trendswhat.hypebe.studio.domain.Studio;
+import com.trendswhat.hypebe.studio.service.MediaProcess;
 import com.trendswhat.hypebe.studio.service.StudioFiles;
 import com.trendswhat.hypebe.studio.service.TravelVideoTitles;
 
@@ -27,10 +28,10 @@ import static com.trendswhat.hypebe.studio.service.StudioFiles.fingerprint;
 final class EditorExport {
 	private EditorExport() {}
 
-	static String bindCaptions(StudioFiles files, UUID flow, String mixId, List<StudioTimeline.Caption> cues, boolean burn)
+	public static String bindCaptions(StudioFiles files, UUID flow, String mixId, List<StudioTimeline.Caption> cues, boolean burn)
 			throws IOException, InterruptedException {
 		var captions = StudioTimeline.captions(cues);
-		var format = burn ? "export-subtitles-v1" : "export-sidecar-v1";
+		var format = burn ? "export-subtitles-v3" + cues : "export-sidecar-v1";
 		var id = Studio.digest((format + "\n" + mixId + "\n" + captions).getBytes(StandardCharsets.UTF_8));
 		var caption = files.editorCaptionFile(flow, id);
 		var video = files.editorExport(flow, id);
@@ -78,8 +79,13 @@ final class EditorExport {
 		}
 	}
 
-	static String mix(StudioFiles files, UUID flow, Path picture, StudioAudio.Arrangement edit, EditorResolution resolution)
+	public static String mix(StudioFiles files, UUID flow, Path picture, StudioAudio.Arrangement edit, EditorResolution resolution)
 			throws IOException, InterruptedException {
+		return mix(files, flow, picture, edit, resolution, StudioTimeline.TOTAL_FRAMES, StudioTimeline.Canvas.PORTRAIT);
+	}
+
+	public static String mix(StudioFiles files, UUID flow, Path picture, StudioAudio.Arrangement edit, EditorResolution resolution,
+			int frames, StudioTimeline.Canvas canvas) throws IOException, InterruptedException {
 		var id = Studio.digest((fingerprint(picture) + "\n" + edit).getBytes(StandardCharsets.UTF_8));
 		var output = files.editorExport(flow, id);
 		if (Files.isRegularFile(output)) return id;
@@ -125,13 +131,13 @@ final class EditorExport {
 			var complete = streams.isEmpty() ? "anullsrc=r=48000:cl=stereo" : String.join("", streams)
 					+ "amix=inputs=" + streams.size() + ":normalize=0:duration=longest";
 			filters.add(complete + ",alimiter=limit=0.98:level=false:latency=true,apad,atrim=end_sample="
-					+ StudioTimeline.TOTAL_FRAMES * StudioAudio.SAMPLES_PER_FRAME + "[mix]");
+					+ frames * StudioAudio.SAMPLES_PER_FRAME + "[mix]");
 			ffmpeg.addAll(List.of("-filter_complex_threads", "1", "-filter_complex", String.join(";", filters),
 					"-map", "0:v:0", "-map", "[mix]", "-map_metadata", "0", "-c:v", "copy", "-threads:a", "1",
 					"-c:a", "aac", "-movflags", "+faststart", "mixed.mp4"));
 			run(work, ffmpeg, 60);
 			var staged = work.resolve("mixed.mp4");
-			validateOutput(work, staged, true, resolution);
+			validateOutput(work, staged, true, resolution, frames, canvas);
 			Files.move(staged, output, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
 			return id;
 		} finally {

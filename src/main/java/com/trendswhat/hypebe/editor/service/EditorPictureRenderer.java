@@ -14,6 +14,7 @@ import com.trendswhat.hypebe.editor.domain.EditorResolution;
 import com.trendswhat.hypebe.editor.domain.StudioTimeline;
 import com.trendswhat.hypebe.editor.domain.StudioVisual;
 import com.trendswhat.hypebe.studio.domain.Studio;
+import com.trendswhat.hypebe.studio.service.MediaProcess;
 import com.trendswhat.hypebe.studio.service.StudioAssembler;
 import com.trendswhat.hypebe.studio.service.StudioFiles;
 import com.trendswhat.hypebe.studio.service.StudioLocationSound;
@@ -44,33 +45,41 @@ public final class EditorPictureRenderer {
 		var ranges = StudioTimeline.needsRender(edit.clips()) ? StudioPictureGraph.ranges(edit.clips()) : List.<StudioPictureGraph.Range>of();
 		boolean reorderSound = version.script().hasSourceSound() && !StudioTimeline.isSourceOrder(edit.clips());
 		var spans = clean == null ? List.<StudioTimeline.SourceSpan>of()
-				: StudioTimeline.sourceSpans(edit.clips(), version.sourceCuts());
-		var format = hd ? "composite-v2" : full ? "master-fhd-v1" : "composite-fhd-v1";
+				: StudioTimeline.sourceSpans(edit.clips(), version.scriptCuts());
+		var format = hd ? "composite-v3" : full ? "master-fhd-v2" : "composite-fhd-v2";
 		var id = Studio.digest((format + "\n" + fingerprint(source) + "\n" + ranges + "\n" + reorderSound
 				+ "\n" + edit.visuals() + "\n" + (clean == null ? "" : version.script()) + "\n" + spans
-				+ "\n" + StudioTimeline.captions(burn)).getBytes(StandardCharsets.UTF_8));
+				+ "\n" + edit.aspect() + "\n" + burn).getBytes(StandardCharsets.UTF_8));
 		var output = files.editorPicture(flow, id);
 		if (Files.isRegularFile(output)) return output;
-		if (ranges.size() > StudioPictureGraph.MAX_INPUT_RANGES) {
-			// Batching bounds memory on a heavily split timeline.
-			source = renderManyRanges(files, flow, source, edit.clips(), ranges, reorderSound, input);
-			if (input == resolution && clean == null && edit.visuals().isEmpty() && burn.isEmpty()) return source;
-			ranges = List.of();
-			reorderSound = false;
-		}
 		var work = Files.createTempDirectory(output.getParent(), "visual-composite-");
 		try {
+			source = EditorWorker.redact(work, source, edit.clips());
+			if (edit.durationFrames() != null && !StudioTimeline.isSourceOrder(edit.clips())) {
+				run(work, List.of("ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
+						"stream=index", "-of", "csv=p=0", source.toString()), 10);
+				reorderSound = !Files.readString(work.resolve("process.out")).isBlank();
+			}
+			if (ranges.size() > StudioPictureGraph.MAX_INPUT_RANGES) {
+				// Batching bounds memory on a heavily split timeline.
+				source = renderManyRanges(files, flow, source, edit.clips(), ranges, reorderSound, input);
+				if (input == resolution && clean == null && edit.visuals().isEmpty() && burn.isEmpty()
+						&& edit.canvas() == null) return source;
+				ranges = List.of();
+				reorderSound = false;
+			}
 			var font = clean != null || !burn.isEmpty() ? prepareTitleFont(work) : null;
 			var titles = clean == null ? null
 					: TravelVideoTitles.prepare(work, font, version.script(), spans, photo -> files.photo(flow, photo), resolution);
 			var text = titles == null ? "" : titles.filters().substring(1);
-			if (!burn.isEmpty()) text += (text.isEmpty() ? "" : ",") + TravelVideoTitles.subtitles(work, font, burn, resolution);
+			if (!burn.isEmpty()) text += (text.isEmpty() ? "" : ",") + TravelVideoTitles.subtitles(work, font, burn, resolution, edit.aspect());
 			var args = StudioPictureGraph.command(source, ranges, reorderSound ? edit.clips() : List.of(),
-					edit.visuals(), assets, asset -> files.editorVisual(flow, asset), text, titles == null ? null : titles.metadata(), resolution, input);
+					edit.visuals(), assets, asset -> files.editorVisual(flow, asset), text,
+					titles == null ? null : titles.metadata(), resolution, input, edit.aspect());
 			run(work, args, hd ? 115 : 170);
 			var staged = work.resolve("composite.mp4");
-			validatePicture(work, staged, resolution);
-			validateEditorClock(work, staged);
+			validatePicture(work, staged, resolution, edit.frames(), edit.aspect());
+			validateEditorClock(work, staged, edit.frames());
 			Files.move(staged, output, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
 			return output;
 		} finally {
@@ -121,8 +130,9 @@ public final class EditorPictureRenderer {
 			}
 			join.addAll(List.of("-map_metadata", "1", "-video_track_timescale", "12288", "-movflags", "+faststart", staged.toString()));
 			run(work, join, 30);
-			validatePicture(work, staged, input);
-			validateEditorClock(work, staged);
+			int frames = StudioPictureGraph.duration(ranges);
+			validatePicture(work, staged, input, frames, StudioTimeline.Canvas.PORTRAIT);
+			validateEditorClock(work, staged, frames);
 			Files.move(staged, output, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
 			return output;
 		} finally {

@@ -14,7 +14,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
 import static com.trendswhat.hypebe.editor.domain.StudioTimeline.FRAMES_PER_SECOND;
-import static com.trendswhat.hypebe.editor.domain.StudioTimeline.TOTAL_FRAMES;
+import static com.trendswhat.hypebe.editor.domain.StudioTimeline.MAX_EDIT_FRAMES;
 
 public final class StudioAudio {
 	private StudioAudio() {}
@@ -29,11 +29,11 @@ public final class StudioAudio {
 
 	public record Media(UUID id, String name, int durationFrames) {}
 
-	public record Clip(@NotNull UUID id, @NotNull UUID mediaId, @Min(0) @Max(TOTAL_FRAMES - 1) int startFrame,
+	public record Clip(@NotNull UUID id, @NotNull UUID mediaId, @Min(0) @Max(MAX_EDIT_FRAMES - 1) int startFrame,
 			@Min(0) @Max(MAX_DURATION_SECONDS * FRAMES_PER_SECOND - 1) int sourceInFrame,
-			@Min(1) @Max(TOTAL_FRAMES) int durationFrames, @Min(0) @Max(100) int volume, boolean muted,
-			@Min(0) @Max(TRACKS - 1) Integer track, @Min(0) @Max(TOTAL_FRAMES) Integer fadeInFrames,
-			@Min(0) @Max(TOTAL_FRAMES) Integer fadeOutFrames) {
+			@Min(1) @Max(MAX_EDIT_FRAMES) int durationFrames, @Min(0) @Max(100) int volume, boolean muted,
+			@Min(0) @Max(TRACKS - 1) Integer track, @Min(0) @Max(MAX_EDIT_FRAMES) Integer fadeInFrames,
+			@Min(0) @Max(MAX_EDIT_FRAMES) Integer fadeOutFrames) {
 		public int endFrame() { return startFrame + durationFrames; }
 		public int trackIndex() { return track == null ? 0 : track; }
 		public int fadeIn() { return fadeInFrames == null ? 0 : fadeInFrames; }
@@ -55,7 +55,7 @@ public final class StudioAudio {
 			var track = clip.trackIndex();
 			if (source == null || !ids.add(clip.id()) || track < 0 || track >= previousEnd.length
 					|| clip.startFrame() < previousEnd[track] || clip.fadeIn() + clip.fadeOut() > clip.durationFrames()
-					|| clip.endFrame() > TOTAL_FRAMES || clip.sourceInFrame() + clip.durationFrames() > source.durationFrames()) {
+					|| clip.endFrame() > MAX_EDIT_FRAMES || clip.sourceInFrame() + clip.durationFrames() > source.durationFrames()) {
 				throw new IllegalArgumentException("Invalid audio placement");
 			}
 			previousEnd[track] = clip.endFrame();

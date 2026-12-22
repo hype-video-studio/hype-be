@@ -112,17 +112,18 @@ public class StudioTimelineService {
 		return files.photo(id, photo);
 	}
 
-	public Path frame(UUID id, int frame, UUID version, long owner) {
-		if (frame < 0 || frame >= StudioTimeline.TOTAL_FRAMES) throw DomainException.missing();
+	public Path frame(UUID id, Integer frame, UUID version, long owner) {
+		if (frame != null && (frame < 0 || frame >= StudioTimeline.TOTAL_FRAMES)) throw DomainException.missing();
 		var source = sourceForEditor(id, version, owner);
 		var picture = files.video(id, source.mediaId());
 		try {
-			var still = EditorFrames.framePath(picture, frame);
+			var still = frame == null ? EditorFrames.filmstripPath(picture) : EditorFrames.framePath(picture, frame);
 			if (!Files.isRegularFile(still)) {
 				// A previous editor tab can still be finishing a thumbnail when the next one opens.
 				if (!stills.tryAcquire(1200, TimeUnit.MILLISECONDS)) throw DomainException.limitReached();
 				try {
-					EditorFrames.extract(picture, frame, still);
+					if (frame == null) EditorFrames.filmstrip(picture, still);
+					else EditorFrames.extract(picture, frame, still);
 				} finally {
 					stills.release();
 				}

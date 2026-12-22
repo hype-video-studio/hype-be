@@ -15,6 +15,7 @@ import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.trendswhat.hypebe.common.DomainException;
+import com.trendswhat.hypebe.editor.domain.ProductionScenes;
 import com.trendswhat.hypebe.editor.domain.StudioTimeline;
 import com.trendswhat.hypebe.editor.domain.StudioVisual;
 import com.trendswhat.hypebe.flow.domain.FlowIdeas;
@@ -264,6 +265,11 @@ public final class Studio {
 		public String timelineKey() { return legacy ? "legacy" : id.toString(); }
 
 		public List<StudioTimeline.SourceCut> sourceCuts() {
+			var shots = ProductionScenes.read(script);
+			return shots.isEmpty() ? scriptCuts() : shots;
+		}
+
+		public List<StudioTimeline.SourceCut> scriptCuts() {
 			boolean captions = !Boolean.FALSE.equals(script.titleCaptions());
 			return script.cuts().stream().map(cut -> {
 				boolean useLyric = audioUpload == null && cut.lyric() != null && !cut.lyric().isBlank();
