@@ -283,13 +283,15 @@ class HypeBeApplicationTests {
 		when(users.idForSubject("owner")).thenReturn(42L);
 		when(users.idForSubject("other")).thenReturn(43L);
 		when(flows.findRecentByOwner(42L, 13, 0L))
-				.thenReturn(List.of(new RecentFlow(id, "월정교", "REVIEW", 1)));
+				.thenReturn(List.of(new RecentFlow(id, "월정교", "COMPLETE", 1)));
+		when(flows.hasPendingVideo(42L)).thenReturn(true);
 		when(flows.findRecentByOwner(43L, 13, 0L)).thenReturn(List.of());
 
 		mvc.perform(get("/api/flows")).andExpect(status().isUnauthorized());
 		mvc.perform(get("/api/flows").session(signedIn("owner")))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.items[0].id").value(id.toString()))
+				.andExpect(jsonPath("$.hasPendingVideo").value(true))
 				.andExpect(jsonPath("$.items[0].coverCutIndex").value(1))
 				.andExpect(jsonPath("$.hasMore").value(false));
 		mvc.perform(get("/api/flows").session(signedIn("other")))
@@ -301,7 +303,7 @@ class HypeBeApplicationTests {
 	void recentFlowsReturnTheRequestedPageWithAHasMoreFlag() throws Exception {
 		when(users.idForSubject("owner")).thenReturn(42L);
 		var page = java.util.stream.IntStream.range(0, 13)
-				.mapToObj(index -> new RecentFlow(UUID.randomUUID(), "작업 " + index, null, null))
+				.mapToObj(index -> new RecentFlow(UUID.randomUUID(), "작업 " + index, "COMPLETE", null))
 				.toList();
 		when(flows.findRecentByOwner(42L, 13, 12L)).thenReturn(page);
 

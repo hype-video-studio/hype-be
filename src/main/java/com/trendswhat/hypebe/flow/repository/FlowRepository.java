@@ -52,6 +52,7 @@ public class FlowRepository {
 				FROM flow f
 				LEFT JOIN flow_studio s ON s.flow_id = f.id
 				WHERE f.user_id = ? AND (f.deleted_at IS NOT NULL) = ?
+				  AND (f.deleted_at IS NOT NULL OR s.status = 'COMPLETE')
 				) library
 				WHERE LOCATE(?, title) > 0 OR LOCATE(?, prompt) > 0
 				ORDER BY modified_at DESC, id DESC
@@ -60,6 +61,13 @@ public class FlowRepository {
 				.query((row, index) -> new RecentFlow(UUID.fromString(row.getString("id")),
 						row.getString("title"), row.getString("status"), row.getObject("cover_cut_index", Integer.class), row.getTimestamp("modified_at").toInstant()))
 				.list();
+	}
+
+	public boolean hasPendingVideo(long ownerId) {
+		return db.sql("""
+				SELECT EXISTS(SELECT 1 FROM flow f JOIN flow_studio s ON s.flow_id = f.id
+				  WHERE f.user_id = ? AND f.deleted_at IS NULL AND s.status = 'VIDEO_PENDING')
+				""").params(ownerId).query(Boolean.class).single();
 	}
 
 	public boolean rename(UUID id, long owner, String name) {

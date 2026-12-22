@@ -81,6 +81,11 @@ class StudioVideoController {
 				.body(videos.captions(id, auth.userId(user), version));
 	}
 
+	@GetMapping("/video/thumbnail")
+	ResponseEntity<Resource> videoThumbnail(@PathVariable UUID id, Principal user) {
+		return StudioResources.file(videos.videoThumbnail(id, auth.userId(user)), MediaType.IMAGE_JPEG);
+	}
+
 	@GetMapping("/video/clips/{index}/thumbnail")
 	ResponseEntity<Resource> thumbnail(@PathVariable UUID id, @PathVariable int index, Principal user,
 			@RequestParam(required = false) UUID version) {

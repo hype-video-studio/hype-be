@@ -208,12 +208,25 @@ public class StudioFiles {
 		var output = source.resolveSibling(source.getFileName() + "-" + version + ".jpg");
 		if (Files.isRegularFile(output)) return output;
 		if (!hasStoredAsset(flow, asset)) throw new IOException("Clip source is unavailable");
+		return extractThumbnail(source, output, asset.segment().seconds() / 2.0, 320);
+	}
+
+	public Path videoThumbnail(Path source) throws IOException, InterruptedException {
+		var output = source.resolveSibling(source.getFileName() + ".cover.jpg");
+		if (!Files.isRegularFile(source)) throw new IOException("Video is unavailable");
+		if (Files.isRegularFile(output) && Files.getLastModifiedTime(output).compareTo(Files.getLastModifiedTime(source)) >= 0) {
+			return output;
+		}
+		return extractThumbnail(source, output, 0.5, 640);
+	}
+
+	private Path extractThumbnail(Path source, Path output, double seconds, int width) throws IOException, InterruptedException {
 		var work = Files.createTempDirectory(source.getParent(), "thumbnail-");
 		try {
 			var frame = "frame.jpg";
 			run(work, List.of("ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin",
-					"-ss", Double.toString(asset.segment().seconds() / 2.0), "-threads", "1", "-i", source.toString(),
-					"-frames:v", "1", "-vf", "scale=320:-2", "-threads", "1", frame), 15);
+					"-ss", Double.toString(seconds), "-threads", "1", "-i", source.toString(),
+					"-frames:v", "1", "-vf", "scale=" + width + ":-2", "-threads", "1", frame), 15);
 			Files.move(work.resolve(frame), output, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
 			return output;
 		} finally {

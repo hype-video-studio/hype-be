@@ -25,10 +25,12 @@ public class FlowService {
 		if (page < 1) throw DomainException.invalid();
 		var offset = (page - 1L) * RECENT_PAGE_SIZE;
 		if (q.length() > 100) throw DomainException.invalid();
+		boolean hasPendingVideo = !trash && page == 1 && flows.hasPendingVideo(owner);
 		var items = !trash && q.isBlank() ? flows.findRecentByOwner(owner, RECENT_PAGE_SIZE + 1, offset)
 				: flows.projects(owner, RECENT_PAGE_SIZE + 1, offset, trash, q.strip());
 		boolean hasMore = items.size() > RECENT_PAGE_SIZE;
-		return new RecentFlows(List.copyOf(items.subList(0, Math.min(items.size(), RECENT_PAGE_SIZE))), hasMore);
+		return new RecentFlows(List.copyOf(items.subList(0, Math.min(items.size(), RECENT_PAGE_SIZE))), hasMore,
+				hasPendingVideo);
 	}
 
 	public UUID create(long owner, String prompt) {

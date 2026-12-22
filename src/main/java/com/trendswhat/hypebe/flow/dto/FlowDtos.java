@@ -18,7 +18,7 @@ public final class FlowDtos {
 	public record Name(@NotBlank @Size(max = 100) String name) {}
 	public record Revision(@NotBlank @Size(max = 2000) String prompt, @NotBlank @Size(max = 2000) String previous) {}
 	public record CreatedFlow(UUID id) {}
-	public record RecentFlows(List<RecentFlow> items, boolean hasMore) {}
+	public record RecentFlows(List<RecentFlow> items, boolean hasMore, boolean hasPendingVideo) {}
 
 	public record DisplayFlow(String prompt, List<FlowIdeas.Idea> ideas,
 			@JsonInclude(JsonInclude.Include.NON_NULL) Rejection topicIssue,

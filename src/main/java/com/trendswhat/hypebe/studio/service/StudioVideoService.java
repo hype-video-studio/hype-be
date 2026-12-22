@@ -219,6 +219,18 @@ public class StudioVideoService {
 		return StudioTimeline.captions(StudioTimeline.original(cuts).clips(), cuts);
 	}
 
+	public Path videoThumbnail(UUID id, long owner) {
+		var source = video(id, owner, null).path();
+		try {
+			return files.videoThumbnail(source);
+		} catch (IOException unavailable) {
+			throw DomainException.missing();
+		} catch (InterruptedException interrupted) {
+			Thread.currentThread().interrupt();
+			throw DomainException.unavailable();
+		}
+	}
+
 	public Path thumbnail(UUID id, int index, long owner, UUID version) {
 		var job = queries.load(id, owner);
 		List<Studio.Asset> assets;
