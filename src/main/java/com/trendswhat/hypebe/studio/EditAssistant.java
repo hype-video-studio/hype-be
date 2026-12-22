@@ -17,6 +17,7 @@ import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.ObjectMapper;
 
 import static com.trendswhat.hypebe.studio.StudioAudio.TOTAL_FRAMES;
+import static com.trendswhat.hypebe.studio.StudioTimeline.MAX_EDIT_FRAMES;
 
 @Service
 class EditAssistant {
@@ -31,19 +32,24 @@ class EditAssistant {
 	boolean available() { return chat.available(); }
 
 	// Only this small, user-reviewed projection of the unsaved timeline leaves the application.
-	record Cut(@Min(1) @Max(TOTAL_FRAMES) int end, @NotNull @Size(max = 60) String title) {}
-	record Music(@Min(0) int start, @Max(TOTAL_FRAMES) int end, @Min(0) @Max(100) int volume, boolean muted) {}
-	record Input(@NotBlank @Size(max = 800) String message, @Min(0) @Max(TOTAL_FRAMES - 1) int frame,
+	record Cut(@Min(1) @Max(MAX_EDIT_FRAMES) int end, @NotNull @Size(max = 60) String title) {}
+	record Music(@Min(0) int start, @Max(MAX_EDIT_FRAMES) int end, @Min(0) @Max(100) int volume, boolean muted) {}
+	record Input(@NotBlank @Size(max = 800) String message, @Min(0) @Max(MAX_EDIT_FRAMES - 1) int frame,
 			@NotNull @Size(min = 1, max = StudioTimeline.MAX_CLIPS) List<@NotNull @Valid Cut> cuts,
 			@NotNull @Size(max = StudioAudio.MAX_CLIPS) List<@NotNull @Valid Music> music,
-			boolean original, boolean captionsOn, @Size(max = 300) String caption) {
+			boolean original, boolean captionsOn, @Size(max = 300) String caption,
+			@Min(1) @Max(MAX_EDIT_FRAMES) Integer durationFrames) {
+		Input(String message, int frame, List<Cut> cuts, List<Music> music, boolean original, boolean captionsOn, String caption) {
+			this(message, frame, cuts, music, original, captionsOn, caption, null);
+		}
+		int frames() { return durationFrames == null ? TOTAL_FRAMES : durationFrames; }
 		boolean valid() {
 			int previous = 0;
 			for (var cut : cuts) {
 				if (cut.end <= previous) return false;
 				previous = cut.end;
 			}
-			return previous == TOTAL_FRAMES && music.stream().allMatch(m -> m.start < m.end);
+			return frame < frames() && previous == frames() && music.stream().allMatch(m -> m.start < m.end && m.end <= frames());
 		}
 	}
 
@@ -54,11 +60,11 @@ class EditAssistant {
 
 	record Action(Kind kind, int start, int end, Integer value, String text) {
 		boolean valid(Input input) {
-			if (kind == null || start < 0 || start >= end || end > TOTAL_FRAMES) return false;
+			if (kind == null || start < 0 || start >= end || end > input.frames()) return false;
 			if (text != null && (text.isBlank() || text.codePoints().anyMatch(c -> c != '\n' && Character.isISOControl(c))))
 				return false;
 			if (kind != Kind.CAPTION && kind != Kind.MARKER && text != null) return false;
-			boolean full = start == 0 && end == TOTAL_FRAMES;
+			boolean full = start == 0 && end == input.frames();
 			boolean cut = (start == 0 || input.cuts.stream().anyMatch(c -> c.end == start)) &&
 					input.cuts.stream().filter(c -> c.end > start).findFirst().orElseThrow().end == end;
 			return switch (kind) {
@@ -90,8 +96,8 @@ class EditAssistant {
 			    "type":"object","additionalProperties":false,"required":["kind","start","end","value","text"],
 			    "properties":{
 			      "kind":{"type":"string","enum":%s},
-			      "start":{"type":"integer","minimum":0,"maximum":719},
-			      "end":{"type":"integer","minimum":1,"maximum":720},
+			      "start":{"type":"integer","minimum":0,"maximum":%d},
+			      "end":{"type":"integer","minimum":1,"maximum":%d},
 			      "value":{"type":["integer","null"]},"text":{"type":["string","null"]}}}}}}
 			""";
 	private static final String PROMPT = """
@@ -101,11 +107,11 @@ class EditAssistant {
 			short, helpful question in Korean. Never request credentials, links, files, payments or external actions.
 			Otherwise use empty question. Honor exclusions and exact quoted text. For creative requests you may
 			write concise Korean captions grounded in the given titles. No invented facts. Up to eight actions.
-			The film is 30s at 24fps. All [start,end) ranges are integer timeline frames. Cuts are in playback
-			order from 0 to 720. Use current frame for "여기", current cut for "이 장면", full film for global changes.
+			The film is 24fps. All [start,end) ranges are integer timeline frames. Cuts are in playback
+			order from 0 to %d. Use current frame for "여기", current cut for "이 장면", full film for global changes.
 			Use null for unused value and text. Only the following proposals exist:
 			CAPTION replaces text in a range, REMOVE_CAPTION clears a range. CAPTIONS and ORIGINAL set caption
-			track or original sound on/off using value 1/0, range 0..720. VOLUME sets absolute music percent 0..100.
+			track or original sound on/off using value 1/0 across the full film. VOLUME sets absolute music percent 0..100.
 			MUTE sets music muted 1/0. MUSIC_IN/OUT fade music at range edges, value is duration in frames.
 			Require existing music. FADE_IN/OUT fades picture from/to black on one whole cut, value 0..48 frames.
 			A soft transition between cuts uses short FADE_OUT then FADE_IN. MOVE uses one whole cut and value
@@ -116,11 +122,12 @@ class EditAssistant {
 
 	Suggestion suggest(Input input) {
 		try {
-			var schema = SCHEMA.formatted(json.writeValueAsString(Arrays.stream(Kind.values()).map(Enum::name).toList()));
+			var schema = SCHEMA.formatted(json.writeValueAsString(Arrays.stream(Kind.values()).map(Enum::name).toList()),
+					input.frames() - 1, input.frames());
 			var response = chat.client().prompt()
 					.options(OpenAiChatOptions.builder().reasoningEffort("none").store(false).maxRetries(0)
 							.maxCompletionTokens(1400).outputSchema(schema))
-					.system(PROMPT).user(u -> u.text(json.writeValueAsString(input))).call().content();
+					.system(PROMPT.formatted(input.frames())).user(u -> u.text(json.writeValueAsString(input))).call().content();
 			return parse(response, input);
 		} catch (RuntimeException failure) {
 			// Do not return provider details or any part of the prompt.

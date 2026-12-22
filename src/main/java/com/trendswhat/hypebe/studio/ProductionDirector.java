@@ -38,7 +38,10 @@ class ProductionDirector {
 				Direct an original broadcast-quality vertical promotional film in Korean for the supplied subject.
 				Write a concise conversational summary explaining the creative choices. Return exactly two adjacent
 				15-second cuts. Each prompt is a complete, independently usable 9:16 Gemini Omni video prompt in Korean.
-				Use local 0–15s shot timing in each. Start on the hook, end on a compelling, truthful hero moment.
+				Each prompt must include a shot list covering 0–15s on its OWN clock. Give each distinct shot
+				one line "[0–4초] 짧은 장면 제목: 연출 설명" with its actual start and end times. Use consecutive,
+				non-overlapping ranges, starting at 0 and ending at 15. Keep any general instructions separate.
+				Start on the hook, end on a compelling, truthful hero moment.
 				Describe shot sizes, camera moves, action, lighting, palette, transitions, ambience and sound effects.
 				Repeat essential continuity details (cast appearance, voice, wardrobe, geography, objects, matching frames)
 				in each applicable prompt. Only when useful include timed, verbatim short Korean dialogue with speakers,

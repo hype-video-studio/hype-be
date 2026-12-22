@@ -139,7 +139,7 @@ class StudioAudioController {
 			var track = clip.trackIndex();
 			if (source == null || !ids.add(clip.id()) || track < 0 || track >= previousEnd.length
 					|| clip.startFrame() < previousEnd[track] || clip.fadeIn() + clip.fadeOut() > clip.durationFrames()
-					|| clip.endFrame() > StudioAudio.TOTAL_FRAMES || clip.sourceInFrame() + clip.durationFrames() > source.durationFrames()) {
+					|| clip.endFrame() > StudioTimeline.MAX_EDIT_FRAMES || clip.sourceInFrame() + clip.durationFrames() > source.durationFrames()) {
 				throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
 			}
 			previousEnd[track] = clip.endFrame();
@@ -172,7 +172,7 @@ class StudioAudioController {
 			boolean combine = burn && !cues.isEmpty() && (resolution == EditorResolution.FHD || StudioTimeline.needsRender(timeline));
 			var sequence = EditorPictureRenderer.render(files, id, source, timeline, visuals.check(id, timeline),
 					combine ? cues : List.of(), resolution);
-			var mixed = EditorExport.mix(files, id, sequence, edit, resolution);
+			var mixed = EditorExport.mix(files, id, sequence, edit, resolution, timeline.frames(), timeline.aspect());
 			var output = cues.isEmpty() ? mixed : EditorExport.bindCaptions(files, id, mixed, cues, burn && !combine);
 			var version = history.isEmpty() ? null : history.get().remember(id, owner, source, timeline, edit,
 					output, !cues.isEmpty(), burn, resolution);
@@ -191,7 +191,7 @@ class StudioAudioController {
 		var cuts = StudioTimeline.sourceCuts(source);
 		var timeline = timelines.arrangement(id, StudioTimeline.sourceKey(source), StudioTimeline.original(cuts));
 		if (timeline.revision() != revision) throw new ResponseStatusException(HttpStatus.CONFLICT);
-		if (!StudioTimeline.validClips(timeline.clips(), cuts.size())) {
+		if (!StudioTimeline.validClips(timeline.clips(), cuts.size(), timeline.durationFrames())) {
 			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT);
 		}
 		return timeline;

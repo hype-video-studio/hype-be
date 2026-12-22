@@ -16,6 +16,14 @@ enum EditorResolution {
 		return Math.round(hdPixels * (width / 720f));
 	}
 
+	int outputWidth(StudioTimeline.Canvas canvas) {
+		return canvas == StudioTimeline.Canvas.LANDSCAPE ? height : width;
+	}
+
+	int outputHeight(StudioTimeline.Canvas canvas) {
+		return canvas == StudioTimeline.Canvas.PORTRAIT ? height : width;
+	}
+
 	// Use the long and short sides: FFmpeg may autorotate portrait phone footage.
 	static EditorResolution forInput(int width, int height) {
 		return Math.min(width, height) >= FHD.width || Math.max(width, height) >= FHD.height ? FHD : HD;

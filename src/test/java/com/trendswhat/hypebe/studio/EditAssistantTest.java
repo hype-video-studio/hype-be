@@ -86,7 +86,7 @@ class EditAssistantTest {
 		assertFalse(new EditAssistant.Input("컷", 10, input.cuts(),
 				List.of(new EditAssistant.Music(200, 200, 40, false)), true, false, "").valid());
 		try (var factory = Validation.buildDefaultValidatorFactory()) {
-			var invalid = new EditAssistant.Input("a".repeat(801), 720, input.cuts(), input.music(), true, false, null);
+			var invalid = new EditAssistant.Input("a".repeat(801), StudioTimeline.MAX_EDIT_FRAMES, input.cuts(), input.music(), true, false, null);
 			assertEquals(2, factory.getValidator().validate(new EditAssistantController.Request(id, true, invalid)).size());
 		}
 	}

@@ -27,15 +27,22 @@ final class MediaProcess {
 				throw new IOException(command.getFirst() + " could not process the video");
 			}
 		} finally {
-			if (process.isAlive()) process.destroyForcibly();
+			if (process.isAlive()) {
+				process.descendants().forEach(ProcessHandle::destroyForcibly);
+				process.destroyForcibly();
+			}
 		}
 	}
 
 	static void validateEditorClock(Path work, Path video) throws IOException, InterruptedException {
+		validateEditorClock(work, video, StudioAudio.TOTAL_FRAMES);
+	}
+
+	static void validateEditorClock(Path work, Path video, int frames) throws IOException, InterruptedException {
 		run(work, List.of("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
 				"packet=pts,dts,duration", "-of", "csv=p=0", video.toString()), 12);
 		var packets = Files.readAllLines(work.resolve("process.out"));
-		if (packets.size() != StudioAudio.TOTAL_FRAMES) throw new IOException("Editor frame count changed");
+		if (packets.size() != frames) throw new IOException("Editor frame count changed");
 		int ticksPerFrame = 12_288 / StudioAudio.FRAMES_PER_SECOND;
 		for (int frame = 0; frame < packets.size(); frame++) {
 			int time = frame * ticksPerFrame;
@@ -51,11 +58,16 @@ final class MediaProcess {
 
 	static void validateOutput(Path work, Path video, boolean hasAudio, EditorResolution resolution)
 			throws IOException, InterruptedException {
-		validatePicture(work, video, resolution);
+		validateOutput(work, video, hasAudio, resolution, StudioAudio.TOTAL_FRAMES, StudioTimeline.Canvas.PORTRAIT);
+	}
+
+	static void validateOutput(Path work, Path video, boolean hasAudio, EditorResolution resolution, int frames,
+			StudioTimeline.Canvas canvas) throws IOException, InterruptedException {
+		validatePicture(work, video, resolution, frames, canvas);
 		run(work, List.of("ffprobe", "-v", "error", "-select_streams", "a", "-show_entries",
 				"stream=codec_name,duration", "-of", "default=noprint_wrappers=1", video.toString()), 12);
 		var audio = Files.readAllLines(work.resolve("process.out"));
-		if (hasAudio ? !audio.contains("codec_name=aac") || !durationMatches(audio) : !audio.isEmpty()) {
+		if (hasAudio ? !audio.contains("codec_name=aac") || !durationMatches(audio, frames) : !audio.isEmpty()) {
 			throw new IOException("Unexpected video audio stream");
 		}
 	}
@@ -65,22 +77,28 @@ final class MediaProcess {
 	}
 
 	static void validatePicture(Path work, Path video, EditorResolution resolution) throws IOException, InterruptedException {
+		validatePicture(work, video, resolution, StudioAudio.TOTAL_FRAMES, StudioTimeline.Canvas.PORTRAIT);
+	}
+
+	static void validatePicture(Path work, Path video, EditorResolution resolution, int frames, StudioTimeline.Canvas canvas)
+			throws IOException, InterruptedException {
 		run(work, List.of("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
 				"stream=codec_name,width,height,r_frame_rate,nb_frames,duration", "-of", "default=noprint_wrappers=1",
 				video.toString()), 12);
 		var fields = Files.readAllLines(work.resolve("process.out"));
-		if (!fields.containsAll(List.of("codec_name=h264", "width=" + resolution.width, "height=" + resolution.height, "r_frame_rate=24/1",
-				"nb_frames=" + (Studio.TOTAL_SECONDS * 24))) || !durationMatches(fields)) {
+		if (!fields.containsAll(List.of("codec_name=h264", "width=" + resolution.outputWidth(canvas),
+				"height=" + resolution.outputHeight(canvas), "r_frame_rate=24/1",
+				"nb_frames=" + frames)) || !durationMatches(fields, frames)) {
 			throw new IOException("Unexpected video format or duration");
 		}
 	}
 
-	private static boolean durationMatches(List<String> fields) {
+	private static boolean durationMatches(List<String> fields, int frames) {
 		for (var field : fields) {
 			if (!field.startsWith("duration=")) continue;
 			try {
 				double length = Double.parseDouble(field.substring("duration=".length()));
-				return Double.isFinite(length) && Math.abs(length - Studio.TOTAL_SECONDS) <= 0.1;
+				return Double.isFinite(length) && Math.abs(length - frames / (double) StudioAudio.FRAMES_PER_SECOND) <= 0.1;
 			} catch (NumberFormatException ex) {
 				return false;
 			}
@@ -89,7 +107,11 @@ final class MediaProcess {
 	}
 
 	static Font prepareTitleFont(Path work) throws IOException, InterruptedException {
-		run(work, List.of("fc-match", "-f", "%{file}", "Noto Serif CJK KR:lang=ko"), 10);
+		return prepareFont(work, "Noto Serif CJK KR", TravelVideoTitles.FONT_FILE);
+	}
+
+	static Font prepareFont(Path work, String family, String file) throws IOException, InterruptedException {
+		run(work, List.of("fc-match", "-f", "%{file}", family + ":lang=ko"), 10);
 		var source = Path.of(Files.readString(work.resolve("process.out")).strip());
 		if (!Files.isRegularFile(source)) throw new IOException("Korean title font is unavailable");
 		try {
@@ -97,7 +119,7 @@ final class MediaProcess {
 			if (font.canDisplayUpTo("한국관광공사 AI 영상화") != -1) {
 				throw new IOException("Title font cannot render Korean");
 			}
-			Files.copy(source, work.resolve(TravelVideoTitles.FONT_FILE));
+			Files.copy(source, work.resolve(file));
 			return font;
 		} catch (FontFormatException ex) {
 			throw new IOException("Title font is invalid", ex);

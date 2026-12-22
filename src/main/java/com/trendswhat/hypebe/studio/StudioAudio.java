@@ -22,11 +22,11 @@ final class StudioAudio {
 
 	record Media(UUID id, String name, int durationFrames) {}
 
-	record Clip(@NotNull UUID id, @NotNull UUID mediaId, @Min(0) @Max(TOTAL_FRAMES - 1) int startFrame,
+	record Clip(@NotNull UUID id, @NotNull UUID mediaId, @Min(0) @Max(StudioTimeline.MAX_EDIT_FRAMES - 1) int startFrame,
 			@Min(0) @Max(MAX_DURATION_SECONDS * FRAMES_PER_SECOND - 1) int sourceInFrame,
-			@Min(1) @Max(TOTAL_FRAMES) int durationFrames, @Min(0) @Max(100) int volume, boolean muted,
-			@Min(0) @Max(TRACKS - 1) Integer track, @Min(0) @Max(TOTAL_FRAMES) Integer fadeInFrames,
-			@Min(0) @Max(TOTAL_FRAMES) Integer fadeOutFrames) {
+			@Min(1) @Max(StudioTimeline.MAX_EDIT_FRAMES) int durationFrames, @Min(0) @Max(100) int volume, boolean muted,
+			@Min(0) @Max(TRACKS - 1) Integer track, @Min(0) @Max(StudioTimeline.MAX_EDIT_FRAMES) Integer fadeInFrames,
+			@Min(0) @Max(StudioTimeline.MAX_EDIT_FRAMES) Integer fadeOutFrames) {
 		int endFrame() { return startFrame + durationFrames; }
 		int trackIndex() { return track == null ? 0 : track; }
 		int fadeIn() { return fadeInFrames == null ? 0 : fadeInFrames; }

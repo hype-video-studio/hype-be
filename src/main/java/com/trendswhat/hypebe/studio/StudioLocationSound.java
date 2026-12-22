@@ -20,7 +20,15 @@ final class StudioLocationSound {
 			graph.append(";[in").append(i).append("]atrim=start_sample=")
 					.append(clip.sourceInFrame() * StudioAudio.SAMPLES_PER_FRAME).append(":end_sample=")
 					.append(clip.sourceOutFrame() * StudioAudio.SAMPLES_PER_FRAME)
-					.append(",asetpts=N/SR/TB[part").append(i).append(']');
+					.append(",asetpts=N/SR/TB");
+			if (clip.length() != clip.sourceLength()) {
+				double rate = (double) clip.sourceLength() / clip.length();
+				while (rate < 0.5) { graph.append(",atempo=0.5"); rate *= 2; }
+				while (rate > 2.0) { graph.append(",atempo=2"); rate /= 2; }
+				graph.append(",atempo=").append(rate).append(",apad,atrim=end_sample=")
+						.append(clip.length() * StudioAudio.SAMPLES_PER_FRAME).append(",asetpts=N/SR/TB");
+			}
+			graph.append("[part").append(i).append(']');
 		}
 		graph.append(';');
 		for (int i = 0; i < clips.size(); i++) graph.append("[part").append(i).append(']');
