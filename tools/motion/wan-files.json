@@ -1,0 +1,66 @@
+{
+  "clip_vision/clip_vision_h.safetensors": {
+    "bundle": "compact",
+    "bytes": 1264219396,
+    "sha256": "64a7ef761bfccbadbaa3da77366aac4185a6c58fa5de5f589b42a65bcc21f161",
+    "source": "Comfy-Org/Wan-2.1",
+    "revision": "d6258323e18f14c60d37899da97ca555f3118259",
+    "path": "split_files/clip_vision/clip_vision_h.safetensors"
+  },
+  "diffusion_models/wan2.1_fun_inp_1.3B_bf16.safetensors": {
+    "bundle": "compact",
+    "bytes": 3128957992,
+    "sha256": "8495d2b1673ffb18abb548a64ff3b0e4bd367734f653096f7a8a3ad46954d511",
+    "source": "Comfy-Org/Wan-2.1",
+    "revision": "d6258323e18f14c60d37899da97ca555f3118259",
+    "path": "split_files/diffusion_models/wan2.1_fun_inp_1.3B_bf16.safetensors"
+  },
+  "vae/wan_2.1_vae.safetensors": {
+    "bundle": "common",
+    "bytes": 253815318,
+    "sha256": "2fc39d31359a4b0a64f55876d8ff7fa8d780956ae2cb13463b0223e15148976b",
+    "source": "Comfy-Org/Wan-2.1",
+    "revision": "d6258323e18f14c60d37899da97ca555f3118259",
+    "path": "split_files/vae/wan_2.1_vae.safetensors"
+  },
+  "loras/wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors": {
+    "bundle": "cinema",
+    "bytes": 1226977424,
+    "sha256": "d176c808d6fc461999b68e321efcb7501b20b8c3797523ed0df14f7d1deff11e",
+    "source": "Comfy-Org/Wan-2.2",
+    "revision": "5df3a4a3ed0628002308022198249dbbbd045d09",
+    "path": "split_files/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors"
+  },
+  "loras/wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors": {
+    "bundle": "cinema",
+    "bytes": 1226977424,
+    "sha256": "024f21de095bc8fad9809ded3e9e49a2e170dcf27075da8145ba7d60d8aab7f9",
+    "source": "Comfy-Org/Wan-2.2",
+    "revision": "5df3a4a3ed0628002308022198249dbbbd045d09",
+    "path": "split_files/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors"
+  },
+  "diffusion_models/Wan2.2-I2V-A14B-HighNoise-Q5_K_M.gguf": {
+    "bundle": "cinema",
+    "bytes": 10792055296,
+    "sha256": "163e9e5ae7ff83a4598d55242c767384be8909749dc07240d388a24838e8bac6",
+    "source": "QuantStack/Wan2.2-I2V-A14B-GGUF",
+    "revision": "6c6717459277b9cd1f72579d78a0fd62a79e57dc",
+    "path": "HighNoise/Wan2.2-I2V-A14B-HighNoise-Q5_K_M.gguf"
+  },
+  "diffusion_models/Wan2.2-I2V-A14B-LowNoise-Q5_K_M.gguf": {
+    "bundle": "cinema",
+    "bytes": 10792055296,
+    "sha256": "c5affcba15576959fa6d63c18261275b6407c3edd5ad3d8ab1c420e96f9d05d0",
+    "source": "QuantStack/Wan2.2-I2V-A14B-GGUF",
+    "revision": "6c6717459277b9cd1f72579d78a0fd62a79e57dc",
+    "path": "LowNoise/Wan2.2-I2V-A14B-LowNoise-Q5_K_M.gguf"
+  },
+  "text_encoders/umt5-xxl-encoder-Q5_K_M.gguf": {
+    "bundle": "common",
+    "bytes": 4145878880,
+    "sha256": "eaea358bb438c5d211721a4feecc162000e3636e9cb96f51e216f1f44ebd12ce",
+    "source": "city96/umt5-xxl-encoder-gguf",
+    "revision": "b535255bee98c2b0a59ea7c0ae2dcd0c6657b3b7",
+    "path": "umt5-xxl-encoder-Q5_K_M.gguf"
+  }
+}

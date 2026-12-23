@@ -4,3 +4,8 @@
 build
 .env*
 *.pem
+
+# Local model weights, machine settings and preview files
+hype-wan.json
+.hype-wan/
+**/__pycache__/

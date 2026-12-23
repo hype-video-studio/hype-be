@@ -57,7 +57,7 @@ jobs:
           fi
       - name: Build ARM64 image
         if: steps.revision.outputs.current == 'true'
-        run: docker build --tag "hype-be:$GITHUB_SHA" .
+        run: docker build --build-arg "SOURCE_REVISION=$GITHUB_SHA" --tag "hype-be:$GITHUB_SHA" .
       - name: Deploy image
         if: steps.revision.outputs.current == 'true'
         env:
@@ -69,6 +69,15 @@ jobs:
           SPRING_DATASOURCE_PASSWORD: ${{ secrets.SPRING_DATASOURCE_PASSWORD }}
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          DATA_GO_KR_SERVICE_KEY: ${{ secrets.DATA_GO_KR_SERVICE_KEY }}
+          ACESTEP_API_URL: ${{ vars.ACESTEP_API_URL }}
+          ACESTEP_API_KEY: ${{ secrets.ACESTEP_API_KEY }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          STUDIO_MEDIA_PROVIDER: ${{ vars.STUDIO_MEDIA_PROVIDER }}
+          AGNES_API_KEY: ${{ secrets.AGNES_API_KEY }}
+          AGNES_FREE_TRIAL_CONFIRMED: ${{ vars.AGNES_FREE_TRIAL_CONFIRMED }}
         run: |
           umask 077
           ssh_dir=$(mktemp -d)
@@ -78,10 +87,13 @@ jobs:
           : "${SPRING_DATASOURCE_URL:?Missing datasource URL}"
           : "${SPRING_DATASOURCE_USERNAME:?Missing datasource username}"
           : "${SPRING_DATASOURCE_PASSWORD:?Missing datasource password}"
+          : "${OPENAI_API_KEY:?Missing OPENAI_API_KEY}"
           : "${GOOGLE_CLIENT_ID:?Missing GOOGLE_CLIENT_ID}"
           : "${GOOGLE_CLIENT_SECRET:?Missing GOOGLE_CLIENT_SECRET}"
           {
-            for value in "$SPRING_DATASOURCE_URL" "$SPRING_DATASOURCE_USERNAME" "$SPRING_DATASOURCE_PASSWORD" "$GOOGLE_CLIENT_ID" "$GOOGLE_CLIENT_SECRET"; do
+            for value in "$SPRING_DATASOURCE_URL" "$SPRING_DATASOURCE_USERNAME" "$SPRING_DATASOURCE_PASSWORD" "$GOOGLE_CLIENT_ID" "$GOOGLE_CLIENT_SECRET" \
+              "$OPENAI_API_KEY" "$DATA_GO_KR_SERVICE_KEY" "$ACESTEP_API_URL" "$ACESTEP_API_KEY" "$HF_TOKEN" \
+              "$STUDIO_MEDIA_PROVIDER" "$AGNES_API_KEY" "$AGNES_FREE_TRIAL_CONFIRMED" "$GEMINI_API_KEY"; do
               printf '%s' "$value" | base64 -w 0
               printf '\n'
             done
@@ -89,9 +101,12 @@ jobs:
           } | ssh -T \
             -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes \
             -o "UserKnownHostsFile=$ssh_dir/known_hosts" -i "$ssh_dir/key" \
-            "$DEPLOY_TARGET" "app-env-v2:$GITHUB_SHA"
-      - name: Verify public health
+            "$DEPLOY_TARGET" "studio-env-v4:$GITHUB_SHA"
+      - name: Verify public release
         if: steps.revision.outputs.current == 'true'
         run: |
           curl --fail --silent --show-error --retry 6 --retry-delay 5 --retry-all-errors --max-time 15 \
             "$APP_URL/actuator/health" | jq -e '.status == "UP"'
+          curl --fail --silent --show-error --retry 6 --retry-delay 5 --retry-all-errors --max-time 15 \
+            --header 'Cache-Control: no-cache' "$APP_URL/release.json?revision=$GITHUB_SHA" \
+            | jq -e --arg revision "$GITHUB_SHA" '.revision == $revision'

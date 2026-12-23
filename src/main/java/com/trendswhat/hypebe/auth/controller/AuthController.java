@@ -1,23 +1,22 @@
 package com.trendswhat.hypebe.auth.controller;
 
-import com.trendswhat.hypebe.auth.repository.Users;
+import java.security.Principal;
 
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.core.oidc.user.OidcUser;
+import com.trendswhat.hypebe.auth.dto.ProfileResponse;
+import com.trendswhat.hypebe.auth.service.AuthService;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 class AuthController {
+	private final AuthService auth;
 
-	private final Users users;
-
-	AuthController(Users users) {
-		this.users = users;
+	AuthController(AuthService auth) {
+		this.auth = auth;
 	}
 
 	@GetMapping("/api/auth/me")
-	Users.Profile me(@AuthenticationPrincipal OidcUser user) {
-		return users.profile(user.getSubject());
+	ProfileResponse me(Principal user) {
+		return ProfileResponse.from(auth.profile(user));
 	}
 }

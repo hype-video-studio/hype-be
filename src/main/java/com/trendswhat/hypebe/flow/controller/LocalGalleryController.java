@@ -1,0 +1,54 @@
+package com.trendswhat.hypebe.flow.controller;
+
+import java.security.Principal;
+import java.time.Duration;
+import java.util.List;
+import java.util.UUID;
+
+import com.trendswhat.hypebe.auth.service.AuthService;
+import com.trendswhat.hypebe.flow.domain.TravelBrief;
+import com.trendswhat.hypebe.flow.service.FlowService;
+import com.trendswhat.hypebe.flow.service.LocalPlaceSearch;
+import com.trendswhat.hypebe.flow.service.LocalPlaces;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.core.io.Resource;
+import org.springframework.http.CacheControl;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
+
+@RestController
+@ConditionalOnProperty(name = "studio.script.provider", havingValue = "local")
+class LocalGalleryController {
+	private final LocalPlaces places;
+	private final LocalPlaceSearch search;
+	private final FlowService flows;
+	private final AuthService auth;
+
+	LocalGalleryController(LocalPlaces places, LocalPlaceSearch search, FlowService flows, AuthService auth) {
+		this.places = places;
+		this.search = search;
+		this.flows = flows;
+		this.auth = auth;
+	}
+
+	@GetMapping("/api/flows/{id}/studio/places")
+	ResponseEntity<List<LocalPlaceSearch.Option>> options(@PathVariable UUID id, Principal user,
+			@RequestParam(defaultValue = "") String q) {
+		if (q.length() > 100 || !TravelBrief.allowed(q)) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+		var flow = flows.owned(id, auth.userId(user));
+		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(search.find(flow.ideas(), q));
+	}
+
+	@GetMapping("/api/flows/place-photos/{id}")
+	ResponseEntity<Resource> preview(@PathVariable long id) {
+		var photo = places.find(id).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+		return ResponseEntity.ok().contentType(MediaType.IMAGE_JPEG)
+				.cacheControl(CacheControl.maxAge(Duration.ofDays(1)).cachePrivate()).body(photo.resource());
+	}
+}

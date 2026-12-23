@@ -1,0 +1,66 @@
+﻿경주   GYEONGJU
+Hype  |  30초  ·  가로 미리보기와 세로 편집용 24 fps  ·  스테레오
+
+01    실제 촬영
+
+관광지 일곱 곳의 촬영 영상을 14개 장면으로 재편집했습니다.
+낮의 풍경을 따라 이어지는 여행 영상으로 장소 간 이동 경로나 실제 소요 시간을 나타내지는 않습니다.
+원본을 선별해 구도와 재생 속도를 조정하고 색을 보정한 뒤 한영 자막, 현장 녹음과 연주곡을 더했습니다.
+
+항공 촬영  한국관광공사  ·  2026 지역관광 고품질 드론 콘텐츠 기획촬영
+공공누리 제1유형  ·  https://www.kogl.or.kr/info/licenseType1.do
+한국관광공사 관광 동영상 서비스  https://www.data.go.kr/data/15162188/openapi.do
+아래 자료별 보기 링크는 K-Traveler에서 제공하는 한국관광공사 동영상 페이지입니다.
+
+00.00 – 02.50초   경주 문무대왕릉  ·  한국관광공사  ·  2026.04.15
+https://www.k-traveler.com/video/3TRQV9
+
+02.50 – 04.38초   경주 문무대왕릉  ·  한국관광공사  ·  2026.04.15
+https://www.k-traveler.com/video/9jUXS0
+
+04.38 – 06.88초   경주 대릉원 일원  ·  한국관광공사  ·  2026.04.14
+https://www.k-traveler.com/video/O2sp5M
+
+06.88 – 08.75초   경주 대릉원 일원  ·  한국관광공사  ·  2026.04.14
+https://www.k-traveler.com/video/AaEfCD
+
+08.75 – 11.25초   첨성대  ·  한국관광공사  ·  2026.04.14
+https://www.k-traveler.com/video/zLeTmE
+
+11.25 – 13.13초   첨성대  ·  한국관광공사  ·  2026.04.14
+https://www.k-traveler.com/video/1EQ312
+
+13.13 – 15.63초   경주 교촌마을  ·  한국관광공사  ·  2026.04.14
+https://www.k-traveler.com/video/gfHJuP
+
+15.63 – 16.88초   불국사  ·  국립공원공단  ·  불국사단풍숲길 경주
+https://www.data.go.kr/data/15104870/fileData.do
+
+16.88 – 18.75초   불국사  ·  국립공원공단  ·  경주 불국사의 불전
+https://www.data.go.kr/data/15086203/fileData.do
+
+18.75 – 20.00초   불국사  ·  국립공원공단  ·  경주 불국사의 불전
+https://www.data.go.kr/data/15086203/fileData.do
+
+20.00 – 21.88초   동궁과 월지  ·  한국관광공사  ·  2026.04.14
+https://www.k-traveler.com/video/7MxkEv
+
+21.88 – 24.38초   동궁과 월지  ·  한국관광공사  ·  2026.04.14
+https://www.k-traveler.com/video/B8aXJz
+
+24.38 – 26.88초   월정교  ·  한국관광공사  ·  2026.04.14
+https://www.k-traveler.com/video/D8nE8U
+
+26.88 – 30.00초   월정교  ·  한국관광공사  ·  2026.04.14
+https://www.k-traveler.com/video/OYM8VK
+
+불국사 지상 영상과 자연의 소리  국립공원공단
+숲길 소리와 범종은 경주 불국사 자료입니다. 첫 장면에 사용한 파도 소리는 한려해상 해금강에서 따로 녹음한 소리입니다.
+불국사단풍숲길 경주   https://www.data.go.kr/data/15104870/fileData.do
+경주 불국사의 불전   https://www.data.go.kr/data/15086203/fileData.do
+한려해상 해금강 파도소리   https://www.data.go.kr/data/15104775/fileData.do
+
+02    사운드트랙
+
+음악  Hype 경주 여행 필름을 위해 직접 작곡하고 합성한 96 BPM 연주곡
+편집기에는 장소 이름이 영상에 포함되어 있으며, 별도로 추가한 한글 자막은 수정하거나 끌 수 있습니다.
