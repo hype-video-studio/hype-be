@@ -39,6 +39,7 @@ import org.springframework.web.bind.annotation.RestController;
 import static org.hamcrest.Matchers.containsString;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.RETURNS_SELF;
 import static org.mockito.Mockito.mock;
@@ -198,7 +199,7 @@ class HypeBeApplicationTests {
 		var cards = java.util.stream.Stream.of("idea-1", "idea-2", "idea-3")
 				.map(ideaId -> new FlowIdeas.Idea(ideaId, null, "제목", "첫 장면", null)).toList();
 		when(users.idForSubject("owner")).thenReturn(42L);
-		when(flows.lockForGeneration(id, 42L)).thenReturn(Optional.of(new Flow("경주 여행", cards)));
+		when(flows.claimPlanning(eq(id), eq(42L), any())).thenReturn(new Flow("경주 여행", cards));
 		var stream = requestTurn(id);
 		assertTrue(stream.contains("event:result") && stream.contains("경주 여행"), stream);
 		verifyNoInteractions(generator);
@@ -208,7 +209,7 @@ class HypeBeApplicationTests {
 	void streamsMissingFlowAsFailureWithoutCallingTheModel() throws Exception {
 		var id = UUID.randomUUID();
 		when(users.idForSubject("owner")).thenReturn(42L);
-		when(flows.lockForGeneration(id, 42L)).thenReturn(Optional.empty());
+		when(flows.claimPlanning(eq(id), eq(42L), any())).thenThrow(com.trendswhat.hypebe.common.DomainException.missing());
 		var stream = requestTurn(id);
 		assertTrue(stream.contains("event:failure") && stream.lines().anyMatch(line -> line.matches("data: *404")), stream);
 		verifyNoInteractions(generator);

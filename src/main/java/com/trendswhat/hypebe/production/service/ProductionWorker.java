@@ -4,6 +4,7 @@ import java.util.concurrent.Semaphore;
 
 import com.trendswhat.hypebe.generation.service.GeminiOmniVideoModel;
 import com.trendswhat.hypebe.production.domain.Production;
+import com.trendswhat.hypebe.production.domain.ProductionChanged;
 import com.trendswhat.hypebe.production.domain.ProductionWork;
 import com.trendswhat.hypebe.production.repository.ProductionRepository;
 import com.trendswhat.hypebe.studio.service.LyriaMusic;
@@ -13,6 +14,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClientResponseException;
 
@@ -42,22 +44,36 @@ class ProductionWorker {
 		this.key = key;
 	}
 
+	@TransactionalEventListener
+	void queued(ProductionChanged event) {
+		if (event.wakeWorker()) tick();
+	}
+
 	@Scheduled(fixedDelay=1200)
 	void tick() {
 		if (!slots.tryAcquire()) return;
 		Thread.startVirtualThread(() -> {
+			boolean processed = false;
 			try {
-				repository.claim().ifPresent(this::run);
+				var next = repository.claim();
+				if (next.isPresent()) {
+					tick();
+					run(next.get());
+					processed = true;
+				}
 			} catch (RuntimeException e) {
 				log.warn("Production queue unavailable: {}", e.getClass().getSimpleName());
 			} finally {
 				slots.release();
+				if (processed) tick();
 			}
 		});
 	}
 
 	void run(ProductionWork work) {
 		var p = work.state();
+		var stage = p.phase;
+		long start = System.nanoTime();
 		try {
 			if (work.expired() && !p.phase.readingVideo() && p.phase != MIX) p.error = "UNCERTAIN";
 			else advance(work);
@@ -86,6 +102,12 @@ class ProductionWorker {
 			}
 		}
 		repository.finish(work);
+		log.info("Production {} task {} {} -> {} in {} ms, error={}", work.id(), work.slot(), stage, p.phase,
+				(System.nanoTime() - start) / 1_000_000, p.error);
+	}
+
+	private static boolean needsReference(Production p, int index) {
+		return p.photos[index] == null && p.plan.cuts().get(index).reference();
 	}
 
 	private void advance(ProductionWork work) throws Exception {
@@ -100,20 +122,28 @@ class ProductionWorker {
 					if (p.plan == null || !p.plan.cuts().get(i).equals(next.cuts().get(i))) p.photos[i] = null;
 				}
 				p.plan = next;
-				p.phase = REFERENCES;
+				p.phase = needsReference(p, 0) || needsReference(p, 1) ? REFERENCES : REVIEW;
 			}
 			case REFERENCES -> {
-				if (p.photos[p.index] == null) {
-					try {
-						p.photos[p.index] = media.reference(id, p, p.index);
-					} catch (java.io.IOException | RuntimeException optional) {
-						log.warn("Reference unavailable for {} cut {}", id, p.index);
+				boolean sameInput = p.plan.cuts().getFirst().prompt().equals(p.plan.cuts().getLast().prompt());
+				try (var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+					for (int i = p.index; i < 2; i++) {
+						if (!needsReference(p, i)) continue;
+						int cut = i;
+						Runnable prepare = () -> {
+							try {
+								p.photos[cut] = media.reference(id, p, cut);
+							} catch (java.io.IOException | RuntimeException optional) {
+								log.warn("Reference unavailable for {} cut {}", id, cut);
+							}
+						};
+						// Identical image keys must see the first cut's cache entry.
+						if (sameInput) prepare.run();
+						else executor.execute(prepare);
 					}
 				}
-				if (++p.index == 2) {
-					p.index = 0;
-					p.phase = REVIEW;
-				}
+				p.index = 0;
+				p.phase = REVIEW;
 			}
 			case VIDEO -> {
 				var photo = p.photos[p.index];
@@ -137,7 +167,7 @@ class ProductionWorker {
 			case DOWNLOAD -> {
 				media.download(id, p, model, new GeminiOmniVideoModel.Key(key));
 				p.ticket = null;
-				p.phase = ++p.index == 2 ? SUGGEST : VIDEO;
+				p.phase = work.slot() >= 0 ? COMPLETE : ++p.index == 2 ? SUGGEST : VIDEO;
 			}
 			case SUGGEST -> {
 				p.music = director.suggest(p);
@@ -145,7 +175,7 @@ class ProductionWorker {
 			}
 			case SCORE -> {
 				p.score = media.soundtrack(id, music.generate(new GeminiOmniVideoModel.Key(key), p.mode, p.direction));
-				p.phase = MIX;
+				p.phase = work.slot() >= 0 ? COMPLETE : MIX;
 			}
 			case MIX -> {
 				media.mix(id, p.score);

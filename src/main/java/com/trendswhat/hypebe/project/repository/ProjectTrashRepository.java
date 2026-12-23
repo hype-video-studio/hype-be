@@ -13,6 +13,7 @@ import tools.jackson.databind.json.JsonMapper;
 public class ProjectTrashRepository {
 	private static final String BUSY = """
 			(COALESCE(s.status IN ('SCRIPT_PENDING','VIDEO_PENDING','VIDEO_UNCERTAIN'), FALSE)
+			 OR COALESCE(f.planning_until > CURRENT_TIMESTAMP(6), FALSE)
 			 OR s.production_due IS NOT NULL
 			 OR COALESCE(s.lease_until > CURRENT_TIMESTAMP(6), FALSE)
 			 OR EXISTS (SELECT 1 FROM studio_external_video v WHERE v.source_id = f.id

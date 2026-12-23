@@ -202,4 +202,18 @@ class TourismIdeaGeneratorTest {
 				() -> generator.generate(topic, 42L)).reason());
 		verifyNoInteractions(model);
 	}
+
+	@Test void restyleKeepsRoutesWithoutPayingForAnotherWebSearch() {
+		var prior = cards.ideas().stream().map(card -> new FlowIdeas.Idea(card.id(), null,
+				card.title(), card.hook(), null, List.of("월정교", "첨성대"))).toList();
+		when(model.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(
+				new Generation(new AssistantMessage(json.writeValueAsString(cards))))));
+		var result = generator.restyle("영화 같은 분위기로", prior, new PlanningProgress(step -> {}));
+		var prompt = ArgumentCaptor.forClass(Prompt.class);
+		verify(model).call(prompt.capture());
+		var options = assertInstanceOf(OpenAiResponsesChatOptions.class, prompt.getValue().getOptions());
+		assertTrue(options.getHostedTools() == null || options.getHostedTools().isEmpty());
+		assertEquals(prior.getFirst().itinerary(), result.ideas().getFirst().itinerary());
+		verifyNoInteractions(catalog, db);
+	}
 }

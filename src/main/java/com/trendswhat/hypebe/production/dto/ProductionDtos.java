@@ -13,14 +13,16 @@ public final class ProductionDtos {
 	public record Snapshot(String csrf, View state) {}
 
 	public record Card(String title, String prompt, String credit, String sourceUrl, String license, String hash,
-			boolean missingReference, boolean ready) {
+			boolean missingReference, boolean ready, Production.Phase stage, boolean stopped) {
 		static Card from(Production production, int index) {
 			var scene = production.plan.cuts().get(index);
 			var photo = production.photos[index];
 			var url = photo == null ? null : photo.sourceUrl();
 			return new Card(scene.title(), scene.prompt(), creditOf(photo), url != null && url.startsWith("https://") ? url : null,
 					photo == null ? null : photo.license(), photo == null ? null : photo.contentHash(),
-					production.referenceMissing(index), production.cutReady(index));
+					production.referenceMissing(index), production.cutReady(index),
+					production.parallel == null ? null : production.parallel.tasks[index].phase,
+					production.parallel != null && production.parallel.tasks[index].error != null);
 		}
 
 		private static String creditOf(Studio.Photo photo) {

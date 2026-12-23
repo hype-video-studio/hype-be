@@ -8,6 +8,7 @@ import com.trendswhat.hypebe.flow.domain.FlowIdeas;
 import com.trendswhat.hypebe.generation.service.GeminiOmniVideoModel;
 import com.trendswhat.hypebe.production.domain.Production;
 import com.trendswhat.hypebe.production.domain.ProductionWork;
+import com.trendswhat.hypebe.common.DomainException;
 import com.trendswhat.hypebe.production.dto.ProductionDtos.View;
 import com.trendswhat.hypebe.production.repository.ProductionRepository;
 import com.trendswhat.hypebe.studio.domain.Studio;
@@ -59,7 +60,9 @@ class ProductionTest {
 		assertThrows(IllegalStateException.class, () -> p.apply(approve(false)));
 		assertEquals(REVIEW, p.phase);
 		p.apply(approve(true));
-		assertEquals(VIDEO, p.phase);
+		assertEquals(SUGGEST, p.phase);
+		assertEquals(VIDEO, p.parallel.tasks[0].phase);
+		assertEquals(VIDEO, p.parallel.tasks[1].phase);
 		assertThrows(IllegalStateException.class, () -> p.apply(approve(true)));
 		var saved = json.readValue(json.writeValueAsString(p), Production.class);
 		assertEquals("첫 장면", saved.script().cuts().getFirst().scene());
@@ -69,13 +72,20 @@ class ProductionTest {
 		assertTrue(saved.script().hasSourceSound());
 	}
 
+	private void restoreLegacyVideo() {
+		p.apply(approve(true));
+		p.parallel = null;
+		p.phase = VIDEO;
+		p.index = 0;
+	}
+
 	@Test void expiredLeaseNeverReplaysAPaidSubmissionAndDownloadsKeepTheTicket() throws Exception {
 		var repository = mock(ProductionRepository.class);
 		var model = mock(GeminiOmniVideoModel.class);
 		var media = mock(ProductionMedia.class);
 		var worker = new ProductionWorker(repository, null, media, null, model, null, "fixture-key-123");
 		var work = new ProductionWork(UUID.randomUUID(), 1, p, "token", true);
-		p.apply(approve(true));
+		restoreLegacyVideo();
 		worker.run(work);
 		assertEquals("UNCERTAIN", p.error);
 		verifyNoInteractions(model);
@@ -110,7 +120,7 @@ class ProductionTest {
 		var model = mock(GeminiOmniVideoModel.class);
 		var worker = new ProductionWorker(mock(ProductionRepository.class), null, null, null, model, null, "fixture-key-123");
 		var id = UUID.randomUUID();
-		p.apply(approve(true));
+		restoreLegacyVideo();
 		when(model.submit(any())).thenReturn("job-id");
 		when(model.poll(eq("job-id"), any())).thenThrow(new org.springframework.web.client.ResourceAccessException("timeout"))
 				.thenThrow(new GeminiOmniVideoModel.NotReady()).thenReturn("file-id");
@@ -154,7 +164,7 @@ class ProductionTest {
 	}
 
 	@Test void retryOnlyEditsTheFailedCutAndMusicFailureCanFinishWithoutAnotherCharge() {
-		p.apply(approve(true));
+		restoreLegacyVideo();
 		p.index = 1;
 		p.error = "REJECTED";
 		p.apply(new Production.Command(p.revision, "retry", "id", null, "다시 쓴 마지막 장면", null, true));
@@ -197,5 +207,67 @@ class ProductionTest {
 		} finally {
 			files.purgeProject(id);
 		}
+	}
+
+	private ProductionWork claim(int slot) {
+		p.parallel.tasks[slot].lease = UUID.randomUUID().toString();
+		var snapshot = json.readValue(json.writeValueAsString(p), Production.class);
+		return snapshot.parallel.prepare(UUID.randomUUID(), 1, snapshot, slot, false);
+	}
+
+	@Test void outOfOrderResultsAndEarlyMusicChoiceJoinOnlyOnce() {
+		p.apply(approve(true));
+		var first = claim(0);
+		var second = claim(1);
+		var suggestion = claim(2);
+		suggestion.state().music = new Production.Music("배경", "악기", "노래");
+		suggestion.state().phase = MUSIC;
+		p.parallel.merge(p, suggestion);
+		assertEquals(MUSIC, p.phase);
+		var command = new Production.Command(p.revision, "finish", "id", null, "노래", Studio.AudioMode.VOCAL, true);
+		p.apply(command);
+		assertThrows(IllegalStateException.class, () -> p.apply(command));
+		var score = claim(2);
+		second.state().phase = COMPLETE;
+		p.parallel.merge(p, second);
+		assertThrows(DomainException.class, () -> p.parallel.merge(p, second));
+		assertTrue(p.cutReady(1));
+		assertFalse(p.cutReady(0));
+		assertEquals(SCORE, p.phase);
+		score.state().phase = COMPLETE;
+		p.parallel.merge(p, score);
+		assertEquals(VIDEO, p.phase);
+		first.state().phase = COMPLETE;
+		p.parallel.merge(p, first);
+		assertEquals(MIX, p.phase);
+		assertNull(p.parallel);
+		assertTrue(p.cutReady(0) && p.cutReady(1));
+	}
+
+	@Test void retriesOnlyFailedCutAndPreservesProviderCheckpoints() {
+		p.apply(approve(true));
+		var a = claim(0);
+		var b = claim(1);
+		a.state().error = "UNCERTAIN";
+		b.state().phase = POLL_VIDEO;
+		b.state().interactionId = "secret-job";
+		p.parallel.merge(p, a);
+		p.parallel.merge(p, b);
+		assertTrue(View.from(p).cuts().getFirst().stopped());
+		assertFalse(json.writeValueAsString(View.from(p)).contains("secret-job"));
+		assertEquals(2, p.parallel.next());
+		p.apply(new Production.Command(p.revision, "retry", "id", null, "수정", null, true));
+		assertEquals(0, p.parallel.next());
+		assertEquals("수정", p.plan.cuts().getFirst().prompt());
+		assertEquals("secret-job", claim(1).state().interactionId);
+	}
+
+	@Test void noReferencesGoesStraightToReview() {
+		var director = mock(ProductionDirector.class);
+		when(director.plan(p)).thenReturn(p.plan);
+		p.phase = PLAN;
+		var worker = new ProductionWorker(mock(ProductionRepository.class), director, null, null, null, null, "");
+		worker.run(new ProductionWork(UUID.randomUUID(), 1, p, "lease", false));
+		assertEquals(REVIEW, p.phase);
 	}
 }

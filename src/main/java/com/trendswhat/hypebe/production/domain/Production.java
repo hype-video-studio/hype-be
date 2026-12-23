@@ -32,6 +32,7 @@ public final class Production {
 	public UUID revision = UUID.randomUUID();
 	public Phase phase = Phase.PLAN;
 	public String error;
+	public ProductionTasks parallel;
 	public FlowIdeas.Idea idea;
 	public boolean general;
 	public String brief;
@@ -68,6 +69,7 @@ public final class Production {
 	}
 
 	public boolean cutReady(int cut) {
+		if (parallel != null) return cut >= 0 && cut < 2 && parallel.tasks[cut].phase == Phase.COMPLETE;
 		return plan != null && cut >= 0 && cut < plan.cuts().size() && index > cut && phase != Phase.REFERENCES;
 	}
 
@@ -80,8 +82,36 @@ public final class Production {
 		return value.strip();
 	}
 
+	void editCut(String message) {
+		var edits = new ArrayList<>(plan.cuts());
+		var scene = edits.get(index);
+		edits.set(index, new Scene(scene.title(), scene.place(), text(message, 1300), scene.reference()));
+		plan = new Proposal(plan.summary(), edits);
+	}
+
+	void selectMusic(Command c) {
+		mode = c.mode();
+		direction = mode == Studio.AudioMode.SILENT ? "" : text(c.message(), 1200);
+		phase = mode == Studio.AudioMode.SILENT ? Phase.MIX : Phase.SCORE;
+	}
+
+	public long deadline() {
+		if (parallel != null) return parallel.deadline();
+		if (!phase.automatic() || error != null) return Long.MAX_VALUE;
+		return nextAttempt();
+	}
+
+	long nextAttempt() {
+		boolean pending = phase == Phase.POLL_VIDEO || (phase == Phase.DOWNLOAD && (downloadPolls > 0 || downloadFailures > 0));
+		return pending ? System.currentTimeMillis() + 4000 : 0;
+	}
+
 	public void apply(Command c) {
 		if (!idea.id().equals(c.ideaId()) || !revision.equals(c.revision())) throw new IllegalStateException();
+		if (parallel != null) {
+			parallel.command(this, c);
+			return;
+		}
 		if (error != null && c.hasApproval() && "finish".equals(c.action())
 				&& (phase == Phase.SUGGEST || phase == Phase.SCORE) && c.mode() == Studio.AudioMode.SILENT) {
 			mode = Studio.AudioMode.SILENT;
@@ -92,10 +122,7 @@ public final class Production {
 		}
 		if ("retry".equals(c.action()) && error != null && c.hasApproval()) {
 			if (phase == Phase.VIDEO && c.message() != null) {
-				var edits = new ArrayList<>(plan.cuts());
-				var scene = edits.get(index);
-				edits.set(index, new Scene(scene.title(), scene.place(), text(c.message(), 1300), scene.reference()));
-				plan = new Proposal(plan.summary(), edits);
+				editCut(c.message());
 			}
 			if (phase.readingVideo()) {
 				downloadPolls = 0;
@@ -120,13 +147,12 @@ public final class Production {
 				phase = Phase.PLAN;
 				return;
 			}
-			phase = Phase.VIDEO;
+			parallel = new ProductionTasks();
+			parallel.summarize(this);
 			return;
 		}
 		if (phase == Phase.MUSIC && "finish".equals(c.action()) && c.hasApproval() && c.mode() != null) {
-			mode = c.mode();
-			direction = mode == Studio.AudioMode.SILENT ? "" : text(c.message(), 1200);
-			phase = mode == Studio.AudioMode.SILENT ? Phase.MIX : Phase.SCORE;
+			selectMusic(c);
 			return;
 		}
 		throw new IllegalStateException();

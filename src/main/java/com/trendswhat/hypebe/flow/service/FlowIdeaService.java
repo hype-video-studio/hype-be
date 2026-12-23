@@ -80,57 +80,71 @@ public class FlowIdeaService {
 		return result;
 	}
 
-	@Transactional
 	public PlanningThread plan(UUID id, long owner, String previous, String message, int count, PlanningProgress progress) {
 		var start = System.nanoTime();
-		var flow = flows.lockForGeneration(id, owner)
-				.orElseThrow(DomainException::missing);
-		if (studioPlanner.isPresent() || flows.hasStudio(id))
-			throw DomainException.conflict();
-		var turns = new ArrayList<PlanningThread.Turn>();
-		boolean general = flow.thread() != null && flow.thread().general();
-		if (flow.thread() != null) turns.addAll(flow.thread().turns());
-		else if (flow.ideas() != null)
-			turns.add(new PlanningThread.Turn(flow.prompt(), "", List.of(), flow.ideas(), 0));
-		var text = message.isEmpty() ? previous : message;
-		// Recover a committed turn if its last SSE event was lost.
-		if (turns.size() == count + 1 && turns.getLast().message().equals(text))
-			return flow.thread() != null ? flow.thread() : new PlanningThread(turns, flow.prompt(), general);
-		if (!flow.prompt().equals(previous) || turns.size() != count || (count > 0 && message.isEmpty()))
-			throw DomainException.conflict();
-		usage.reserve(owner);
-		var reply = conversation.respond(List.copyOf(turns), text, progress);
-		var pending = reply.action() == VideoConversation.Action.CHAT ? null :
-				new PlanningThread.Pending(reply.topic().strip(), reply.action() != VideoConversation.Action.TRAVEL,
-						reply.action() == VideoConversation.Action.RESEARCH);
-		turns.add(new PlanningThread.Turn(text, reply.answer(), List.copyOf(progress.steps), List.of(),
-				TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)));
-		// Commit the reply independently. Keep the last selectable cards tied to their original topic.
-		var thread = new PlanningThread(turns, flow.prompt(), general, pending);
-		flows.saveThread(id, owner, flow.prompt(), flow.ideas() == null ? null : new FlowIdeas(flow.ideas()), thread);
-		return thread;
+		var token = UUID.randomUUID();
+		var flow = flows.claimPlanning(id, owner, token);
+		boolean saved = false;
+		try {
+			if (studioPlanner.isPresent())
+				throw DomainException.conflict();
+			var turns = new ArrayList<PlanningThread.Turn>();
+			boolean general = flow.thread() != null && flow.thread().general();
+			if (flow.thread() != null) turns.addAll(flow.thread().turns());
+			else if (flow.ideas() != null)
+				turns.add(new PlanningThread.Turn(flow.prompt(), "", List.of(), flow.ideas(), 0));
+			var text = message.isEmpty() ? previous : message;
+			// Recover a committed turn if its last SSE event was lost.
+			if (turns.size() == count + 1 && turns.getLast().message().equals(text))
+				return flow.thread() != null ? flow.thread() : new PlanningThread(turns, flow.prompt(), general);
+			if (!flow.prompt().equals(previous) || turns.size() != count || (count > 0 && message.isEmpty()))
+				throw DomainException.conflict();
+			usage.reserve(owner);
+			var reply = conversation.respond(List.copyOf(turns), text, progress);
+			boolean restyle = reply.action() == VideoConversation.Action.RESTYLE && flow.ideas() != null
+					&& !flow.ideas().isEmpty() && flow.ideas().size() <= 3;
+			var pending = reply.action() == VideoConversation.Action.CHAT ? null :
+					new PlanningThread.Pending(reply.topic().strip(), restyle ? general : reply.action() != VideoConversation.Action.TRAVEL,
+							reply.action() == VideoConversation.Action.RESEARCH || (!restyle && reply.action() == VideoConversation.Action.RESTYLE), restyle);
+			turns.add(new PlanningThread.Turn(text, reply.answer(), List.copyOf(progress.steps), List.of(),
+					TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)));
+			// Commit the reply independently. Keep the last selectable cards tied to their original topic.
+			var thread = new PlanningThread(turns, flow.prompt(), general, pending);
+			flows.saveThread(id, owner, flow.prompt(), flow.ideas() == null ? null : new FlowIdeas(flow.ideas()), thread, token);
+			saved = true;
+			return thread;
+		} finally {
+			if (!saved) flows.releasePlanning(id, token);
+		}
 	}
 
-	@Transactional
 	public PlanningThread completePitches(UUID id, long owner, PlanningThread checkpoint, PlanningProgress progress) {
 		var start = System.nanoTime();
-		var flow = flows.lockForGeneration(id, owner)
-				.orElseThrow(DomainException::missing);
-		if (!checkpoint.equals(flow.thread()) || flows.hasStudio(id) || checkpoint.pending() == null)
-			throw DomainException.conflict();
-		var turns = new ArrayList<>(checkpoint.turns());
-		var last = turns.removeLast();
-		var topic = checkpoint.pending().brief();
-		boolean general = checkpoint.pending().general() || !registered(topic);
-		var prior = flow.ideas() == null ? List.<FlowIdeas.Idea>of() : flow.ideas();
-		boolean research = !checkpoint.pending().general() || Boolean.TRUE.equals(checkpoint.pending().research());
-		var cards = general ? generator.general(topic, prior, progress, research)
-				: generator.generate(topic, owner, progress, prior, last.message());
-		turns.add(new PlanningThread.Turn(last.message(), last.answer(), List.copyOf(progress.steps), cards.ideas(),
-				last.elapsedMs() + TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)));
-		var result = new PlanningThread(turns, topic, general);
-		flows.saveThread(id, owner, topic, cards, result);
-		return result;
+		var token = UUID.randomUUID();
+		var flow = flows.claimPlanning(id, owner, token);
+		boolean saved = false;
+		try {
+			if (!checkpoint.equals(flow.thread()) || checkpoint.pending() == null)
+				throw DomainException.conflict();
+			var turns = new ArrayList<>(checkpoint.turns());
+			var last = turns.removeLast();
+			var topic = checkpoint.pending().brief();
+			boolean restyle = Boolean.TRUE.equals(checkpoint.pending().restyle());
+			boolean general = checkpoint.pending().general() || (!restyle && !registered(topic));
+			var prior = flow.ideas() == null ? List.<FlowIdeas.Idea>of() : flow.ideas();
+			boolean research = !checkpoint.pending().general() || Boolean.TRUE.equals(checkpoint.pending().research());
+			var cards = restyle ? generator.restyle(topic, prior, progress)
+					: general ? generator.general(topic, prior, progress, research)
+					: generator.generate(topic, owner, progress, prior, last.message());
+			turns.add(new PlanningThread.Turn(last.message(), last.answer(), List.copyOf(progress.steps), cards.ideas(),
+					last.elapsedMs() + TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)));
+			var result = new PlanningThread(turns, topic, general);
+			flows.saveThread(id, owner, topic, cards, result, token);
+			saved = true;
+			return result;
+		} finally {
+			if (!saved) flows.releasePlanning(id, token);
+		}
 	}
 
 	private boolean registered(String topic) {

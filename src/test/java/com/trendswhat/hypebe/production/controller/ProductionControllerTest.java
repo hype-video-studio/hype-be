@@ -7,6 +7,8 @@ import java.util.UUID;
 
 import com.trendswhat.hypebe.auth.service.AuthService;
 import com.trendswhat.hypebe.production.service.ProductionService;
+import com.trendswhat.hypebe.production.domain.ProductionChanged;
+import com.trendswhat.hypebe.production.dto.ProductionDtos.View;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -35,5 +37,24 @@ class ProductionControllerTest {
 				.andExpect(content().bytes(new byte[] { 2, 3, 4 }));
 		Files.delete(file);
 		mvc.perform(get(path, project).principal(owner)).andExpect(status().isNotFound());
+	}
+
+	@Test void statusEventsAreScopedToTheOwnedProjectAndCarryNoProviderData() throws Exception {
+		var auth = mock(AuthService.class);
+		var production = mock(ProductionService.class);
+		var controller = new ProductionController(auth, production);
+		var mvc = MockMvcBuilders.standaloneSetup(controller).build();
+		Principal owner = () -> "owner";
+		when(auth.userId(owner)).thenReturn(8L);
+		var project = UUID.randomUUID();
+		var path = "/api/flows/{id}/studio/production/events";
+		mvc.perform(get(path, project).principal(owner)).andExpect(status().isNotFound());
+		when(production.get(project, 8L)).thenReturn(mock(View.class));
+		var result = mvc.perform(get(path, project).principal(owner))
+				.andExpect(request().asyncStarted()).andExpect(header().string("Cache-Control", "no-store")).andReturn();
+		controller.changed(new ProductionChanged(UUID.randomUUID(), true));
+		controller.changed(new ProductionChanged(project, false));
+		org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(3)).untilAsserted(() ->
+				org.junit.jupiter.api.Assertions.assertEquals("data: ready\n\ndata: changed\n\n", result.getResponse().getContentAsString()));
 	}
 }

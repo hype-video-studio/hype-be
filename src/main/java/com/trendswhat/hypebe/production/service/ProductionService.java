@@ -8,6 +8,7 @@ import com.trendswhat.hypebe.flow.repository.FlowRepository;
 import com.trendswhat.hypebe.production.domain.Production;
 import com.trendswhat.hypebe.production.dto.ProductionDtos.View;
 import com.trendswhat.hypebe.production.repository.ProductionRepository;
+import com.trendswhat.hypebe.studio.domain.Studio;
 import com.trendswhat.hypebe.studio.repository.StudioRepository;
 import com.trendswhat.hypebe.studio.service.StudioFiles;
 import org.springframework.stereotype.Service;
@@ -46,6 +47,7 @@ public class ProductionService {
 			return View.from(p);
 		}
 		var p = repository.find(id, owner).orElseThrow(DomainException::conflict);
+		var before = p.phase;
 		try {
 			p.apply(c);
 		} catch (IllegalArgumentException ex) {
@@ -53,7 +55,9 @@ public class ProductionService {
 		} catch (IllegalStateException ex) {
 			throw DomainException.conflict();
 		}
-		if (p.phase.automatic() && p.phase != Production.Phase.MIX && !p.phase.readingVideo()) reserve(owner);
+		if ("approve".equals(c.action()) || "revise".equals(c.action())
+				|| ("finish".equals(c.action()) && c.mode() != Studio.AudioMode.SILENT)
+				|| ("retry".equals(c.action()) && !before.readingVideo() && before != Production.Phase.MIX)) reserve(owner);
 		repository.save(id, p, null);
 		return View.from(p);
 	}

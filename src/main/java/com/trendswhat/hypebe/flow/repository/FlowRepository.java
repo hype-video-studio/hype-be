@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import com.trendswhat.hypebe.common.DomainException;
 import com.trendswhat.hypebe.flow.domain.Flow;
 import com.trendswhat.hypebe.flow.domain.FlowIdeas;
 import com.trendswhat.hypebe.flow.domain.PlanningThread;
@@ -12,6 +13,7 @@ import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.jdbc.UncategorizedSQLException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.json.JsonMapper;
 
 @Repository
@@ -105,9 +107,11 @@ public class FlowRepository {
 	}
 
 	private Optional<Flow> read(UUID id, long ownerId, boolean lock) {
-		return db.sql("SELECT prompt, ideas, planning_thread FROM flow WHERE id = ? AND user_id = ? AND deleted_at IS NULL" + (lock ? " FOR UPDATE NOWAIT" : ""))
+		return db.sql("SELECT prompt, ideas, planning_thread, planning_until > CURRENT_TIMESTAMP(6) AS planning_busy FROM flow WHERE id = ? AND user_id = ? AND deleted_at IS NULL" + (lock ? " FOR UPDATE NOWAIT" : ""))
 				.params(id.toString(), ownerId)
 				.query((rs, row) -> {
+					if (lock && rs.getBoolean("planning_busy"))
+						throw new CannotAcquireLockException("Planning already in progress");
 					String stored = rs.getString("ideas");
 					String thread = rs.getString("planning_thread");
 					return new Flow(rs.getString("prompt"), stored == null ? null : json.readValue(stored, FlowIdeas.class).ideas(),
@@ -120,11 +124,30 @@ public class FlowRepository {
 				.param(id.toString()).query(Boolean.class).single();
 	}
 
-	public void saveThread(UUID id, long owner, String prompt, FlowIdeas ideas, PlanningThread thread) {
+	@Transactional
+	public Flow claimPlanning(UUID id, long owner, UUID token) {
+		var flow = lockForGeneration(id, owner).orElseThrow(DomainException::missing);
+		if (hasStudio(id)) throw DomainException.conflict();
 		db.sql("""
-				UPDATE flow SET prompt = ?, ideas = ?, planning_thread = ?, edited_at = CURRENT_TIMESTAMP(6)
-				WHERE id = ? AND user_id = ? AND deleted_at IS NULL
-				""").params(prompt, ideas == null ? null : json.writeValueAsString(ideas), json.writeValueAsString(thread), id.toString(), owner).update();
+				UPDATE flow SET planning_token=?, planning_until=TIMESTAMPADD(MINUTE, 8, CURRENT_TIMESTAMP(6))
+				WHERE id=? AND user_id=?
+				""").params(token.toString(), id.toString(), owner).update();
+		return flow;
+	}
+
+	public void releasePlanning(UUID id, UUID token) {
+		db.sql("UPDATE flow SET planning_token=NULL, planning_until=NULL WHERE id=? AND planning_token=?")
+				.params(id.toString(), token.toString()).update();
+	}
+
+	public void saveThread(UUID id, long owner, String prompt, FlowIdeas ideas, PlanningThread thread, UUID token) {
+		int changed = db.sql("""
+				UPDATE flow SET prompt = ?, ideas = ?, planning_thread = ?, edited_at = CURRENT_TIMESTAMP(6),
+					planning_token=NULL, planning_until=NULL
+				WHERE id = ? AND user_id = ? AND deleted_at IS NULL AND planning_token=?
+				AND NOT EXISTS (SELECT 1 FROM flow_studio WHERE flow_id=?)
+				""").params(prompt, ideas == null ? null : json.writeValueAsString(ideas), json.writeValueAsString(thread), id.toString(), owner, token.toString(), id.toString()).update();
+		if (changed != 1) throw DomainException.conflict();
 	}
 
 	public void saveIdeas(UUID id, long ownerId, FlowIdeas result) {
