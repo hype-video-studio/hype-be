@@ -60,7 +60,7 @@ class FlowController {
 	@PostMapping(value = "/api/flows", consumes = MediaType.APPLICATION_JSON_VALUE)
 	@ResponseStatus(HttpStatus.CREATED)
 	CreatedFlow create(@Valid @RequestBody Prompt input, Principal user) {
-		return new CreatedFlow(flows.create(auth.userId(user), input.prompt()));
+		return new CreatedFlow(flows.create(auth.userId(user), input.prompt(), input.requestId()));
 	}
 
 	@GetMapping("/api/flows/{id}")
