@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import com.trendswhat.hypebe.MapperTestConfig;
 import com.trendswhat.hypebe.auth.repository.UserRepository;
 import com.trendswhat.hypebe.flow.repository.CityPromotionCatalog;
 import com.trendswhat.hypebe.flow.service.TourismIdeaGenerator;
@@ -17,8 +18,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.MockMvcPrint;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextImpl;
@@ -36,6 +37,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+@Import(MapperTestConfig.class)
 @SpringBootTest(properties = {
 		"spring.autoconfigure.exclude=org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration",
 		"GOOGLE_CLIENT_ID=test-client",
@@ -49,7 +51,6 @@ class PhotoChoiceSecurityTest {
 
 	@Autowired MockMvc mvc;
 	@Autowired ObjectMapper json;
-	@MockitoBean JdbcClient db;
 	@MockitoBean CityPromotionCatalog catalog;
 	@MockitoBean TourismIdeaGenerator ideas;
 	@MockitoBean UserRepository users;

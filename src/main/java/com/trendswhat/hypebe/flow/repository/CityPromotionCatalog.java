@@ -11,7 +11,6 @@ import java.util.stream.Collectors;
 import com.trendswhat.hypebe.flow.domain.FlowIdeas;
 import com.trendswhat.hypebe.flow.domain.IdeaIdentity;
 import com.trendswhat.hypebe.flow.domain.LocalPlaceNames;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
 @Repository
@@ -32,9 +31,9 @@ public class CityPromotionCatalog {
 	private static final Pattern MULTI_AREA = Pattern.compile("비교|또는|\\s및\\s|\\s하고\\s|대비");
 	private static final List<String> THEMES = List.of("여행의 첫인상", "장소를 따라 걷는 길", "여행의 여운");
 
-	private final JdbcClient db;
+	private final CityPromotionCatalogMapper db;
 
-	CityPromotionCatalog(JdbcClient db) {
+	CityPromotionCatalog(CityPromotionCatalogMapper db) {
 		this.db = db;
 	}
 
@@ -106,42 +105,19 @@ public class CityPromotionCatalog {
 		var parts = query.split("\\s+", 2);
 		var area = parts.length == 2 ? parts[0] : "";
 		var match = parts[parts.length - 1].replaceAll("\\s+", "");
-		return db.sql("""
-				SELECT title, SUBSTRING_INDEX(TRIM(COALESCE(address, '')), ' ', 2) AS locality
-				FROM tourism_places
-				WHERE CHAR_LENGTH(title) BETWEEN 2 AND 100
-				  AND (LOCATE(:full, REPLACE(title, ' ', '')) > 0
-				    OR (:area <> '' AND LOCATE(:area, SUBSTRING_INDEX(TRIM(address), ' ', 2)) > 0
-				      AND LOCATE(:name, REPLACE(title, ' ', '')) > 0))
-				ORDER BY (REPLACE(title, ' ', '') = :full) DESC, (REPLACE(title, ' ', '') = :name) DESC,
-				    CHAR_LENGTH(title), content_id
-				LIMIT 32
-				""").param("full", query.replaceAll("\\s+", "")).param("area", area).param("name", match)
-				.query((row, index) -> new EditorPlace(row.getString("title").split(" \\[", 2)[0].strip(),
-						row.getString("locality"))).list();
+		return db.searchForEditor(query.replaceAll("\\s+", ""), area, match).stream()
+				.map(row -> new EditorPlace(row.title().split(" \\[", 2)[0].strip(),
+						row.locality())).toList();
 	}
 
 	public Optional<String> registeredName(String value) {
-		return db.sql("""
-				SELECT title FROM tourism_places WHERE CHAR_LENGTH(title) BETWEEN 2 AND 160
-				  AND (title = :value OR ((LOCATE('(', title) > 0 OR LOCATE('[', title) > 0)
-				    AND TRIM(REGEXP_REPLACE(title, :annotations, '')) = :value))
-				ORDER BY content_id LIMIT 10
-				""").param("value", value).param("annotations", PARENS.pattern()).query(String.class).list().stream()
+		return db.registeredName(value, PARENS.pattern()).stream()
 				.flatMap(title -> java.util.stream.Stream.of(title, PARENS.matcher(title).replaceAll("").strip()))
 				.filter(value::equals).findFirst();
 	}
 
 	private List<Landmark> exactTitle(String title, String area) {
-		return db.sql("""
-				SELECT title, address, LEFT(COALESCE(overview, ''), 500) AS overview FROM tourism_places
-				WHERE REPLACE(TRIM(SUBSTRING_INDEX(title, ' [', 1)), ' ', '') = :title
-				  AND (:area = '' OR LOCATE(:area, address) > 0)
-				  AND COALESCE(address, '') <> '' AND CHAR_LENGTH(title) BETWEEN 2 AND 100
-				ORDER BY content_id LIMIT 2
-				""").param("title", title.replace(" ", "")).param("area", area)
-				.query((row, index) -> new Landmark(row.getString("title"), row.getString("address"),
-						row.getString("overview"))).list();
+		return db.exactTitle(title.replace(" ", ""), area);
 	}
 
 	public Optional<SearchHint> searchHint(String prompt) {
@@ -214,15 +190,7 @@ public class CityPromotionCatalog {
 			if (word.endsWith("산")) names.add(word + "국립공원");
 		}
 		if (names.isEmpty()) return Optional.empty();
-		record Location(String code, String province, String district, String name) {}
-		var matches = db.sql("""
-				SELECT DISTINCT region_code, SUBSTRING_INDEX(TRIM(address), ' ', 1) AS province,
-				       SUBSTRING_INDEX(SUBSTRING_INDEX(TRIM(address), ' ', 2), ' ', -1) AS district,
-				       REPLACE(TRIM(SUBSTRING_INDEX(SUBSTRING_INDEX(title, ' [', 1), '(', 1)), ' ', '') AS place_name
-				FROM tourism_places WHERE image_license = 'Type1' AND address LIKE '% %'
-				  AND REPLACE(TRIM(SUBSTRING_INDEX(SUBSTRING_INDEX(title, ' [', 1), '(', 1)), ' ', '') IN (:names)
-				""").param("names", names).query((row, index) -> new Location(row.getString("region_code"),
-						row.getString("province"), row.getString("district"), row.getString("place_name"))).list();
+		var matches = db.locations(names);
 		if (matches.isEmpty()) return Optional.empty();
 		var first = matches.getFirst();
 		if (first.code() == null || !matches.stream().allMatch(loc -> first.code().equals(loc.code()))) return Optional.empty();
@@ -246,27 +214,16 @@ public class CityPromotionCatalog {
 			names.add(area.area() + word + "거리");
 		}
 		if (names.isEmpty()) return List.of();
-		return db.sql("""
-				SELECT DISTINCT title FROM tourism_places WHERE region_code = :region
-				  AND (:district = '' OR SUBSTRING_INDEX(SUBSTRING_INDEX(TRIM(address), ' ', 2), ' ', -1) = :district)
-				  AND REPLACE(TRIM(title), ' ', '') IN (:names) AND CHAR_LENGTH(title) <= 80
-				""").param("region", area.code()).param("district", area.district())
-				.param("names", names).query(String.class).list();
+		return db.localStreetNames(area.code(), area.district(), names);
 	}
 
 	public record Candidate(String name, String category) {}
 
 	public List<Candidate> localCandidates(SearchHint area) {
-		return db.sql("""
-				SELECT title, COALESCE(category_3, '') AS category FROM tourism_places WHERE region_code = :region
-				  AND (:district = '' OR SUBSTRING_INDEX(SUBSTRING_INDEX(TRIM(address), ' ', 2), ' ', -1) = :district)
-				  AND (:cityOnly = FALSE OR SUBSTRING_INDEX(TRIM(address), ' ', 2) LIKE '%구')
-				  AND image_license = 'Type1' AND CHAR_LENGTH(title) BETWEEN 2 AND 80
-				ORDER BY content_id
-				""").param("region", area.code()).param("district", area.district())
-				.param("cityOnly", area.area().equals("광주") && area.district().isEmpty())
-				.query((row, index) -> new Candidate(PARENS.matcher(row.getString("title")).replaceAll("").strip(),
-						row.getString("category"))).list().stream().filter(place -> !place.name().isBlank())
+		boolean cityOnly = area.area().equals("광주") && area.district().isEmpty();
+		return db.localCandidates(area.code(), area.district(), cityOnly).stream()
+				.map(row -> new Candidate(PARENS.matcher(row.title()).replaceAll("").strip(), row.category()))
+				.filter(place -> !place.name().isBlank())
 				.distinct().toList();
 	}
 
@@ -276,18 +233,7 @@ public class CityPromotionCatalog {
 		var subject = overviewSubject(prompt);
 		if (subject.isEmpty()) return Optional.empty();
 		return resolve(subject.get(), areas()).flatMap(area -> {
-			var candidates = db.sql("""
-					SELECT content_id, title, COALESCE(category_2, '') AS category,
-					       SUBSTRING_INDEX(SUBSTRING_INDEX(TRIM(address), ' ', 2), ' ', -1) AS locality
-					FROM tourism_places
-					WHERE region_code = :region
-					  AND (:district = '' OR SUBSTRING_INDEX(SUBSTRING_INDEX(TRIM(address), ' ', 2), ' ', -1) = :district)
-					  AND image_license = 'Type1' AND COALESCE(image_url, '') <> ''
-					  AND COALESCE(address, '') <> '' AND CHAR_LENGTH(title) BETWEEN 2 AND 100
-					ORDER BY (LEFT(title, CHAR_LENGTH(:label)) = :label) DESC, content_id
-					""").param("region", area.code()).param("district", area.district()).param("label", area.label())
-					.query((row, index) -> new Place(row.getLong("content_id"), row.getString("title"),
-							row.getString("category"), row.getString("locality"))).list();
+			var candidates = db.routesFor(area.code(), area.district(), area.label());
 			var routes = distinctRoutes(candidates);
 			return routes.isEmpty() ? Optional.empty() : Optional.of(new Routes(area, routes));
 		});
@@ -301,24 +247,7 @@ public class CityPromotionCatalog {
 	}
 
 	private List<Area> areas() {
-		return db.sql("""
-				WITH address_counts AS (
-				    SELECT region_code, SUBSTRING_INDEX(TRIM(address), ' ', 1) AS province,
-				           SUBSTRING_INDEX(SUBSTRING_INDEX(TRIM(address), ' ', 2), ' ', -1) AS locality,
-				           COUNT(*) AS listings
-				    FROM tourism_places WHERE region_code IS NOT NULL AND address LIKE '% %'
-				    GROUP BY region_code, province, locality
-				), province_counts AS (
-				    SELECT region_code, province, SUM(listings) AS listings FROM address_counts GROUP BY region_code, province
-				), matching_codes AS (
-				    SELECT region_code, province,
-				           DENSE_RANK() OVER (PARTITION BY province ORDER BY listings DESC) AS rank_by_count
-				    FROM province_counts
-				)
-				SELECT address_counts.region_code, address_counts.province, locality
-				FROM address_counts JOIN matching_codes USING (region_code, province)
-				WHERE rank_by_count = 1
-				""").query((row, index) -> new Area(row.getString("region_code"), row.getString("province"), row.getString("locality"))).list();
+		return db.areas();
 	}
 
 	static Optional<Area> resolve(String subject, List<Area> addresses) {

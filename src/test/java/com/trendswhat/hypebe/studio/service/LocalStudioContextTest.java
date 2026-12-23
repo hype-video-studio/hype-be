@@ -3,15 +3,17 @@ package com.trendswhat.hypebe.studio.service;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+import com.trendswhat.hypebe.MapperTestConfig;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+@Import(MapperTestConfig.class)
 @SpringBootTest(properties = {
 		"spring.autoconfigure.exclude=org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration",
 		"GOOGLE_CLIENT_ID=test-client",
@@ -21,7 +23,6 @@ import static org.junit.jupiter.api.Assertions.*;
 		"studio.worker.enabled=false"
 })
 class LocalStudioContextTest {
-	@MockitoBean private JdbcClient db;
 	@MockitoBean private LocalVideoWorker worker;
 
 	@Test

@@ -1,19 +1,17 @@
 package com.trendswhat.hypebe.studio.service;
 
-import java.sql.ResultSet;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import com.trendswhat.hypebe.flow.domain.PlaceImages;
 import com.trendswhat.hypebe.flow.domain.TravelDestination;
+import com.trendswhat.hypebe.flow.repository.TourismPlaceMapper;
 import com.trendswhat.hypebe.flow.repository.TourismPlaceRepository;
 import com.trendswhat.hypebe.flow.service.TravelDestinations;
 import com.trendswhat.hypebe.studio.domain.ShotLight;
 import com.trendswhat.hypebe.studio.domain.Studio;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
-import org.springframework.jdbc.core.RowMapper;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 import tools.jackson.databind.ObjectMapper;
@@ -25,7 +23,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 class PlacePhotosTest {
-	private final JdbcClient db = mock(JdbcClient.class);
+	private final TourismPlaceMapper db = mock(TourismPlaceMapper.class);
 	private final TravelDestinations destinations = mock(TravelDestinations.class);
 	private final RestClient.Builder web = RestClient.builder();
 	private final MockRestServiceServer remote = MockRestServiceServer.bindTo(web).build();
@@ -39,16 +37,11 @@ class PlacePhotosTest {
 
 	@Test
 	void prioritizesLocalPhotoRowsAndOnlyAcceptsUsableLicensesAndHosts() throws Exception {
-		var row = mock(ResultSet.class);
-		when(row.getLong("content_id")).thenReturn(42L);
-		when(row.getString("image_license")).thenReturn("Type1");
-		when(row.getString("image_url")).thenReturn("http://tong.visitkorea.or.kr/primary.jpg");
-		when(row.getString("images")).thenReturn("""
+		mockRowForAlias(new PlaceImages(42L, "Type1", "http://tong.visitkorea.or.kr/primary.jpg", """
 				[{"cpyrhtDivCd":"Type1","originimgurl":"https://tong.visitkorea.or.kr/extra.jpg"},
 				{"cpyrhtDivCd":"Type1","originimgurl":"https://tong.visitkorea.or.kr.invalid/wrong.jpg"},
 				{"cpyrhtDivCd":"Type3","originimgurl":"https://tong.visitkorea.or.kr/restricted.jpg"}]
-				""");
-		mockRowForAlias(row);
+				"""));
 		var places = photos("fixture");
 		try (var result = places.realPhotos("경주 월정교 [야경]", failures::incrementAndGet)) {
 			verifyNoInteractions(db);
@@ -61,7 +54,6 @@ class PlacePhotosTest {
 
 	@Test
 	void usesAreaToChooseTourApiPlaceAndKeepsPrimaryPhotoIfDetailsFail() {
-		mockRowForAlias(null);
 		expect("apis.data.go.kr", "searchKeyword2", NO_TOUR_ITEMS);
 		expect("apis.data.go.kr", "searchKeyword2", """
 				{"response":{"header":{"resultCode":"0000"},"body":{"totalCount":2,"items":{"item":[
@@ -81,7 +73,6 @@ class PlacePhotosTest {
 
 	@Test
 	void verifiesCommonsLocationDescriptionAndLicenseAfterAnExactWikiMiss() {
-		mockRowForAlias(null);
 		expect("ko.wikipedia.org", "titles=", NO_WIKI_PAGE);
 		expect("commons.wikimedia.org", "gsrsearch=", "{\"batchcomplete\":true}");
 		expect("commons.wikimedia.org", "gsrsearch=", """
@@ -98,7 +89,6 @@ class PlacePhotosTest {
 
 	@Test
 	void reportsApiErrorsWithoutTreatingCleanMissesAsErrors() {
-		mockRowForAlias(null);
 		expect("apis.data.go.kr", "searchKeyword2", """
 				{"response":{"header":{"resultCode":"30","resultMsg":"service unavailable"}}}
 				""");
@@ -118,7 +108,6 @@ class PlacePhotosTest {
 
 	@Test
 	void creditsTheContributorInsteadOfClaimingTheirPhotographAsOurOwn() {
-		mockRowForAlias(null);
 		expect("ko.wikipedia.org", "titles=", NO_WIKI_PAGE);
 		String file = commonsFile("photo", "월정교", "cc-by-4.0")
 				.replace("Creator", "본인 촬영")
@@ -134,7 +123,6 @@ class PlacePhotosTest {
 
 	@Test
 	void triesTheSeparateCommonsFileIndexWhenFullTextSearchIsBusy() {
-		mockRowForAlias(null);
 		expect("ko.wikipedia.org", "titles=", NO_WIKI_PAGE);
 		expect("commons.wikimedia.org", "gsrsearch=", """
 				{"error":{"code":"cirrussearch-too-busy-error"}}
@@ -150,7 +138,6 @@ class PlacePhotosTest {
 
 	@Test
 	void reportsFailureIfBothCommonsIndexesAreDown() {
-		mockRowForAlias(null);
 		expect("ko.wikipedia.org", "titles=", NO_WIKI_PAGE);
 		expect("commons.wikimedia.org", "gsrsearch=", """
 				{"error":{"code":"cirrussearch-too-busy-error"}}
@@ -170,7 +157,6 @@ class PlacePhotosTest {
 	}
 
 	@Test void looksForARealTimeSpecificPhotoWithoutSendingSceneText() {
-		mockRowForAlias(null);
 		expect("ko.wikipedia.org", "titles=", NO_WIKI_PAGE);
 		expect("commons.wikimedia.org", "night", """
 				{"query":{"pages":[%s]}}
@@ -186,14 +172,11 @@ class PlacePhotosTest {
 	}
 
 	@Test void leavesBudgetForAnActualNightPhotoAndSkipsTheBroadSearchAfterAMatch() throws Exception {
-		var row = mock(ResultSet.class);
-		when(row.getLong("content_id")).thenReturn(42L);
-		when(row.getString("images")).thenReturn(java.util.stream.IntStream.range(0, 18)
+		mockRowForAlias(new PlaceImages(42L, null, null, java.util.stream.IntStream.range(0, 18)
 				.mapToObj(i -> """
 						{"cpyrhtDivCd":"Type1","originimgurl":"https://tong.visitkorea.or.kr/day-%s.jpg"}
 						""".formatted(i))
-				.collect(java.util.stream.Collectors.joining(",", "[", "]")));
-		mockRowForAlias(row);
+				.collect(java.util.stream.Collectors.joining(",", "[", "]"))));
 		expect("ko.wikipedia.org", "titles=", NO_WIKI_PAGE);
 		expect("commons.wikimedia.org", "night", """
 				{"query":{"pages":[%s]}}
@@ -219,24 +202,8 @@ class PlacePhotosTest {
 		}).andRespond(withSuccess(body, MediaType.APPLICATION_JSON));
 	}
 
-	private void mockRowForAlias(ResultSet row) {
-		var normal = mock(JdbcClient.StatementSpec.class, RETURNS_SELF);
-		var alias = mock(JdbcClient.StatementSpec.class, RETURNS_SELF);
-		when(db.sql(anyString())).thenReturn(normal);
-		when(normal.param("ignoreAnnotations", true)).thenReturn(alias);
-		mapRow(normal, null);
-		mapRow(alias, row);
-	}
-
-	@SuppressWarnings("unchecked")
-	private void mapRow(JdbcClient.StatementSpec statement, ResultSet row) {
-		JdbcClient.MappedQuerySpec<PlaceImages> result = mock(JdbcClient.MappedQuerySpec.class);
-		when(statement.query(org.mockito.ArgumentMatchers.<RowMapper<PlaceImages>>any())).thenAnswer(call -> {
-			RowMapper<PlaceImages> mapper = call.getArgument(0);
-			List<PlaceImages> rows = row == null ? List.of() : List.of(mapper.mapRow(row, 0));
-			when(result.list()).thenReturn(rows);
-			return result;
-		});
+	private void mockRowForAlias(PlaceImages row) {
+		when(db.photos(anyString(), anyString(), eq(true), anyString())).thenReturn(List.of(row));
 	}
 
 	private static String commonsFile(String filename, String caption, String license) {

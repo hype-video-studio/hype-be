@@ -4,6 +4,7 @@ import java.util.List;
 
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
+import org.apache.ibatis.annotations.Mapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -68,9 +69,17 @@ class ArchitectureTest {
 	}
 
 	@Test
-	void onlyRepositoriesUseJdbc() {
+	void domainQueriesUseMyBatisMappers() {
+		classes().that().areAnnotatedWith(Mapper.class)
+				.should().beInterfaces().andShould().resideInAPackage("..repository..").check(application);
+		noClasses().should().dependOnClassesThat()
+				.resideInAnyPackage("org.springframework.jdbc.core..").check(application);
+	}
+
+	@Test
+	void onlyRepositoriesAccessPersistence() {
 		noClasses().that().resideOutsideOfPackage("..repository..")
-				.should().dependOnClassesThat().resideInAnyPackage("java.sql..", "org.springframework.jdbc..")
+				.should().dependOnClassesThat().resideInAnyPackage("java.sql..", "org.springframework.jdbc..", "org.apache.ibatis..")
 				.check(application);
 	}
 }

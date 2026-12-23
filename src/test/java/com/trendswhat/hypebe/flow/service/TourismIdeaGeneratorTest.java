@@ -9,6 +9,7 @@ import com.trendswhat.hypebe.flow.domain.FlowIdeas;
 import com.trendswhat.hypebe.flow.domain.PlanningThread;
 import com.trendswhat.hypebe.flow.domain.TravelDestination;
 import com.trendswhat.hypebe.flow.repository.CityPromotionCatalog;
+import com.trendswhat.hypebe.flow.repository.TourismPlaceMapper;
 import com.trendswhat.hypebe.flow.repository.TourismPlaceRepository;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -19,7 +20,6 @@ import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.openai.responses.HostedTool;
 import org.springframework.ai.openai.responses.OpenAiResponsesChatModel;
 import org.springframework.ai.openai.responses.OpenAiResponsesChatOptions;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import tools.jackson.databind.json.JsonMapper;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -27,7 +27,7 @@ import static org.mockito.Mockito.*;
 
 class TourismIdeaGeneratorTest {
 	private final CityPromotionCatalog catalog = mock(CityPromotionCatalog.class);
-	private final JdbcClient db = mock(JdbcClient.class);
+	private final TourismPlaceMapper db = mock(TourismPlaceMapper.class);
 	private final JsonMapper json = JsonMapper.builder().build();
 	private final OpenAiResponsesChatModel model = mock(OpenAiResponsesChatModel.class);
 	private final LocalPlaces places = new LocalPlaces();

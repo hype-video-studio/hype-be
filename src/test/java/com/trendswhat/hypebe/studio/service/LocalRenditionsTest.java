@@ -14,11 +14,11 @@ import com.trendswhat.hypebe.generation.domain.WanVideo;
 import com.trendswhat.hypebe.generation.repository.VideoQuota;
 import com.trendswhat.hypebe.studio.domain.Studio;
 import com.trendswhat.hypebe.studio.dto.StudioDtos;
+import com.trendswhat.hypebe.studio.repository.RenditionMapper;
 import com.trendswhat.hypebe.studio.repository.RenditionRepository;
 import com.trendswhat.hypebe.studio.repository.StudioRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -108,13 +108,8 @@ class LocalRenditionsTest {
 	}
 
 	@Test void retainsTheLegacyDefaultAndRollsBackOnlyNewFiles(@TempDir Path storage) throws Exception {
-		var db = mock(JdbcClient.class);
-		var sql = mock(JdbcClient.StatementSpec.class, RETURNS_SELF);
-		@SuppressWarnings("unchecked")
-		JdbcClient.MappedQuerySpec<String> locked = mock(JdbcClient.MappedQuerySpec.class);
-		when(db.sql(anyString())).thenReturn(sql);
-		when(sql.query(String.class)).thenReturn(locked);
-		when(locked.optional()).thenReturn(Optional.of(flow.toString()));
+		var db = mock(RenditionMapper.class);
+		when(db.lock(eq(flow.toString()), anyLong())).thenReturn(Optional.of(flow.toString()));
 		var media = new StudioFiles();
 		ReflectionTestUtils.setField(media, "root", storage);
 		var initial = media.video(flow);
@@ -133,9 +128,9 @@ class LocalRenditionsTest {
 		TransactionSynchronizationManager.initSynchronization();
 		try {
 			service.publish(target, 42L, new LocalRenditions.Original(job), ready);
-			verify(sql).param("legacy", true);
-			verify(sql).param("legacy", false);
-			verify(db, never()).sql(contains("SET status = 'COMPLETE'"));
+			verify(db).insert(any(), any(), eq(true), any(), any(), any(), any());
+			verify(db).insert(any(), any(), eq(false), any(), any(), any(), any());
+			verify(db, never()).complete(any(), any());
 			verify(timelines).snapshot(flow, "legacy", target);
 			assertEquals("initial", Files.readString(initial));
 			assertEquals("ready", Files.readString(media.video(flow, target)));
@@ -150,13 +145,8 @@ class LocalRenditionsTest {
 	}
 
 	@Test void aSlowFirstRenderCannotOverwriteANewerDraft(@TempDir Path root) {
-		var db = mock(JdbcClient.class);
-		var query = mock(JdbcClient.StatementSpec.class, RETURNS_SELF);
-		@SuppressWarnings("unchecked")
-		JdbcClient.MappedQuerySpec<String> lock = mock(JdbcClient.MappedQuerySpec.class);
-		when(db.sql(anyString())).thenReturn(query);
-		when(query.query(String.class)).thenReturn(lock);
-		when(lock.optional()).thenReturn(Optional.of(flow.toString()));
+		var db = mock(RenditionMapper.class);
+		when(db.lock(eq(flow.toString()), anyLong())).thenReturn(Optional.of(flow.toString()));
 		var changed = new Studio.Script("다른 탭에서 수정한 제목", null, story.cuts());
 		var current = new Studio.Job(flow, "제주", Studio.Status.REVIEW, choice, changed, List.of(),
 				null, null, null, "changed", null, "local", "{}");
@@ -166,7 +156,7 @@ class LocalRenditionsTest {
 		assertEquals(DomainException.Reason.CONFLICT, assertThrows(DomainException.class,
 				() -> service.publish(target, 42L, original, root.resolve("ready.mp4"))).reason());
 		verifyNoInteractions(files);
-		verify(query, never()).update();
+		verify(db, never()).insert(any(), any(), anyBoolean(), any(), any(), any(), any());
 	}
 
 	@Test void useThePublishedSnapshotEvenIfTheLastAttemptUsedDifferentInputs() {

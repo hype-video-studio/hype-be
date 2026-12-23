@@ -14,6 +14,7 @@ import com.trendswhat.hypebe.flow.domain.RecentFlow;
 import com.trendswhat.hypebe.flow.repository.CityPromotionCatalog;
 import com.trendswhat.hypebe.flow.repository.FlowRepository;
 import com.trendswhat.hypebe.flow.service.TourismIdeaGenerator;
+import com.trendswhat.hypebe.project.repository.ProjectTrashMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -24,7 +25,6 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.http.MediaType;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextImpl;
@@ -38,10 +38,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.RETURNS_SELF;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -66,7 +64,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 		"studio.worker.enabled=false"
 })
 @AutoConfigureMockMvc
-@Import(HypeBeApplicationTests.ApiProbe.class)
+@Import({HypeBeApplicationTests.ApiProbe.class, MapperTestConfig.class})
 class HypeBeApplicationTests {
 	@Autowired
 	private MockMvc mvc;
@@ -84,7 +82,7 @@ class HypeBeApplicationTests {
 	private CityPromotionCatalog catalog;
 
 	@MockitoBean
-	private JdbcClient db;
+	private ProjectTrashMapper db;
 
 	@Test
 	void anonymousProfileRequiresAuthentication() throws Exception {
@@ -325,26 +323,20 @@ class HypeBeApplicationTests {
 
 		when(users.idForSubject("owner")).thenReturn(42L);
 		when(users.idForSubject("other")).thenReturn(43L);
-		var selected = mock(JdbcClient.StatementSpec.class, RETURNS_SELF);
-		var update = mock(JdbcClient.StatementSpec.class, RETURNS_SELF);
-		when(db.sql(contains("SELECT f.id"))).thenReturn(selected);
-		when(db.sql(contains("UPDATE flow SET"))).thenReturn(update);
-		when(db.sql(contains("UPDATE users SET pending_video"))).thenReturn(mock(JdbcClient.StatementSpec.class, RETURNS_SELF));
-		@SuppressWarnings("unchecked") JdbcClient.MappedQuerySpec<String> ids = mock(JdbcClient.MappedQuerySpec.class);
-		when(selected.query(String.class)).thenReturn(ids);
-		when(ids.list()).thenReturn(List.of()).thenReturn(List.of(id.toString()));
-		when(update.update()).thenReturn(1);
+		var ids = List.of(id.toString());
+		when(db.eligible(43L, ids)).thenReturn(List.of());
+		when(db.eligible(42L, ids)).thenReturn(ids);
+		when(db.moveBatch(42L, ids)).thenReturn(1);
 
 		mvc.perform(post(path).session(signedIn("other")).contentType(MediaType.APPLICATION_JSON).content(body))
 				.andExpect(status().isConflict());
-		verify(selected).param("owner", 43L);
-		verifyNoInteractions(update);
+		verify(db).eligible(43L, ids);
+		verify(db, org.mockito.Mockito.never()).moveBatch(org.mockito.ArgumentMatchers.anyLong(), any());
 		mvc.perform(post(path).session(signedIn("owner")).contentType(MediaType.APPLICATION_JSON).content(body))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.count").value(1));
-		verify(selected).param("owner", 42L);
-		verify(update).param("owner", 42L);
-		verify(update).param("ids", List.of(id.toString()));
-		verify(update).update();
+		verify(db).eligible(42L, ids);
+		verify(db).moveBatch(42L, ids);
+		verify(db).clearPending(42L, ids);
 	}
 
 	@Test

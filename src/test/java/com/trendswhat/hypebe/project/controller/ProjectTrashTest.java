@@ -11,8 +11,8 @@ import java.util.UUID;
 import com.trendswhat.hypebe.auth.repository.UserRepository;
 import com.trendswhat.hypebe.auth.service.AuthService;
 import com.trendswhat.hypebe.common.DomainException;
-import com.trendswhat.hypebe.project.domain.TrashSnapshot;
 import com.trendswhat.hypebe.project.dto.ProjectTrashDtos;
+import com.trendswhat.hypebe.project.repository.ProjectTrashMapper;
 import com.trendswhat.hypebe.project.repository.ProjectTrashRepository;
 import com.trendswhat.hypebe.project.service.ProjectCopies;
 import com.trendswhat.hypebe.project.service.ProjectService;
@@ -20,8 +20,6 @@ import com.trendswhat.hypebe.project.service.ProjectTrash;
 import com.trendswhat.hypebe.studio.service.StudioFiles;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.springframework.jdbc.core.RowMapper;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.util.ReflectionTestUtils;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -29,7 +27,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class ProjectTrashTest {
-	private final JdbcClient db = mock(JdbcClient.class);
+	private final ProjectTrashMapper db = mock(ProjectTrashMapper.class);
 	private final ProjectTrash trash = new ProjectTrash(new ProjectTrashRepository(db, JsonMapper.builder().build()));
 	private final UUID first = UUID.randomUUID(), second = UUID.randomUUID();
 
@@ -40,33 +38,25 @@ class ProjectTrashTest {
 	}
 
 	@Test void aPartialOwnerMatchCannotMoveAnyProject() {
-		var selected = mock(JdbcClient.StatementSpec.class, RETURNS_SELF);
-		when(db.sql(contains("SELECT f.id"))).thenReturn(selected);
-		@SuppressWarnings("unchecked") JdbcClient.MappedQuerySpec<String> ids = mock(JdbcClient.MappedQuerySpec.class);
-		when(selected.query(String.class)).thenReturn(ids);
-		when(ids.list()).thenReturn(List.of(first.toString()));
+		when(db.eligible(eq(5L), anyList())).thenReturn(List.of(first.toString()));
 		assertEquals(DomainException.Reason.CONFLICT, assertThrows(DomainException.class, () -> trash.move(5, List.of(first, second))).reason());
-		verify(selected).param("owner", 5L);
-		verify(db, never()).sql(contains("UPDATE flow SET"));
+		verify(db).eligible(eq(5L), anyList());
+		verify(db, never()).moveBatch(anyLong(), anyList());
 	}
 
 	@Test void staleOrBusySnapshotCannotBeEmptied() {
-		var selected = mock(JdbcClient.StatementSpec.class, RETURNS_SELF);
-		when(db.sql(contains("SELECT f.id"))).thenReturn(selected);
-		@SuppressWarnings("unchecked") JdbcClient.MappedQuerySpec<TrashSnapshot.Entry> result = mock(JdbcClient.MappedQuerySpec.class);
-		when(selected.query(org.mockito.ArgumentMatchers.<RowMapper<TrashSnapshot.Entry>>any())).thenReturn(result);
-		var entry = new TrashSnapshot.Entry(first, "경주", Instant.EPOCH, false);
-		var again = new TrashSnapshot.Entry(first, "경주", Instant.EPOCH.plusSeconds(1), false);
-		var busy = new TrashSnapshot.Entry(second, "강릉", Instant.EPOCH, true);
-		when(result.list()).thenReturn(List.of(entry));
+		var entry = new ProjectTrashMapper.ReadRow(first.toString(), "경주", java.sql.Timestamp.from(Instant.EPOCH), false);
+		var again = new ProjectTrashMapper.ReadRow(first.toString(), "경주", java.sql.Timestamp.from(Instant.ofEpochSecond(1)), false);
+		var busy = new ProjectTrashMapper.ReadRow(second.toString(), "강릉", java.sql.Timestamp.from(Instant.EPOCH), true);
+		when(db.read(eq(5L), anyBoolean())).thenReturn(List.of(entry));
 		var original = trash.preview(5);
-		for (var changed : List.of(List.of(again), List.of(entry, again), List.<TrashSnapshot.Entry>of(), List.of(busy))) {
-			when(result.list()).thenReturn(changed);
+		for (var changed : List.of(List.of(again), List.of(entry, again), List.<ProjectTrashMapper.ReadRow>of(), List.of(busy))) {
+			when(db.read(eq(5L), anyBoolean())).thenReturn(changed);
 			assertThrows(DomainException.class, () -> trash.empty(5, original.revision()));
 		}
 		var busyPreview = trash.preview(5);
 		assertThrows(DomainException.class, () -> trash.empty(5, busyPreview.revision()));
-		verify(db, never()).sql(contains("DELETE"));
+		verify(db, never()).deleteExternal(anyList());
 	}
 
 	@Test void mediaRemovalIsScopedToCommittedIdsAndNeverFollowsLinks(@TempDir Path root) throws Exception {

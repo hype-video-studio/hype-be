@@ -1,6 +1,5 @@
 package com.trendswhat.hypebe.generation.repository;
 
-import java.sql.ResultSet;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -9,32 +8,18 @@ import java.util.UUID;
 
 import com.trendswhat.hypebe.common.DomainException;
 import org.junit.jupiter.api.Test;
-import org.springframework.jdbc.core.RowMapper;
-import org.springframework.jdbc.core.simple.JdbcClient;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class VideoQuotaTest {
-	private final JdbcClient db = mock(JdbcClient.class);
-	private final ResultSet row = mock(ResultSet.class);
-
-	@SuppressWarnings("unchecked")
-	private VideoQuota quota(String instant) throws Exception {
-		var statement = mock(JdbcClient.StatementSpec.class, RETURNS_SELF);
-		when(db.sql(anyString())).thenReturn(statement);
-		JdbcClient.MappedQuerySpec<VideoQuota.State> query = mock(JdbcClient.MappedQuerySpec.class);
-		when(statement.query(any(RowMapper.class))).thenAnswer(call -> {
-			RowMapper<VideoQuota.State> mapper = call.getArgument(0);
-			var state = mapper.mapRow(row, 0);
-			when(query.single()).thenReturn(state);
-			return query;
-		});
+	private final VideoQuotaMapper db = mock(VideoQuotaMapper.class);
+	private VideoQuota quota(String instant) {
 		return new VideoQuota(db, Clock.fixed(Instant.parse(instant), ZoneOffset.UTC));
 	}
 
-	@Test void resetsAtKoreanMidnight() throws Exception {
-		when(row.getObject("video_completed_on", LocalDate.class)).thenReturn(LocalDate.of(2026, 12, 23));
+	@Test void resetsAtKoreanMidnight() {
+		when(db.read(eq(1L), anyBoolean())).thenReturn(new VideoQuotaMapper.ReadRow(false, LocalDate.of(2026, 12, 23), null));
 		var before = quota("2026-12-23T14:59:59Z");
 		assertTrue(before.status(1).used());
 		var failure = assertThrows(DomainException.class, () -> before.reserve(1, UUID.randomUUID(), false));
@@ -42,14 +27,13 @@ class VideoQuotaTest {
 		assertFalse(quota("2026-12-23T15:00:00Z").status(1).used());
 	}
 
-	@Test void onlyThePendingJobMayContinueAndAdminsAreExempt() throws Exception {
+	@Test void onlyThePendingJobMayContinueAndAdminsAreExempt() {
 		var token = UUID.randomUUID();
-		when(row.getString("pending")).thenReturn(token.toString());
+		when(db.read(eq(1L), anyBoolean())).thenReturn(new VideoQuotaMapper.ReadRow(false, null, token.toString()));
 		var quota = quota("2026-12-23T14:00:00Z");
 		quota.reserve(1, token, false);
 		assertThrows(DomainException.class, () -> quota.reserve(1, UUID.randomUUID(), true));
-		when(row.getBoolean("is_admin")).thenReturn(true);
-		when(row.getObject("video_completed_on", LocalDate.class)).thenReturn(LocalDate.of(2026, 12, 23));
+		when(db.read(eq(1L), anyBoolean())).thenReturn(new VideoQuotaMapper.ReadRow(true, LocalDate.of(2026, 12, 23), token.toString()));
 		assertEquals(new VideoQuota.State(false, null), quota.status(1));
 		quota.reserve(1, UUID.randomUUID(), false);
 	}

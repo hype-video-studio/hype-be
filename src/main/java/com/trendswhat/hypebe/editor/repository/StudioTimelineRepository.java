@@ -7,7 +7,6 @@ import java.util.UUID;
 
 import com.trendswhat.hypebe.editor.domain.StudioTimeline;
 import com.trendswhat.hypebe.editor.domain.StudioVisual;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.core.type.TypeReference;
@@ -22,45 +21,39 @@ public class StudioTimelineRepository {
 	private static final TypeReference<List<StudioTimeline.Marker>> MARKERS = new TypeReference<>() {};
 	private static final TypeReference<List<StudioTimeline.Caption>> CAPTIONS = new TypeReference<>() {};
 	private static final TypeReference<List<StudioVisual.Placement>> VISUALS = new TypeReference<>() {};
-	private final JdbcClient db;
+	private final StudioTimelineMapper db;
 	private final ObjectMapper json;
 
-	StudioTimelineRepository(JdbcClient db, ObjectMapper json) {
+	StudioTimelineRepository(StudioTimelineMapper db, ObjectMapper json) {
 		this.db = db;
 		this.json = json;
 	}
 
 	public StudioTimeline.Arrangement arrangement(UUID flow, String source, StudioTimeline.Arrangement original) {
-		return db.sql("SELECT revision, clips, markers, captions, visuals FROM studio_picture_timeline WHERE flow_id = :flow AND source_key = :source")
-				.param("flow", flow.toString()).param("source", source).query((row, index) -> {
-					var storedCaptions = Objects.toString(row.getString("captions"), "null");
+		return db.arrangement(flow.toString(), source)
+				.map(row -> {
+					var storedCaptions = Objects.toString(row.captions(), "null");
 					boolean disabled = json.readTree(storedCaptions).isObject();
 					var captions = disabled ? json.readValue(storedCaptions, DisabledCaptions.class).cues()
 							: json.readValue(storedCaptions, CAPTIONS);
-					var raw = row.getString("clips");
+					var raw = row.clips();
 					var sequence = json.readTree(raw).isObject() ? json.readValue(raw, Sequence.class)
 							: new Sequence(json.readValue(raw, CLIPS), null, null);
-					return new StudioTimeline.Arrangement(row.getLong("revision"), sequence.clips(),
-							json.readValue(row.getString("markers"), MARKERS), captions,
-							json.readValue(Objects.toString(row.getString("visuals"), "[]"), VISUALS), !disabled,
+					return new StudioTimeline.Arrangement(row.revision(), sequence.clips(),
+							json.readValue(row.markers(), MARKERS), captions,
+							json.readValue(Objects.toString(row.visuals(), "[]"), VISUALS), !disabled,
 							sequence.durationFrames(), sequence.canvas());
-				})
-				.optional().orElse(original);
+				}).orElse(original);
 	}
 
 	public void snapshot(UUID flow, String source, UUID version) {
-		db.sql("""
-				INSERT INTO studio_picture_timeline (flow_id, source_key, revision, clips, markers, captions, visuals)
-				SELECT flow_id, :version, 1, clips, markers, captions, visuals
-				FROM studio_picture_timeline WHERE flow_id = :flow AND source_key = :source
-				ON DUPLICATE KEY UPDATE source_key = :version
-				""").param("flow", flow.toString()).param("source", source).param("version", version.toString()).update();
+		db.snapshot(flow.toString(), source, version.toString());
 	}
 
 	@Transactional
 	public Optional<StudioTimeline.Arrangement> save(UUID flow, long owner, String source,
 			StudioTimeline.Arrangement original, StudioTimeline.Arrangement edit) {
-		if (!EditorProjects.lockOwned(db, flow, owner)) return Optional.empty();
+		if (db.lockOwned(flow.toString(), owner).isEmpty()) return Optional.empty();
 		var current = arrangement(flow, source, original);
 		if (current.revision() != edit.revision()) return Optional.empty();
 		if (current.equals(edit)) return Optional.of(current);
@@ -69,15 +62,15 @@ public class StudioTimelineRepository {
 				: new Sequence(saved.clips(), saved.durationFrames(), saved.canvas());
 		// Keep the existing list/null representation for enabled tracks and preserve the cues while disabled.
 		var captions = Boolean.FALSE.equals(saved.captionsEnabled()) ? new DisabledCaptions(saved.captions()) : saved.captions();
-		db.sql("""
-				INSERT INTO studio_picture_timeline (flow_id, source_key, revision, clips, markers, captions, visuals)
-				VALUES (:flow, :source, :revision, :clips, :markers, :captions, :visuals)
-				ON DUPLICATE KEY UPDATE revision = :revision, clips = :clips, markers = :markers, captions = :captions, visuals = :visuals
-				""").param("flow", flow.toString()).param("source", source).param("revision", saved.revision())
-				.param("clips", json.writeValueAsString(clips)).param("markers", json.writeValueAsString(saved.markers()))
-				.param("captions", json.writeValueAsString(captions))
-				.param("visuals", json.writeValueAsString(saved.visuals())).update();
-		EditorProjects.markEdited(db, flow);
+		db.save(
+				flow.toString(),
+				source,
+				saved.revision(),
+				json.writeValueAsString(clips),
+				json.writeValueAsString(saved.markers()),
+				json.writeValueAsString(captions),
+				json.writeValueAsString(saved.visuals()));
+		db.markEdited(flow.toString());
 		return Optional.of(saved);
 	}
 }
