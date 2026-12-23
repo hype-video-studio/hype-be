@@ -3,6 +3,11 @@ package com.trendswhat.hypebe.production.service;
 import java.nio.file.Files;
 import java.util.List;
 import java.util.UUID;
+import java.util.Optional;
+
+import com.trendswhat.hypebe.flow.domain.Flow;
+import com.trendswhat.hypebe.flow.repository.FlowRepository;
+import com.trendswhat.hypebe.generation.repository.VideoQuota;
 
 import com.trendswhat.hypebe.flow.domain.FlowIdeas;
 import com.trendswhat.hypebe.generation.service.GeminiOmniVideoModel;
@@ -54,6 +59,23 @@ class ProductionTest {
 		var approve = json.readValue(body.formatted("approve", p.revision), Production.Command.class);
 		assertThrows(IllegalStateException.class, () -> p.apply(approve));
 		assertEquals(REVIEW, p.phase);
+	}
+
+	@Test void exhaustedQuotaAllowsDraftChangesButCannotQueueEitherCut() {
+		var id = UUID.randomUUID();
+		var flows = mock(FlowRepository.class);
+		var repository = mock(ProductionRepository.class);
+		var quota = mock(VideoQuota.class);
+		var service = new ProductionService(repository, flows, quota, null, null);
+		when(flows.lockForGeneration(id, 7L)).thenReturn(Optional.of(new Flow("경주", List.of(p.idea), null)));
+		when(repository.find(id, 7L)).thenReturn(Optional.of(p));
+		doThrow(DomainException.limitReached()).when(quota).reserve(7L, id, false);
+
+		service.command(id, 7L, new Production.Command(p.revision, "save", "id", approve(true).prompts(), null, null, null));
+		verifyNoInteractions(quota);
+		var failure = assertThrows(DomainException.class, () -> service.command(id, 7L, approve(true)));
+		assertEquals(DomainException.Reason.LIMIT_REACHED, failure.reason());
+		verify(repository, times(1)).save(id, p, null);
 	}
 
 	@Test void approvalCannotBeBypassedOrReplayed() {

@@ -93,14 +93,13 @@ class StudioRedoTest {
 		var initial = job(List.of(), null, null, null, List.of());
 		when(jobs.find(flow, 42L)).thenReturn(Optional.of(initial));
 		when(flows.findByIdAndOwner(flow, 42L)).thenReturn(Optional.of(new Flow("부산 홍보영상", List.of(card))));
-		when(jobs.requestScript(flow, 42L, verified, "openai")).thenReturn(StudioRepository.ScriptRequest.QUEUED);
 
 		assertEquals(HttpStatus.ACCEPTED, studio.script(flow, user, requested, null).getStatusCode());
 		verify(jobs).requestScript(flow, 42L, verified, "openai");
 	}
 
 	@Test
-	void refusesMissingOrChangedSavedCardsBeforeReservingAnyUsage() {
+	void refusesMissingOrChangedSavedCardsBeforeQueuing() {
 		var flows = mock(FlowRepository.class);
 		var providers = mock(StudioProviders.class);
 		var studio = new StudioScriptController(new AuthService(users), new StudioScriptService(jobs, flows, providers, mock(StudioReferences.class),

@@ -25,13 +25,11 @@ public class FlowIdeaService {
 	private final Optional<OpenAiIdeaPlanner> studioPlanner;
 	private final TravelDestinations destinations;
 	private final VideoConversation conversation;
-	private final IdeaUsage usage;
 
 	FlowIdeaService(FlowRepository flows, TourismIdeaGenerator generator, CityPromotionCatalog cityPromotions,
 			Optional<OpenAiIdeaPlanner> studioPlanner, TravelDestinations destinations,
-			VideoConversation conversation, IdeaUsage usage) {
+			VideoConversation conversation) {
 		this.conversation = conversation;
-		this.usage = usage;
 		this.destinations = destinations;
 		this.studioPlanner = studioPlanner;
 		this.flows = flows;
@@ -58,7 +56,7 @@ public class FlowIdeaService {
 		if (flow.ideas() != null && replacement.isEmpty()) return new FlowIdeas(flow.ideas());
 		if (flows.hasStudio(id)) throw DomainException.conflict();
 		requireDestination(flow.prompt());
-		var result = replacement.orElseGet(() -> generator.generate(flow.prompt(), ownerId));
+		var result = replacement.orElseGet(() -> generator.generate(flow.prompt()));
 		flows.saveIdeas(id, ownerId, result);
 		return result;
 	}
@@ -75,7 +73,7 @@ public class FlowIdeaService {
 		if (saved.size() >= FlowIdeas.MAX_IDEAS) throw DomainException.conflict();
 		requireDestination(flow.prompt());
 		var planner = studioPlanner.orElseThrow(DomainException::unavailable);
-		var result = planner.plan(flow.prompt(), owner, saved);
+		var result = planner.plan(flow.prompt(), saved);
 		flows.saveIdeas(id, owner, result);
 		return result;
 	}
@@ -99,7 +97,6 @@ public class FlowIdeaService {
 				return flow.thread() != null ? flow.thread() : new PlanningThread(turns, flow.prompt(), general);
 			if (!flow.prompt().equals(previous) || turns.size() != count || (count > 0 && message.isEmpty()))
 				throw DomainException.conflict();
-			usage.reserve(owner);
 			var reply = conversation.respond(List.copyOf(turns), text, progress);
 			boolean restyle = reply.action() == VideoConversation.Action.RESTYLE && flow.ideas() != null
 					&& !flow.ideas().isEmpty() && flow.ideas().size() <= 3;
@@ -135,7 +132,7 @@ public class FlowIdeaService {
 			boolean research = !checkpoint.pending().general() || Boolean.TRUE.equals(checkpoint.pending().research());
 			var cards = restyle ? generator.restyle(topic, prior, progress)
 					: general ? generator.general(topic, prior, progress, research)
-					: generator.generate(topic, owner, progress, prior, last.message());
+					: generator.generate(topic, progress, prior, last.message());
 			turns.add(new PlanningThread.Turn(last.message(), last.answer(), List.copyOf(progress.steps), cards.ideas(),
 					last.elapsedMs() + TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)));
 			var result = new PlanningThread(turns, topic, general);

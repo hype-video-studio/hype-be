@@ -8,6 +8,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import com.trendswhat.hypebe.editor.domain.EditorResolution;
+import com.trendswhat.hypebe.generation.repository.VideoQuota;
 import com.trendswhat.hypebe.project.service.LocalProjects;
 import com.trendswhat.hypebe.studio.domain.MusicPresets;
 import com.trendswhat.hypebe.studio.domain.Studio;
@@ -25,7 +26,7 @@ class LocalScoreTest {
 	private final LocalMusic music = mock(LocalMusic.class);
 	private final StudioFiles files = new StudioFiles();
 	private final StudioRepository jobs = mock(StudioRepository.class);
-	private final LocalRenditions renditions = new LocalRenditions(null, files, jobs, null, music);
+	private final LocalRenditions renditions = new LocalRenditions(null, files, jobs, null, music, mock(VideoQuota.class));
 	private final LocalStoryboards boards = new LocalStoryboards(null, movie, files, new StudioTranscodeSlots(),
 			mock(LocalProjects.class), renditions, music);
 	private final Studio.Selection choice = new Studio.Selection("idea-1", "부산", "바다의 노을", Studio.AudioMode.INSTRUMENTAL);

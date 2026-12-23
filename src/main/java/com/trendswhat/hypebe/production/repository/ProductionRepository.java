@@ -8,6 +8,7 @@ import com.trendswhat.hypebe.common.DomainException;
 import com.trendswhat.hypebe.editor.domain.StudioAudio;
 import com.trendswhat.hypebe.editor.domain.StudioTimeline;
 import com.trendswhat.hypebe.editor.repository.StudioAudioRepository;
+import com.trendswhat.hypebe.generation.repository.VideoQuota;
 import com.trendswhat.hypebe.production.domain.Production;
 import com.trendswhat.hypebe.production.domain.ProductionChanged;
 import com.trendswhat.hypebe.production.domain.ProductionWork;
@@ -21,13 +22,15 @@ import static com.trendswhat.hypebe.production.domain.Production.Phase.*;
 
 @Repository
 public class ProductionRepository {
+	private final VideoQuota quota;
 	private final JdbcClient db;
 	private final ObjectMapper json;
 	private final StudioAudioRepository audio;
 
 	private final ApplicationEventPublisher events;
 
-	ProductionRepository(JdbcClient db, ObjectMapper json, StudioAudioRepository audio, ApplicationEventPublisher events) {
+	ProductionRepository(JdbcClient db, ObjectMapper json, StudioAudioRepository audio, ApplicationEventPublisher events, VideoQuota quota) {
+		this.quota = quota;
 		this.events = events;
 		this.db = db;
 		this.json = json;
@@ -95,13 +98,16 @@ public class ProductionRepository {
 			var error = latest.error;
 			var taskPhase = latest.parallel.tasks[work.slot()].phase;
 			latest.parallel.merge(latest, work);
+			if (latest.error != null) quota.release(work.owner(), work.id());
 			if (work.state().phase != taskPhase || work.state().error != null)
 				events.publishEvent(new ProductionChanged(work.id(), false));
 			write(work.id(), latest, null, phase != latest.phase || index != latest.index || !java.util.Objects.equals(error, latest.error));
 			return;
 		}
 		save(work.id(), p, work.lease());
+		if (p.error != null) quota.release(work.owner(), work.id());
 		if (p.phase != COMPLETE) return;
+		quota.complete(work.owner(), work.id());
 		if (p.score != null) {
 			if (!audio.add(work.id(), work.owner(), p.score)) throw DomainException.conflict();
 			var clip = new StudioAudio.Clip(UUID.randomUUID(), p.score.id(), 0, 0, StudioTimeline.TOTAL_FRAMES, 32, false, 0, 12, 36);

@@ -95,6 +95,13 @@ public final class Production {
 		phase = mode == Studio.AudioMode.SILENT ? Phase.MIX : Phase.SCORE;
 	}
 
+	public boolean requiresVideo() {
+		return switch (phase) {
+			case PLAN, REFERENCES, REVIEW, COMPLETE -> false;
+			default -> true;
+		};
+	}
+
 	public long deadline() {
 		if (parallel != null) return parallel.deadline();
 		if (!phase.automatic() || error != null) return Long.MAX_VALUE;

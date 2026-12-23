@@ -43,7 +43,6 @@ class LocalPhotoWorkerTest {
 		when(images.available()).thenReturn(true);
 		when(images.id()).thenReturn("fixture");
 		when(images.generate(any())).thenReturn(StudioPhotoLinksTest.sample(320, 480).readAllBytes());
-		when(jobs.reserveLocalImages(any())).thenReturn(true);
 		when(jobs.checkpointScript(any(), any(), anyString())).thenReturn(true);
 	}
 
@@ -75,7 +74,6 @@ class LocalPhotoWorkerTest {
 		verify(photos).realPhotos(eq(missing.place()), any());
 		verify(photos).realPhotos(eq("월정교"), any());
 		order.verify(jobs).checkpointScript(eq(job), any(), eq("PHOTO_LOOKUP"));
-		order.verify(jobs).reserveLocalImages(job);
 		order.verify(jobs).checkpointScript(eq(job), any(), eq("IMAGE_SUBMITTING"));
 		order.verify(images).generate(missing);
 		var result = finished(job, null);
@@ -85,7 +83,6 @@ class LocalPhotoWorkerTest {
 		worker.prepare(job);
 		verify(photos, never()).realPhotos(eq("첨성대"), any());
 		verify(images, times(1)).generate(any());
-		verify(jobs, times(1)).reserveLocalImages(job);
 	}
 
 	@Test void neverUsesUnregisteredTextOrFailedSearchesAsPrompts() {
@@ -101,7 +98,6 @@ class LocalPhotoWorkerTest {
 		assertTrue(finished(job, "PHOTO_LOOKUP_FAILED").cuts().stream().allMatch(c -> c.photo() == null));
 		verify(photos, never()).realPhotos(eq("개인 메모"), any());
 		verify(images, never()).generate(any());
-		verify(jobs, never()).reserveLocalImages(any());
 	}
 
 	@Test void sharesLinkedPhotosAndNeedsOnlyOneCall() {
@@ -127,16 +123,11 @@ class LocalPhotoWorkerTest {
 		verify(images, never()).generate(any());
 	}
 
-	@Test void requiresConfigurationAndOwnerBudgetBeforeAnyPaidCall() {
+	@Test void requiresConfigurationBeforeAnyPaidCall() {
 		var job = pending(cut("경주", 0));
 		when(images.available()).thenReturn(false);
 		worker.prepare(job);
 		finished(job, "IMAGE_NOT_CONFIGURED");
-		verify(jobs, never()).reserveLocalImages(any());
-		when(images.available()).thenReturn(true);
-		when(jobs.reserveLocalImages(job)).thenReturn(false);
-		worker.prepare(job);
-		finished(job, "IMAGE_LIMIT_REACHED");
 		verify(images, never()).generate(any());
 	}
 
@@ -184,7 +175,6 @@ class LocalPhotoWorkerTest {
 		when(photos.candidates("월정교", ShotLight.DAY)).thenAnswer(call -> Stream.of(dark, actual));
 		assertEquals(shots, references.resolve(id, job.script()).cuts());
 		verify(images, never()).generate(any());
-		verify(jobs, never()).reserveLocalImages(any());
 	}
 
 	@Test void automaticallyGeneratesMissingTimedPhotoOnlyAfterRejectingTheWrongLight() throws Exception {
@@ -229,7 +219,6 @@ class LocalPhotoWorkerTest {
 		var result = finished(job, null);
 		assertEquals(1, result.cuts().stream().filter(c -> actual.url().equals(c.photo().url())).count());
 		assertEquals(1, result.cuts().stream().filter(c -> c.photo().origin() == Studio.PhotoOrigin.AI).count());
-		verify(jobs).reserveLocalImages(job);
 		verify(images, times(1)).generate(any());
 	}
 

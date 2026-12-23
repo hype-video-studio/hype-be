@@ -9,6 +9,7 @@ import java.util.UUID;
 import com.trendswhat.hypebe.common.DomainException;
 import com.trendswhat.hypebe.editor.repository.StudioTimelineRepository;
 import com.trendswhat.hypebe.flow.domain.FlowIdeas;
+import com.trendswhat.hypebe.generation.repository.VideoQuota;
 import com.trendswhat.hypebe.studio.domain.Studio;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -18,16 +19,16 @@ import tools.jackson.databind.ObjectMapper;
 
 @Repository
 public class StudioRepository {
-	public enum ScriptRequest { QUEUED, ALREADY_QUEUED, LIMIT_REACHED, MISSING }
+	private final VideoQuota quota;
 
-	private static final int DAILY_SCRIPT_LIMIT = 20;
 	private static final TypeReference<List<Studio.Asset>> ASSETS = new TypeReference<>() {};
 	private static final TypeReference<List<Integer>> SEGMENTS = new TypeReference<>() {};
 	private final JdbcClient db;
 	private final ObjectMapper json;
 	private final StudioTimelineRepository timelines;
 
-	public StudioRepository(JdbcClient db, ObjectMapper json, StudioTimelineRepository timelines) {
+	public StudioRepository(JdbcClient db, ObjectMapper json, StudioTimelineRepository timelines, VideoQuota quota) {
+		this.quota = quota;
 		this.db = db;
 		this.json = json;
 		this.timelines = timelines;
@@ -46,16 +47,15 @@ public class StudioRepository {
 	}
 
 	@Transactional
-	public ScriptRequest requestScript(UUID id, long owner, Studio.Selection selection, String provider) {
+	public void requestScript(UUID id, long owner, Studio.Selection selection, String provider) {
 		var locked = db.sql("""
 				SELECT ideas FROM flow WHERE id = :id AND user_id = :owner AND deleted_at IS NULL FOR UPDATE
 				""").param("id", id.toString()).param("owner", owner)
 				.query((row, n) -> matchesCard(selection, row.getString("ideas"), provider)).optional();
-		if (locked.isEmpty()) return ScriptRequest.MISSING;
+		if (locked.isEmpty()) throw DomainException.missing();
 		if (!locked.get()) throw DomainException.conflict();
 		var status = find(id, owner).orElseThrow().status();
-		if (status != null && status != Studio.Status.SCRIPT_FAILED) return ScriptRequest.ALREADY_QUEUED;
-		if (!reserveDailyRequest(owner)) return ScriptRequest.LIMIT_REACHED;
+		if (status != null && status != Studio.Status.SCRIPT_FAILED) return;
 		db.sql("""
 				INSERT INTO flow_studio (flow_id, status, selection, script_provider)
 				VALUES (:id, 'SCRIPT_PENDING', :selection, :provider)
@@ -64,24 +64,11 @@ public class StudioRepository {
 				    next_run = CURRENT_TIMESTAMP(6), error_code = NULL, lease_until = NULL, lease_token = NULL
 				""").param("id", id.toString()).param("provider", provider)
 				.param("selection", json.writeValueAsString(selection)).update();
-		return ScriptRequest.QUEUED;
-	}
-
-	// Reserve a separate daily slot before the first uncached image generation for a storyboard.
-	@Transactional
-	public boolean reserveLocalImages(Studio.Job job) {
-		var owner = db.sql("""
-				SELECT f.user_id FROM flow f JOIN flow_studio s ON f.id = s.flow_id
-				WHERE s.flow_id = :id AND f.deleted_at IS NULL AND s.script_provider IN ('local', 'local-openai')
-				  AND s.status = 'SCRIPT_PENDING' AND s.error_code = 'PHOTO_LOOKUP'
-				  AND s.lease_token = :token AND s.lease_until >= CURRENT_TIMESTAMP(6) FOR UPDATE
-				""").param("id", job.id().toString()).param("token", job.leaseToken()).query(Long.class).optional();
-		return owner.isPresent() && reserveDailyRequest(owner.get());
 	}
 
 	/** Authorize exactly the still-editable revision before an explicit, uncached alternative. */
 	@Transactional
-	public boolean reservePhotoChoice(Studio.Job job, long owner) {
+	public void requireEditablePhoto(Studio.Job job, long owner) {
 		var current = db.sql("""
 				SELECT f.user_id FROM flow f JOIN flow_studio s ON f.id = s.flow_id
 				WHERE s.flow_id = :id AND f.user_id = :owner AND f.deleted_at IS NULL
@@ -91,22 +78,8 @@ public class StudioRepository {
 				""").param("id", job.id().toString()).param("owner", owner).param("status", job.status().name())
 				.param("previous", job.savedScript()).param("assets", job.savedAssets()).query(Long.class).optional();
 		if (current.isEmpty()) throw DomainException.conflict();
-		return reserveDailyRequest(owner);
 	}
 
-	public boolean reserveDailyRequest(long owner) {
-		db.sql("""
-				INSERT INTO studio_script_usage (owner_id, usage_day) VALUES (:owner, UTC_DATE())
-				ON DUPLICATE KEY UPDATE request_count = request_count
-				""").param("owner", owner).update();
-		int counted = db.sql("""
-				UPDATE studio_script_usage SET request_count = request_count + 1
-				WHERE owner_id = :owner AND usage_day = UTC_DATE() AND request_count < :limit
-				""").param("owner", owner).param("limit", DAILY_SCRIPT_LIMIT).update();
-		return counted == 1;
-	}
-
-	// Recheck under the same row lock as the usage counter and queue insert.
 	boolean matchesCard(Studio.Selection selection, String ideas) {
 		return matchesCard(selection, ideas, null);
 	}
@@ -120,8 +93,11 @@ public class StudioRepository {
 		return card.itinerary().equals(selection.itinerary());
 	}
 
+	@Transactional
 	public boolean requestVideo(Studio.Job job, long owner, List<Studio.Asset> assets) {
-		return updateRenderState(job, owner, Studio.Status.VIDEO_PENDING, job.selection(), job.audioUpload(), assets);
+		if (!updateRenderState(job, owner, Studio.Status.VIDEO_PENDING, job.selection(), job.audioUpload(), assets)) return false;
+		quota.reserve(owner, job.id(), false);
+		return true;
 	}
 
 	public List<Studio.Version> versions(UUID flow) {
@@ -157,6 +133,7 @@ public class StudioRepository {
 				.param("selection", json.writeValueAsString(base.selection())).param("script", json.writeValueAsString(base.script()))
 				.param("audio", base.audioUpload()).param("assets", json.writeValueAsString(assets)).update() == 1;
 		if (!started) return false;
+		quota.reserve(owner, job.id(), false);
 		if (base.id() == null) {
 			db.sql("""
 					INSERT INTO studio_video_version (flow_id, id, legacy, selection, script, assets, audio_upload)
@@ -368,6 +345,11 @@ public class StudioRepository {
 				""").param("status", status.name()).param("script", script == null ? null : json.writeValueAsString(script))
 				.param("error", error).param("delay", delaySeconds).param("id", job.id().toString())
 				.param("token", job.leaseToken()).update();
+		if (updated == 1 && job.status() == Studio.Status.VIDEO_PENDING && status != Studio.Status.VIDEO_PENDING) {
+			long owner = db.sql("SELECT user_id FROM flow WHERE id = ?").param(job.id().toString()).query(Long.class).single();
+			if (status == Studio.Status.COMPLETE) quota.complete(owner, job.id());
+			else quota.release(owner, job.id());
+		}
 		if (updated == 1 && status == Studio.Status.COMPLETE && job.renderId() != null) {
 			db.sql("""
 					INSERT INTO studio_video_version (flow_id, id, legacy, selection, script, assets, audio_upload, replaced_segments)

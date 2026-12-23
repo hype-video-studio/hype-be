@@ -65,13 +65,7 @@ public class StudioScriptService {
 					selection.audioMode(), route, selection.direction(), general);
 			var generator = local == null ? providers.script() : providers.script("openai");
 			if (generator == null || !generator.available()) throw DomainException.unavailable();
-			switch (jobs.requestScript(id, owner, verifiedSelection, local == null ? generator.id() : Studio.LOCAL_OPENAI)) {
-				case LIMIT_REACHED -> throw DomainException.limitReached();
-				case MISSING -> throw DomainException.missing();
-				default -> {
-					// The same project request can be replayed without claiming another daily slot.
-				}
-			}
+			jobs.requestScript(id, owner, verifiedSelection, local == null ? generator.id() : Studio.LOCAL_OPENAI);
 			job = queries.load(id, owner);
 		}
 		return queries.view(job);

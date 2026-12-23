@@ -121,7 +121,6 @@ class LocalPhotoChoicesTest {
 		var endpoint = controller();
 		when(images.available()).thenReturn(true);
 		when(images.generate(cut)).thenReturn(StudioPhotoLinksTest.sample(420, 600).readAllBytes());
-		when(jobs.reservePhotoChoice(job, 21L)).thenReturn(true);
 		var request = new StudioPhotoDtos.PhotoChoiceRequest(job.scriptRevision());
 		var result = endpoint.generatePhoto(flow, 0, user, request);
 		assertEquals(Studio.PhotoOrigin.AI, result.photo().origin());
@@ -134,22 +133,20 @@ class LocalPhotoChoicesTest {
 				.getBody().getFile().toPath());
 		assertEquals(card, job.script().cuts().getFirst().photo());
 		verify(images, times(1)).generate(cut);
-		verify(jobs, times(1)).reservePhotoChoice(job, 21L);
+		verify(jobs, times(1)).requireEditablePhoto(job, 21L);
 		verify(jobs, never()).replacePhoto(any(), anyLong(), any(), anyInt(), anyBoolean());
 		verifyNoInteractions(places);
 	}
 
-	@Test void refusesStaleUnconfiguredDisallowedAndOverBudgetGenerationsBeforeCharging() throws Exception {
+	@Test void refusesStaleUnconfiguredAndDisallowedGenerationsBeforeCharging() throws Exception {
 		var endpoint = controller();
 		var request = new StudioPhotoDtos.PhotoChoiceRequest(job.scriptRevision());
 		assertEquals(DomainException.Reason.CONFLICT, assertThrows(DomainException.class, () -> endpoint.generatePhoto(flow, 0, user,
 				new StudioPhotoDtos.PhotoChoiceRequest("stale"))).reason());
 		assertEquals(DomainException.Reason.UNAVAILABLE, assertThrows(DomainException.class,
 				() -> endpoint.generatePhoto(flow, 0, user, request)).reason());
-		verify(jobs, never()).reservePhotoChoice(any(), anyLong());
+		verify(jobs, never()).requireEditablePhoto(any(), anyLong());
 		when(images.available()).thenReturn(true);
-		assertEquals(DomainException.Reason.LIMIT_REACHED, assertThrows(DomainException.class,
-				() -> endpoint.generatePhoto(flow, 0, user, request)).reason());
 		when(destinations.place(cut.place())).thenThrow(new TravelDestination.Required());
 		assertThrows(TravelDestination.Required.class, () -> endpoint.generatePhoto(flow, 0, user, request));
 		when(jobs.find(flow, 21L)).thenReturn(Optional.empty());
@@ -162,7 +159,6 @@ class LocalPhotoChoicesTest {
 		var endpoint = controller();
 		var request = new StudioPhotoDtos.PhotoChoiceRequest(job.scriptRevision());
 		when(images.available()).thenReturn(true);
-		when(jobs.reservePhotoChoice(job, 21L)).thenReturn(true);
 		when(images.generate(cut)).thenAnswer(call -> {
 			assertEquals(DomainException.Reason.CONFLICT, assertThrows(DomainException.class,
 					() -> endpoint.generatePhoto(flow, 0, user, request)).reason());
@@ -170,7 +166,7 @@ class LocalPhotoChoicesTest {
 		});
 		assertNotNull(endpoint.generatePhoto(flow, 0, user, request));
 		verify(images).generate(cut);
-		verify(jobs).reservePhotoChoice(job, 21L);
+		verify(jobs).requireEditablePhoto(job, 21L);
 	}
 
 	@Test void updatingLightReplacesOnlyAutomaticShotsAndNeverConfusesLinkingWithAMatchingTime() throws Exception {

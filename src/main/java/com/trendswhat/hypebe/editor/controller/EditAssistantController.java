@@ -35,14 +35,14 @@ class EditAssistantController {
 		this.assistant = assistant;
 	}
 
-	record Options(String csrf, boolean available, int remaining) {}
+	record Options(String csrf, boolean available) {}
 	record Request(@NotNull UUID requestId, Boolean confirmed, @Valid @NotNull EditAssistant.Input input) {}
 
 	@GetMapping
 	ResponseEntity<Options> options(@PathVariable UUID id, Principal user, CsrfToken csrf) {
-		long owner = ownerOfCompletedProject(id, user);
+		ownerOfCompletedProject(id, user);
 		return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-				.body(new Options(csrf.getToken(), assistant.available(), access.remaining(owner)));
+				.body(new Options(csrf.getToken(), assistant.available()));
 	}
 
 	@PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)

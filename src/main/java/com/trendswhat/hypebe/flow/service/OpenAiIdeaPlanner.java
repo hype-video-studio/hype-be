@@ -44,14 +44,12 @@ class OpenAiIdeaPlanner {
 	private final OpenAiTravelChat chat;
 	private final TravelDestinations destinations;
 	private final LocalPlaces gallery;
-	private final IdeaUsage usage;
 	private final JsonMapper json;
 
-	OpenAiIdeaPlanner(OpenAiTravelChat chat, TravelDestinations destinations, LocalPlaces gallery, IdeaUsage usage, JsonMapper json) {
+	OpenAiIdeaPlanner(OpenAiTravelChat chat, TravelDestinations destinations, LocalPlaces gallery, JsonMapper json) {
 		this.chat = chat;
 		this.destinations = destinations;
 		this.gallery = gallery;
-		this.usage = usage;
 		this.json = json;
 	}
 
@@ -80,7 +78,7 @@ class OpenAiIdeaPlanner {
 				named.stream().map(place -> choices.indexOf(place) + 1).toList(), groups, Math.min(4, choices.size()));
 	}
 
-	FlowIdeas plan(String prompt, long owner, List<FlowIdeas.Idea> existing) {
+	FlowIdeas plan(String prompt, List<FlowIdeas.Idea> existing) {
 		if (existing.size() >= FlowIdeas.MAX_IDEAS) throw DomainException.conflict();
 		var resolved = destinations.resolve(prompt).orElseThrow(TravelDestination.Required::new);
 		var evidence = evidence(resolved, prompt);
@@ -90,7 +88,6 @@ class OpenAiIdeaPlanner {
 		var prior = existing.stream().map(card -> Map.of("title", card.title(), "hook", card.hook())).toList();
 		var payload = json.writeValueAsString(Map.of("evidence", evidence, "numberOfIdeas", requested,
 				"lightSequence", TravelBrief.lightSequence(prompt), "avoid", prior));
-		usage.reserve(owner);
 		boolean received = false;
 		try {
 			var content = chat.client().prompt()

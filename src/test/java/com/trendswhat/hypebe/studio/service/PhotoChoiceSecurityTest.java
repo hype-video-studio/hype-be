@@ -78,7 +78,6 @@ class PhotoChoiceSecurityTest {
 		var session = signedIn("owner");
 		var csrf = choices(session, job);
 		verifyNoGeneration();
-		when(jobs.reservePhotoChoice(job, 42L)).thenReturn(true);
 		var photo = Studio.Photo.local(Studio.PhotoOrigin.AI, "fixture", "hash");
 		when(references.createChoice(job, 0)).thenReturn(new PhotoChoice("alternative", photo));
 
@@ -86,7 +85,7 @@ class PhotoChoiceSecurityTest {
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.id").value("alternative"))
 				.andExpect(jsonPath("$.photo.origin").value("AI"));
-		verify(jobs).reservePhotoChoice(job, 42L);
+		verify(jobs).requireEditablePhoto(job, 42L);
 		verify(references).createChoice(job, 0);
 	}
 
@@ -132,7 +131,7 @@ class PhotoChoiceSecurityTest {
 	}
 
 	private void verifyNoGeneration() {
-		verify(jobs, never()).reservePhotoChoice(any(), anyLong());
+		verify(jobs, never()).requireEditablePhoto(any(), anyLong());
 		verify(references, never()).createChoice(any(), anyInt());
 	}
 

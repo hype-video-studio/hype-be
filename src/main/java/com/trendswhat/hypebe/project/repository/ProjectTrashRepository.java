@@ -39,6 +39,8 @@ public class ProjectTrashRepository {
 				UPDATE flow SET deleted_at = CURRENT_TIMESTAMP(6)
 				WHERE user_id = :owner AND deleted_at IS NULL AND id IN (:ids)
 				""").param("owner", owner).param("ids", eligible).update();
+		db.sql("UPDATE users SET pending_video = NULL WHERE id = :owner AND pending_video IN (:ids)")
+				.param("owner", owner).param("ids", eligible).update();
 		return moved == eligible.size();
 	}
 

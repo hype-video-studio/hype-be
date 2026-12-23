@@ -32,6 +32,5 @@ public class EditorAccess {
 		if (job.status() != Studio.Status.COMPLETE) throw DomainException.conflict();
 	}
 
-	public int remaining(long owner) { return usage.remaining(owner); }
 	public void reserve(long owner, UUID requestId) { usage.reserve(owner, requestId); }
 }

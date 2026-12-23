@@ -12,6 +12,7 @@ import com.trendswhat.hypebe.generation.domain.ExternalVideo.Status;
 import com.trendswhat.hypebe.generation.domain.ExternalVideoPlan.Consent;
 import com.trendswhat.hypebe.generation.dto.ExternalVideoDtos.Step;
 import com.trendswhat.hypebe.generation.repository.ExternalVideoRepository;
+import com.trendswhat.hypebe.generation.repository.VideoQuota;
 import com.trendswhat.hypebe.studio.repository.StudioRepository;
 import com.trendswhat.hypebe.studio.service.LocalRenditions;
 import com.trendswhat.hypebe.studio.service.StudioFiles;
@@ -24,12 +25,14 @@ import static com.trendswhat.hypebe.generation.domain.ExternalVideoPlan.*;
 @Service
 @ConditionalOnProperty(name = "studio.script.provider", havingValue = "local")
 public class ExternalVideoJobs {
+	private final VideoQuota quota;
 	private final ExternalVideoRepository jobs;
 	private final StudioRepository projects;
 	private final StudioFiles files;
 	private final LocalRenditions renditions;
 
-	ExternalVideoJobs(ExternalVideoRepository jobs, StudioRepository projects, StudioFiles files, LocalRenditions renditions) {
+	ExternalVideoJobs(ExternalVideoRepository jobs, StudioRepository projects, StudioFiles files, LocalRenditions renditions, VideoQuota quota) {
+		this.quota = quota;
 		this.renditions = renditions;
 		this.jobs = jobs;
 		this.projects = projects;
@@ -68,14 +71,19 @@ public class ExternalVideoJobs {
 		}
 		var approval = approve(original, consent, quote(original, files::photoFingerprint, previous == null ? null : previous.id()));
 		var id = UUID.randomUUID();
+		quota.reserve(owner, id, false);
 		try { renditions.stageFiles(original, id); }
 		catch (IOException ex) { throw DomainException.processingFailed(); }
 		jobs.insert(id, source, approval);
 		return new Job(id, source, approval, Phase.READY, 0, 0, null, null).view();
 	}
 
+	@Transactional
 	public Job move(Job job, long owner, Phase phase, int position, String ticket, String error) {
-		return jobs.move(job, owner, phase, position, ticket, error);
+		var next = jobs.move(job, owner, phase, position, ticket, error);
+		if (!phase.active() || error != null) quota.release(owner, job.id());
+		else if (phase.locked()) quota.reserve(owner, job.id(), false);
+		return next;
 	}
 
 	private LocalRenditions.Original original(Job job) {

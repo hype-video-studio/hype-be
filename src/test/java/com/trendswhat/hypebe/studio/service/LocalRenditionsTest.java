@@ -11,6 +11,7 @@ import com.trendswhat.hypebe.common.DomainException;
 import com.trendswhat.hypebe.editor.repository.StudioTimelineRepository;
 import com.trendswhat.hypebe.generation.domain.WanDevice;
 import com.trendswhat.hypebe.generation.domain.WanVideo;
+import com.trendswhat.hypebe.generation.repository.VideoQuota;
 import com.trendswhat.hypebe.studio.domain.Studio;
 import com.trendswhat.hypebe.studio.dto.StudioDtos;
 import com.trendswhat.hypebe.studio.repository.RenditionRepository;
@@ -29,7 +30,7 @@ import static org.mockito.Mockito.*;
 class LocalRenditionsTest {
 	private final StudioFiles files = mock(StudioFiles.class);
 	private final StudioRepository projects = mock(StudioRepository.class);
-	private final LocalRenditions renditions = new LocalRenditions(null, files, projects, null, mock(LocalMusic.class));
+	private final LocalRenditions renditions = new LocalRenditions(null, files, projects, null, mock(LocalMusic.class), mock(VideoQuota.class));
 	private final UUID flow = UUID.randomUUID();
 	private final UUID target = UUID.randomUUID();
 	private final Studio.Selection choice = new Studio.Selection("idea-1", "제주", "산책", Studio.AudioMode.SILENT);
@@ -127,7 +128,7 @@ class LocalRenditionsTest {
 		var timelines = mock(StudioTimelineRepository.class);
 		var job = complete(null, null);
 		when(projects.find(flow, 42L)).thenReturn(Optional.of(job));
-		var service = new LocalRenditions(new RenditionRepository(db, JsonMapper.builder().build()), media, projects, timelines, mock(LocalMusic.class));
+		var service = new LocalRenditions(new RenditionRepository(db, JsonMapper.builder().build()), media, projects, timelines, mock(LocalMusic.class), mock(VideoQuota.class));
 
 		TransactionSynchronizationManager.initSynchronization();
 		try {
@@ -160,7 +161,7 @@ class LocalRenditionsTest {
 		var current = new Studio.Job(flow, "제주", Studio.Status.REVIEW, choice, changed, List.of(),
 				null, null, null, "changed", null, "local", "{}");
 		when(projects.find(flow, 42L)).thenReturn(Optional.of(current));
-		var service = new LocalRenditions(new RenditionRepository(db, JsonMapper.builder().build()), files, projects, null, mock(LocalMusic.class));
+		var service = new LocalRenditions(new RenditionRepository(db, JsonMapper.builder().build()), files, projects, null, mock(LocalMusic.class), mock(VideoQuota.class));
 		var original = new LocalRenditions.Original(flow, choice, story, null);
 		assertEquals(DomainException.Reason.CONFLICT, assertThrows(DomainException.class,
 				() -> service.publish(target, 42L, original, root.resolve("ready.mp4"))).reason());

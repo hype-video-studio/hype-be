@@ -127,6 +127,7 @@ public class WanVideoJobs {
 			var previous = recent.get(project);
 			if (previous != null && previous.request.equals(selection.requestId())) return previous.view(previous == current);
 			if (current != null) throw DomainException.limitReached();
+			copies.reserve(owner, task.id);
 			current = task;
 			recent.remove(project);
 			recent.put(project, task);
@@ -189,6 +190,7 @@ public class WanVideoJobs {
 				task.phase = result;
 				current = null;
 			}
+			copies.release(task.source.owner(), task.id);
 		}
 	}
 

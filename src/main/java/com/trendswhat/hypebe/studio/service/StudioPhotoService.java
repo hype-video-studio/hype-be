@@ -129,8 +129,7 @@ public class StudioPhotoService {
 			var cached = references.generatedChoice(job, index);
 			if (cached != null) return cached;
 			if (!references.imageGenerationAvailable()) throw DomainException.unavailable();
-			if (!jobs.reservePhotoChoice(job, owner))
-				throw DomainException.limitReached();
+			jobs.requireEditablePhoto(job, owner);
 			var result = references.createChoice(job, index);
 			if (result == null) throw new DomainException(DomainException.Reason.PROVIDER_FAILURE);
 			var current = editablePhoto(id, owner, index);

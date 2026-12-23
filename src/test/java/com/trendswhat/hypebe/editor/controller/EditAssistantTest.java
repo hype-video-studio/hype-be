@@ -79,10 +79,10 @@ class EditAssistantTest {
 		verify(productions, never()).save(any(), any(), any());
 	}
 
-	@Test void exhaustedQuotaCannotCallModel() {
+	@Test void duplicateRequestCannotCallModel() {
 		project.phase = Production.Phase.COMPLETE;
 		when(model.available()).thenReturn(true);
-		doThrow(new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS)).when(usage).reserve(eq(7L), any());
+		doThrow(new ResponseStatusException(HttpStatus.CONFLICT)).when(usage).reserve(eq(7L), any());
 		assertThrows(ResponseStatusException.class, () -> controller.suggest(id, user, request(true)));
 		verify(model, never()).suggest(any());
 	}

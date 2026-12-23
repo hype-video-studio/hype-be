@@ -91,6 +91,9 @@ public class LocalStoryboards {
 
 	public void render(Studio.Job job, long owner) {
 		if (job.renderId() != null || job.publishedRenderId() != null) throw DomainException.conflict();
+		boolean queued = job.status() == Studio.Status.VIDEO_PENDING;
+		var token = queued ? job.id() : UUID.randomUUID();
+		if (!queued) renditions.reserve(owner, token);
 		try (var permit = slots.acquire()) {
 			var shots = new ArrayList<LocalMovie.Shot>();
 			for (var cut : job.script().cuts()) {
@@ -103,7 +106,7 @@ public class LocalStoryboards {
 			try {
 				var soundtrack = job.audioUpload() == null ? generated : files.audio(job.id(), job.audioUpload());
 				movie.compose(job.id(), shots, soundtrack, EditorResolution.FHD,
-						(ready, target) -> projects.finish(job, owner, ready, target));
+						(ready, target) -> projects.finish(job, owner, ready, target, token));
 			} finally {
 				if (generated != null) Files.deleteIfExists(generated);
 			}
@@ -112,6 +115,8 @@ public class LocalStoryboards {
 		} catch (InterruptedException error) {
 			Thread.currentThread().interrupt();
 			throw DomainException.unavailable();
+		} finally {
+			if (!queued) renditions.release(owner, token);
 		}
 	}
 }

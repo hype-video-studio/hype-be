@@ -58,8 +58,7 @@ class VideoConversationTest {
 		var catalog = mock(CityPromotionCatalog.class);
 		var destinations = mock(TravelDestinations.class);
 		var chat = mock(VideoConversation.class);
-		var usage = mock(IdeaUsage.class);
-		var service = new FlowIdeaService(flows, generator, catalog, Optional.empty(), destinations, chat, usage);
+		var service = new FlowIdeaService(flows, generator, catalog, Optional.empty(), destinations, chat);
 		var id = UUID.randomUUID();
 		var progress = new PlanningProgress(step -> {});
 		when(flows.claimPlanning(eq(id), eq(3L), any())).thenReturn(new Flow("안녕", null));
@@ -92,7 +91,6 @@ class VideoConversationTest {
 		when(flows.claimPlanning(eq(id), eq(3L), any())).thenReturn(new Flow("홈카페", cards.ideas(), second));
 		assertEquals(second, service.plan(id, 3L, "안녕", message, 1, progress));
 		assertThrows(DomainException.class, () -> service.plan(id, 3L, "안녕", "다른 요청", 1, progress));
-		verify(usage, times(2)).reserve(3L);
 		verifyNoInteractions(destinations, catalog);
 	}
 }

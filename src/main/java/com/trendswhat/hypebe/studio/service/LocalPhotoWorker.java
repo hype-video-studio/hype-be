@@ -150,8 +150,7 @@ class LocalPhotoWorker {
 				if (!save(job, cuts, "PHOTO_LOOKUP")) return;
 			}
 		}
-		// Billable submissions remain serialized with durable checkpoints and a single daily reservation.
-		boolean counted = false;
+		// Billable submissions remain serialized with durable checkpoints.
 		for (int i : missing) {
 			var cut = cuts.get(i);
 			Studio.Photo source;
@@ -164,11 +163,6 @@ class LocalPhotoWorker {
 						issue = "IMAGE_NOT_CONFIGURED";
 						break;
 					}
-					if (!counted && !jobs.reserveLocalImages(job)) {
-						issue = "IMAGE_LIMIT_REACHED";
-						break;
-					}
-					counted = true;
 					if (!save(job, cuts, "IMAGE_SUBMITTING")) return;
 					source = references.generate(job.id(), i, cut);
 				}

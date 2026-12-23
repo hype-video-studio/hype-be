@@ -29,12 +29,11 @@ class TourismIdeaGeneratorTest {
 	private final CityPromotionCatalog catalog = mock(CityPromotionCatalog.class);
 	private final JdbcClient db = mock(JdbcClient.class);
 	private final JsonMapper json = JsonMapper.builder().build();
-	private final IdeaUsage usage = mock(IdeaUsage.class);
 	private final OpenAiResponsesChatModel model = mock(OpenAiResponsesChatModel.class);
 	private final LocalPlaces places = new LocalPlaces();
 	private final TravelDestinations destinations = new TravelDestinations(places, catalog);
 	private final TourismIdeaGenerator generator = new TourismIdeaGenerator(new TourismPlaceRepository(db, json), json, catalog, Optional.empty(),
-			destinations, usage, model);
+			destinations, model);
 	private final String topic = "경주 월정교 주말 야경 여행, 개인 메모는 기기에 보관";
 	private final FlowIdeas cards = new FlowIdeas(java.util.stream.Stream.of("idea-1", "idea-2", "idea-3").map(id ->
 			new FlowIdeas.Idea(id, "월정교", "월정교 야경", "남천이 비추는 다리",
@@ -55,7 +54,7 @@ class TourismIdeaGeneratorTest {
 		var message = AssistantMessage.builder().parts(List.of(tool, new AssistantMessage(text).getParts().getFirst())).build();
 		when(model.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(new Generation(message))));
 		var events = new java.util.ArrayList<PlanningThread.Step>();
-		var result = generator.generate(topic, 42L, new PlanningProgress(events::add), cards.ideas(), "2안처럼 천천히");
+		var result = generator.generate(topic, new PlanningProgress(events::add), cards.ideas(), "2안처럼 천천히");
 		var ids = result.ideas().stream().map(card -> java.util.UUID.fromString(card.id())).toList();
 		assertEquals(3, ids.stream().distinct().count());
 		assertEquals(result, json.readValue(json.writeValueAsString(result), FlowIdeas.class));
@@ -70,7 +69,6 @@ class TourismIdeaGeneratorTest {
 		assertEquals(List.of("월정교 야경"), search.details());
 		assertEquals(List.of("https://example.org/night"), search.sources());
 		assertFalse(json.writeValueAsString(events).contains("internal"));
-		verifyNoInteractions(usage);
 	}
 
 	@Test
@@ -115,16 +113,15 @@ class TourismIdeaGeneratorTest {
 	}
 
 	@Test
-	void reservesTheOwnerOnceAndSendsOnlyCatalogEvidenceAndFixedTravelConditions() {
+	void sendsOnlyCatalogEvidenceAndFixedTravelConditions() {
 		verifiedLandmark();
 		when(model.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(
 				new Generation(new AssistantMessage(json.writeValueAsString(cards))))));
-		var result = generator.generate(topic, 42L);
+		var result = generator.generate(topic);
 		var prompt = ArgumentCaptor.forClass(Prompt.class);
-		var ordered = inOrder(usage, model);
-		ordered.verify(usage).reserve(42L);
+		var ordered = inOrder(model);
 		ordered.verify(model).call(prompt.capture());
-		verifyNoMoreInteractions(usage, model);
+		verifyNoMoreInteractions(model);
 		assertWebSearch(prompt.getValue());
 		var data = prompt.getValue().getUserMessage().getText();
 		assertTrue(data.contains("경주") && data.contains("월정교") && data.contains("주말") && data.contains("야경"));
@@ -151,7 +148,7 @@ class TourismIdeaGeneratorTest {
 		when(catalog.ideasFor("경주 홍보영상")).thenReturn(Optional.of(routes));
 		when(model.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(
 				new Generation(new AssistantMessage(json.writeValueAsString(cards))))));
-		var result = generator.generate("경주 홍보영상", 42L);
+		var result = generator.generate("경주 홍보영상");
 		var prompt = ArgumentCaptor.forClass(Prompt.class);
 		verify(model).call(prompt.capture());
 		assertWebSearch(prompt.getValue());
@@ -178,28 +175,23 @@ class TourismIdeaGeneratorTest {
 	@Test
 	void studioUsesOnlyTheApiPlannerAndRejectsInvalidPromptsBeforeBilling() {
 		var planner = mock(OpenAiIdeaPlanner.class);
-		var studio = new TourismIdeaGenerator(new TourismPlaceRepository(db, json), json, catalog, Optional.of(planner), destinations, usage, model);
-		when(planner.plan("경주 홍보영상", 42L, List.of())).thenReturn(cards);
-		assertEquals(cards, studio.generate("경주 홍보영상", 42L));
-		verify(planner).plan("경주 홍보영상", 42L, List.of());
+		var studio = new TourismIdeaGenerator(new TourismPlaceRepository(db, json), json, catalog, Optional.of(planner), destinations, model);
+		when(planner.plan("경주 홍보영상", List.of())).thenReturn(cards);
+		assertEquals(cards, studio.generate("경주 홍보영상"));
+		verify(planner).plan("경주 홍보영상", List.of());
 		verify(catalog, never()).ideasFor(anyString());
-		assertThrows(TravelDestination.Required.class, () -> generator.generate("경주 여행, 소스 코드 작성", 42L));
+		assertThrows(TravelDestination.Required.class, () -> generator.generate("경주 여행, 소스 코드 작성"));
 		for (var prompt : List.of("서울 맛집", "서울 카페 추천", "서울 박물관", "부산 광안리 호텔 예약")) {
-			assertThrows(TravelDestination.Required.class, () -> generator.generate(prompt, 42L));
+			assertThrows(TravelDestination.Required.class, () -> generator.generate(prompt));
 		}
-		verifyNoInteractions(db, usage, model);
+		verifyNoInteractions(db, model);
 	}
 
 	@Test
-	void missingServiceAndExhaustedAllowanceStopBeforeCallingModel() {
-		var disabled = new TourismIdeaGenerator(new TourismPlaceRepository(db, json), json, catalog, "disabled", Optional.empty(), destinations, usage);
+	void missingServiceStopBeforeCallingModel() {
+		var disabled = new TourismIdeaGenerator(new TourismPlaceRepository(db, json), json, catalog, "disabled", Optional.empty(), destinations);
 		assertEquals(DomainException.Reason.UNAVAILABLE, assertThrows(DomainException.class,
-				() -> disabled.generate(topic, 42L)).reason());
-		verifyNoInteractions(usage);
-		verifiedLandmark();
-		doThrow(DomainException.limitReached()).when(usage).reserve(42L);
-		assertEquals(DomainException.Reason.LIMIT_REACHED, assertThrows(DomainException.class,
-				() -> generator.generate(topic, 42L)).reason());
+				() -> disabled.generate(topic)).reason());
 		verifyNoInteractions(model);
 	}
 

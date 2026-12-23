@@ -33,7 +33,6 @@ class OpenAiIdeaPlannerTest {
 	private final LocalPlaces gallery = new LocalPlaces();
 	private final CityPromotionCatalog catalog = mock(CityPromotionCatalog.class);
 	private final TravelDestinations destinations = new TravelDestinations(gallery, catalog);
-	private final IdeaUsage usage = mock(IdeaUsage.class);
 	private final FlowRepository flows = mock(FlowRepository.class);
 	private final String prompt = "경주 월정교 야경 여행, 개인 메모는 기기에 보관";
 	private final long owner = 77L;
@@ -46,9 +45,9 @@ class OpenAiIdeaPlannerTest {
 		when(model.getOptions()).thenReturn(OpenAiChatOptions.builder()
 				.model("test-default-model").reasoningEffort("medium").build());
 		var chat = new OpenAiTravelChat(ChatClient.builder(model), "test", "https://api.openai.com/v1");
-		planner = new OpenAiIdeaPlanner(chat, destinations, gallery, usage, json);
-		var generator = new TourismIdeaGenerator(null, json, catalog, Optional.of(planner), destinations, usage, null);
-		service = new FlowIdeaService(flows, generator, catalog, Optional.of(planner), destinations, mock(VideoConversation.class), mock(IdeaUsage.class));
+		planner = new OpenAiIdeaPlanner(chat, destinations, gallery, json);
+		var generator = new TourismIdeaGenerator(null, json, catalog, Optional.of(planner), destinations, null);
+		service = new FlowIdeaService(flows, generator, catalog, Optional.of(planner), destinations, mock(VideoConversation.class));
 		when(flows.lockForGeneration(id, owner)).thenAnswer(call ->
 				Optional.of(new Flow(prompt, saved.get())));
 		doAnswer(call -> {
@@ -86,13 +85,12 @@ class OpenAiIdeaPlannerTest {
 		assertEquals(IntStream.rangeClosed(1,8).mapToObj(i -> pitch(i).title()).toList(), saved.get().stream().map(FlowIdeas.Idea::title).toList());
 		assertEquals(DomainException.Reason.CONFLICT, assertThrows(DomainException.class,
 				() -> service.addRecommendation(id, owner, 8, prompt)).reason());
-		assertThrows(DomainException.class, () -> planner.plan(prompt, owner, saved.get()));
+		assertThrows(DomainException.class, () -> planner.plan(prompt, saved.get()));
 		var nine = new java.util.ArrayList<>(saved.get());
 		nine.add(saved.get().getFirst());
 		assertThrows(IllegalArgumentException.class, () -> new FlowIdeas(nine));
 		var request = ArgumentCaptor.forClass(Prompt.class);
 		verify(model, times(6)).call(request.capture());
-		verify(usage, times(6)).reserve(owner);
 		verify(flows, times(6)).saveIdeas(eq(id), eq(owner), any());
 		for (var plan : request.getAllValues()) {
 			var payload = json.readTree(plan.getUserMessage().getText());
@@ -144,19 +142,16 @@ class OpenAiIdeaPlannerTest {
 		when(flows.hasStudio(id)).thenReturn(true);
 		assertThrows(DomainException.class, () -> service.addRecommendation(id, owner, 3, prompt));
 		assertEquals(initial.ideas(), saved.get());
-		verify(usage).reserve(owner);
 		verify(model).call(any(Prompt.class));
 	}
 
 	@Test void disabledConnectionAndNonTravelRequestsNeverFallBackToTemplates() {
 		var offline = new OpenAiIdeaPlanner(new OpenAiTravelChat(ChatClient.builder(model), "disabled", "https://api.openai.com/v1"),
-				destinations, gallery, usage, json);
+				destinations, gallery, json);
 		assertEquals(DomainException.Reason.UNAVAILABLE, assertThrows(DomainException.class,
-				() -> offline.plan("경주 여행", owner, List.of())).reason());
-		assertThrows(TravelDestination.Required.class, () -> planner.plan("비 오는 날 따뜻한 차 한 잔",owner,List.of()));
-		assertThrows(TravelDestination.Required.class, () -> planner.plan("서울 맛집", owner, List.of()));
-		doThrow(DomainException.limitReached()).when(usage).reserve(owner);
-		assertEquals(DomainException.Reason.LIMIT_REACHED, assertThrows(DomainException.class, () -> service.getOrGenerate(id,owner)).reason());
+				() -> offline.plan("경주 여행", List.of())).reason());
+		assertThrows(TravelDestination.Required.class, () -> planner.plan("비 오는 날 따뜻한 차 한 잔", List.of()));
+		assertThrows(TravelDestination.Required.class, () -> planner.plan("서울 맛집", List.of()));
 		verify(model, never()).call(any(Prompt.class));
 		verify(flows, never()).saveIdeas(any(), anyLong(), any());
 	}

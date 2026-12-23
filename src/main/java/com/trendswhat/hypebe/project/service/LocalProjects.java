@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.UUID;
 
 import com.trendswhat.hypebe.common.DomainException;
+import com.trendswhat.hypebe.generation.repository.VideoQuota;
 import com.trendswhat.hypebe.editor.domain.StudioVisual;
 import com.trendswhat.hypebe.editor.repository.StudioVisualRepository;
 import com.trendswhat.hypebe.flow.domain.IdeaIdentity;
@@ -25,6 +26,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @ConditionalOnProperty(name = "studio.script.provider", havingValue = "local")
 public class LocalProjects {
+	private final VideoQuota quota;
 	private final FlowRepository flows;
 	private final StudioRepository jobs;
 	private final StudioFiles files;
@@ -34,7 +36,8 @@ public class LocalProjects {
 
 	LocalProjects(FlowRepository flows, StudioVisualRepository visuals, LocalProjectRepository projects,
 			StudioRepository jobs,
-			StudioFiles files, LocalRenditions renditions) {
+			StudioFiles files, LocalRenditions renditions, VideoQuota quota) {
+		this.quota = quota;
 		this.renditions = renditions;
 		this.files = files;
 		this.jobs = jobs;
@@ -72,9 +75,10 @@ public class LocalProjects {
 	}
 
 	@Transactional(rollbackFor = IOException.class)
-	public void finish(Studio.Job job, long owner, Path staged, Path target) throws IOException {
+	public void finish(Studio.Job job, long owner, Path staged, Path target, UUID token) throws IOException {
 		if (!jobs.updateRenderState(job, owner, Studio.Status.COMPLETE, job.selection(), job.audioUpload(), List.of()))
 			throw DomainException.conflict();
+		quota.complete(owner, token);
 		Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
 	}
 }

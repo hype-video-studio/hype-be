@@ -51,12 +51,11 @@ public class TourismIdeaGenerator {
 	private final JsonMapper json;
 	private final CityPromotionCatalog cityPromotions;
 	private final TravelDestinations destinations;
-	private final IdeaUsage usage;
 
 	@Autowired
 	TourismIdeaGenerator(TourismPlaceRepository places, JsonMapper json, CityPromotionCatalog cityPromotions, @Value("${OPENAI_API_KEY:disabled}") String key,
-			Optional<OpenAiIdeaPlanner> studioPlanner, TravelDestinations destinations, IdeaUsage usage) {
-		this(places, json, cityPromotions, studioPlanner, destinations, usage,
+			Optional<OpenAiIdeaPlanner> studioPlanner, TravelDestinations destinations) {
+		this(places, json, cityPromotions, studioPlanner, destinations,
 				studioPlanner.isPresent() || key.isBlank() || key.equals("disabled") ? null
 				: OpenAiResponsesChatModel.builder().options(OpenAiResponsesChatOptions.builder()
 						.apiKey(key).model(IDEA_MODEL)
@@ -64,8 +63,7 @@ public class TourismIdeaGenerator {
 	}
 
 	TourismIdeaGenerator(TourismPlaceRepository places, JsonMapper json, CityPromotionCatalog cityPromotions, Optional<OpenAiIdeaPlanner> studioPlanner,
-			TravelDestinations destinations, IdeaUsage usage, OpenAiResponsesChatModel model) {
-		this.usage = usage;
+			TravelDestinations destinations, OpenAiResponsesChatModel model) {
 		this.destinations = destinations;
 		this.places = places;
 		this.json = json;
@@ -76,13 +74,13 @@ public class TourismIdeaGenerator {
 
 	record Search(String region, List<String> keywords) {}
 
-	public FlowIdeas generate(String prompt, long owner) {
-		return generate(prompt, owner, null, List.of(), "");
+	public FlowIdeas generate(String prompt) {
+		return generate(prompt, null, List.of(), "");
 	}
 
-	FlowIdeas generate(String prompt, long owner, PlanningProgress progress,
+	FlowIdeas generate(String prompt, PlanningProgress progress,
 			List<FlowIdeas.Idea> prior, String followUp) {
-		if (studioPlanner.isPresent()) return studioPlanner.get().plan(prompt, owner, List.of());
+		if (studioPlanner.isPresent()) return studioPlanner.get().plan(prompt, List.of());
 		var brief = destinations.brief(prompt);
 		long started = System.nanoTime();
 		if (progress != null) progress.add(new Step("place", "여행 조건 확인", java.util.stream.Stream.of(
@@ -131,7 +129,6 @@ public class TourismIdeaGenerator {
 				.hostedTools(new HostedTool.WebSearch("high", List.of()))
 				.toolChoice("required");
 		if (progress != null) options.include(List.of("web_search_call.action.sources"));
-		if (progress == null) usage.reserve(owner);
 		if (progress != null) progress.add(new Step("status", "웹에서 최신 여행 정보를 확인하고 있어요.", List.of()));
 		String conversation = progress == null ? "" : """
 				- summary: In one or two concise, conversational Korean sentences, explain which specific

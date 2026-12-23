@@ -122,6 +122,7 @@ public class DepthVideoService {
 		var file = files.video(target);
 		boolean staged = false;
 		try (var permit = slots.acquire()) {
+			copies.reserve(owner, target);
 			var job = copies.stage(id, owner, target, revision);
 			staged = true;
 			action.compose(target, job, file);
@@ -132,6 +133,7 @@ public class DepthVideoService {
 			Thread.currentThread().interrupt();
 			throw DomainException.unavailable();
 		} finally {
+			copies.release(owner, target);
 			if (staged && !Files.isRegularFile(file)) clean(file.getParent());
 		}
 	}

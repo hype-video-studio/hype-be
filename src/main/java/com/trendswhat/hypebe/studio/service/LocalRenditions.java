@@ -8,6 +8,7 @@ import java.util.UUID;
 
 import com.trendswhat.hypebe.common.DomainException;
 import com.trendswhat.hypebe.editor.repository.StudioTimelineRepository;
+import com.trendswhat.hypebe.generation.repository.VideoQuota;
 import com.trendswhat.hypebe.studio.domain.MusicPresets;
 import com.trendswhat.hypebe.studio.domain.Studio;
 import com.trendswhat.hypebe.studio.repository.RenditionRepository;
@@ -22,6 +23,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 @Service
 @ConditionalOnProperty(name = "studio.script.provider", havingValue = "local")
 public class LocalRenditions {
+	private final VideoQuota quota;
 	private final RenditionRepository versions;
 	private final StudioFiles files;
 	private final StudioRepository projects;
@@ -29,7 +31,8 @@ public class LocalRenditions {
 	private final LocalMusic music;
 
 	LocalRenditions(RenditionRepository versions, StudioFiles files, StudioRepository projects,
-			StudioTimelineRepository timelines, LocalMusic music) {
+			StudioTimelineRepository timelines, LocalMusic music, VideoQuota quota) {
+		this.quota = quota;
 		this.music = music;
 		this.versions = versions;
 		this.files = files;
@@ -89,6 +92,12 @@ public class LocalRenditions {
 		}
 	}
 
+	public void reserve(long owner, UUID id) { quota.reserve(owner, id, true); }
+
+	public void release(long owner, UUID id) {
+		quota.release(owner, id);
+	}
+
 	private Path score(UUID id) {
 		return files.video(id).resolveSibling("score.mp3");
 	}
@@ -144,6 +153,7 @@ public class LocalRenditions {
 			}
 		});
 		files.linkRendition(flow, id, ready, original.script(), original.audioUpload(), linked);
+		quota.complete(owner, id);
 		versions.insertRender(flow, id, selection, original.script(), original.audioUpload());
 
 		var stagedTimeline = files.renditionTimeline(id);

@@ -12,6 +12,7 @@ import com.trendswhat.hypebe.flow.domain.Flow;
 import com.trendswhat.hypebe.flow.domain.FlowIdeas;
 import com.trendswhat.hypebe.flow.repository.FlowRepository;
 import com.trendswhat.hypebe.flow.service.TravelDestinations;
+import com.trendswhat.hypebe.generation.repository.VideoQuota;
 import com.trendswhat.hypebe.studio.controller.StudioScriptController;
 import com.trendswhat.hypebe.studio.domain.ScriptGenerator;
 import com.trendswhat.hypebe.studio.domain.Studio;
@@ -68,7 +69,6 @@ class LocalProviderFlowTest {
 
 	@Test void explicitRequestUsesTheServerWriterAndVerifiedRouteOnlyOnce() {
 		assertEquals(new StudioDtos.Creation(true, true, false, null), queries.view(id, 42L).creation());
-		when(jobs.requestScript(id, 42L, selection, Studio.LOCAL_OPENAI)).thenReturn(StudioRepository.ScriptRequest.QUEUED);
 		when(jobs.find(id, 42L)).thenReturn(Optional.of(job(null, null))).thenReturn(Optional.of(job(Studio.Status.SCRIPT_PENDING, null)));
 		var view = controller.script(id, user, selection, "openai");
 		assertEquals(HttpStatus.ACCEPTED, view.getStatusCode());
@@ -99,7 +99,7 @@ class LocalProviderFlowTest {
 
 	@Test void lockRechecksTheSavedOrderForCloudAndAllowedChangesForLocal() {
 		var json = new ObjectMapper();
-		var repo = new StudioRepository(null, json, null);
+		var repo = new StudioRepository(null, json, null, mock(VideoQuota.class));
 		var cards = json.writeValueAsString(new FlowIdeas(List.of(card,
 				new FlowIdeas.Idea("idea-2", card.topic(), "햇살", "해 질 무렵", null),
 				new FlowIdeas.Idea("idea-3", card.topic(), "바람", "아침", null))));

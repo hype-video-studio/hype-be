@@ -329,6 +329,7 @@ class HypeBeApplicationTests {
 		var update = mock(JdbcClient.StatementSpec.class, RETURNS_SELF);
 		when(db.sql(contains("SELECT f.id"))).thenReturn(selected);
 		when(db.sql(contains("UPDATE flow SET"))).thenReturn(update);
+		when(db.sql(contains("UPDATE users SET pending_video"))).thenReturn(mock(JdbcClient.StatementSpec.class, RETURNS_SELF));
 		@SuppressWarnings("unchecked") JdbcClient.MappedQuerySpec<String> ids = mock(JdbcClient.MappedQuerySpec.class);
 		when(selected.query(String.class)).thenReturn(ids);
 		when(ids.list()).thenReturn(List.of()).thenReturn(List.of(id.toString()));
