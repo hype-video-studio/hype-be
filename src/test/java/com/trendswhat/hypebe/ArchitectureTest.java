@@ -23,7 +23,7 @@ class ArchitectureTest {
 			.importUrl(HypeBeApplication.class.getProtectionDomain().getCodeSource().getLocation());
 
 	@ParameterizedTest
-	@ValueSource(strings = {"auth", "flow", "project", "studio", "editor", "generation", "production"})
+	@ValueSource(strings = {"auth", "flow", "project", "studio", "editor", "generation", "production", "youtube"})
 	void eachDomainImplementsAllFiveLayers(String domain) {
 		var prefix = HypeBeApplication.class.getPackageName() + "." + domain + ".";
 		for (var layer : List.of("controller", "service", "repository", "domain", "dto")) {
