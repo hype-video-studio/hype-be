@@ -32,6 +32,6 @@ RUN chmod 0444 tools/editor/editor.py \
     && mkdir -p /app/build/studio-media && chown 10001:10001 /app/build/studio-media
 USER 10001:10001
 RUN test -r tools/editor/editor.py && /opt/hype-editor/venv/bin/python -I -B -c \
-    'import ctranslate2, cv2, onnxruntime, sentencepiece, soundfile, supertonic'
+    'import cv2, onnxruntime, soundfile, supertonic'
 EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "app.jar"]

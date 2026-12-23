@@ -54,10 +54,8 @@ class EditorToolController {
 			@Min(1) @Max(StudioTimeline.MAX_EDIT_FRAMES) int end, @NotBlank @Size(max = 300) String text) {}
 
 	record Request(@NotNull @Size(min = 1, max = 80) List<@NotNull @Valid Line> lines,
-			@Pattern(regexp = "en|ko|ja|zh") String source, @Pattern(regexp = "en|ko|ja|zh") String target,
 			@Pattern(regexp = "[FM][1-5]") String voice) {
-		public boolean valid(boolean voiceTask) {
-			if (!voiceTask && target == null) return false;
+		public boolean valid() {
 			int previous = 0;
 			int characters = 0;
 			for (var line : lines) {
@@ -65,7 +63,7 @@ class EditorToolController {
 				previous = line.end();
 				characters += line.text().length();
 			}
-			return characters <= (voiceTask ? 1600 : 8000);
+			return characters <= 1600;
 		}
 	}
 
@@ -82,34 +80,22 @@ class EditorToolController {
 
 	// Generated audio is an ephemeral preview. The regular media endpoint only
 	// receives it once the editor has approved adding it to this project.
-	@PostMapping(value = "/{task:translate|narrate}", consumes = MediaType.APPLICATION_JSON_VALUE)
-	ResponseEntity<?> generate(@PathVariable UUID id, @PathVariable String task, Principal user,
+	@PostMapping(value = "/narrate", consumes = MediaType.APPLICATION_JSON_VALUE)
+	ResponseEntity<?> generate(@PathVariable UUID id, Principal user,
 			@Valid @RequestBody Request request) throws IOException {
 		check(id, user);
-		boolean voice = task.equals("narrate");
-		if (!request.valid(voice)) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+		if (!request.valid()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
 		try (var permit = slots.acquire()) {
 			var work = Files.createTempDirectory("hype-edit-");
 			try {
 				var payload = json.createObjectNode();
-				if (voice) {
-					payload.set("lines", json.valueToTree(request.lines()));
-					payload.put("voice", request.voice() == null ? "F1" : request.voice());
-				} else {
-					payload.set("lines", json.valueToTree(request.lines().stream().map(Line::text).toList()));
-					payload.put("target", request.target());
-					if (request.source() != null) payload.put("source", request.source());
-				}
-				EditorWorker.run(work, task, json.writeValueAsString(payload), null);
-				if (voice) {
-					var sound = work.resolve("narration.wav");
-					if (Files.size(sound) > StudioAudio.MAX_UPLOAD_BYTES) throw new IOException("Voice exceeds upload limit");
-					return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-							.contentType(MediaType.parseMediaType("audio/wav")).body(Files.readAllBytes(sound));
-				}
-				var lines = json.readValue(work.resolve("translated.json").toFile(), String[].class);
-				if (lines.length != request.lines().size()) throw new IOException("Incomplete translation");
-				return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(Map.of("lines", lines));
+				payload.set("lines", json.valueToTree(request.lines()));
+				payload.put("voice", request.voice() == null ? "F1" : request.voice());
+				EditorWorker.run(work, "narrate", json.writeValueAsString(payload), null);
+				var sound = work.resolve("narration.wav");
+				if (Files.size(sound) > StudioAudio.MAX_UPLOAD_BYTES) throw new IOException("Voice exceeds upload limit");
+				return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+						.contentType(MediaType.parseMediaType("audio/wav")).body(Files.readAllBytes(sound));
 			} catch (IOException invalid) {
 				String reason = Files.exists(work.resolve("too-long")) ? "VOICE_TOO_LONG"
 						: Files.exists(work.resolve("language")) ? "VOICE_LANGUAGE" : "PROCESS_FAILED";

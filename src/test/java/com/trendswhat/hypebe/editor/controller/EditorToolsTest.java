@@ -103,18 +103,16 @@ class EditorToolsTest {
 	}
 
 	@Test
-	void validatesLanguageVoiceTextSizeAndIsolatedRequests() {
+	void validatesVoiceTextSizeAndIsolatedRequests() {
 		var good = new EditorToolController.Line(15, 24, "안녕하세요");
-		var request = new EditorToolController.Request(List.of(good), null, "en", "F2");
-		assertTrue(request.valid(true));
-		assertTrue(request.valid(false));
-		assertFalse(new EditorToolController.Request(List.of(good,good), null, "en", null).valid(false));
-		assertFalse(new EditorToolController.Request(List.of(good), null, null, "F1").valid(false));
+		var request = new EditorToolController.Request(List.of(good), "F2");
+		assertTrue(request.valid());
+		assertFalse(new EditorToolController.Request(List.of(good,good), null).valid());
 		assertFalse(new EditorToolController.Request(List.of(new EditorToolController.Line(0, 1, "a".repeat(1601))),
-				null, null, "F1").valid(true));
+				"F1").valid());
 		try (var factory = Validation.buildDefaultValidatorFactory()) {
-			var invalid = new EditorToolController.Request(List.of(good), "any", "x", "../voice");
-			assertEquals(3, factory.getValidator().validate(invalid).size());
+			var invalid = new EditorToolController.Request(List.of(good), "../voice");
+			assertEquals(1, factory.getValidator().validate(invalid).size());
 			var style = new StudioTimeline.CaptionStyle("not-a-color", 120, null, null, null);
 			assertEquals(2, factory.getValidator().validate(new StudioTimeline.Caption(0, 10, "말", style)).size());
 		}
