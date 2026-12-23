@@ -14,7 +14,7 @@ import jakarta.validation.constraints.Size;
 public final class FlowDtos {
 	private FlowDtos() {}
 
-	public record Prompt(@NotBlank @Size(max = 2000) String prompt) {}
+	public record Prompt(@NotBlank @Size(max = 2000) String prompt, UUID requestId) {}
 	public record Name(@NotBlank @Size(max = 100) String name) {}
 	public record Revision(@NotBlank @Size(max = 2000) String prompt, @NotBlank @Size(max = 2000) String previous) {}
 	public record CreatedFlow(UUID id) {}

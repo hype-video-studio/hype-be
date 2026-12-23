@@ -33,12 +33,16 @@ public class FlowService {
 				hasPendingVideo);
 	}
 
-	public UUID create(long owner, String prompt) {
+	public UUID create(long owner, String prompt, UUID requestId) {
 		if (prompt == null || prompt.isBlank()) {
 			throw DomainException.invalid();
 		}
 		var id = UUID.randomUUID();
-		flows.insert(id, prompt.strip(), owner);
+		var topic = prompt.strip();
+		if (requestId != null) {
+			return flows.insertOnce(id, topic, owner, requestId);
+		}
+		flows.insert(id, topic, owner);
 		return id;
 	}
 

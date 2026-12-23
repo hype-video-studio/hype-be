@@ -20,6 +20,21 @@ public interface FlowMapper {
 			""")
 	int insert(String id, String prompt, long ownerId);
 
+	@Insert("""
+			INSERT INTO flow (id, prompt, user_id, created_at, create_request_id, create_prompt_hash)
+			VALUES (#{id}, #{prompt}, #{ownerId}, CURRENT_TIMESTAMP(6), #{requestId}, UNHEX(SHA2(#{prompt}, 256)))
+			ON DUPLICATE KEY UPDATE id = id
+			""")
+	void insertOnce(String id, String prompt, long ownerId, String requestId);
+
+	@Select("""
+			SELECT id FROM flow
+			WHERE user_id = #{ownerId} AND create_request_id = #{requestId}
+			  AND create_prompt_hash = UNHEX(SHA2(#{prompt}, 256)) AND deleted_at IS NULL
+			FOR UPDATE
+			""")
+	Optional<String> findCreation(long ownerId, String requestId, String prompt);
+
 	@Select("""
 			SELECT * FROM (
 			SELECT f.id,

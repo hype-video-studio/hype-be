@@ -30,6 +30,14 @@ public class FlowRepository {
 		db.insert(id.toString(), prompt, ownerId);
 	}
 
+	@Transactional
+	public UUID insertOnce(UUID id, String prompt, long ownerId, UUID requestId) {
+		// The unique key serializes retries. Read the winning ID even if another request inserted it.
+		var key = requestId.toString();
+		db.insertOnce(id.toString(), prompt, ownerId, key);
+		return db.findCreation(ownerId, key, prompt).map(UUID::fromString).orElseThrow(DomainException::conflict);
+	}
+
 	public List<RecentFlow> findRecentByOwner(long ownerId, int limit, long offset) {
 		return projects(ownerId, limit, offset, false, "");
 	}

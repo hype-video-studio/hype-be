@@ -148,6 +148,25 @@ class HypeBeApplicationTests {
 	}
 
 	@Test
+	void returnsTheStoredProjectForTheSignedInOwnersRequestId() throws Exception {
+		var requestId = UUID.randomUUID();
+		var saved = UUID.randomUUID();
+		when(users.idForSubject("owner")).thenReturn(42L);
+		when(flows.insertOnce(any(), eq("경주 야경"), eq(42L), eq(requestId))).thenReturn(saved);
+		when(flows.insertOnce(any(), eq("다른 주제"), eq(42L), eq(requestId))).thenThrow(DomainException.conflict());
+
+		var body = """
+				{"prompt":"%s","requestId":"%s"}
+				""";
+		mvc.perform(post("/api/flows").session(signedIn("owner")).contentType(MediaType.APPLICATION_JSON)
+						.content(body.formatted("  경주 야경  ", requestId)))
+				.andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(saved.toString()));
+		mvc.perform(post("/api/flows").session(signedIn("owner")).contentType(MediaType.APPLICATION_JSON)
+						.content(body.formatted("다른 주제", requestId)))
+				.andExpect(status().isConflict());
+	}
+
+	@Test
 	void acceptsCasualConversationAndNonTravelSubjectsWithoutCallingThePlanner() throws Exception {
 		when(users.idForSubject("owner")).thenReturn(42L);
 		for (var prompt : List.of("안녕", "서울 맛집", "주말에 집에서 화분을 돌보는 조용한 아침", "파이썬 기초를 설명하는 1분 영상")) {
