@@ -21,80 +21,6 @@ def language(text):
     return "en"
 
 
-def short_titles(source, individual, infer):
-    """Use neighboring titles for context, only if the decoder keeps all boundaries."""
-    results = list(individual)
-    groups = []
-    current = []
-    for i, value in enumerate(source):
-        if len(value) > 28 or re.search(r"[,，.!?;:\n]", value):
-            if current:
-                groups.append(current)
-            current = []
-            continue
-        current.append(i)
-        if len(current) == 10:
-            groups.append(current)
-            current = []
-    if current:
-        groups.append(current)
-    groups = [part for part in groups if len(part) > 1]
-    if groups:
-        grouped = infer([", ".join(source[i] for i in part) for part in groups])
-        for part, decoded in zip(groups, grouped, strict=True):
-            items = [s.strip() for s in decoded.split(",")]
-            if len(items) != len(part) or not all(items):
-                continue
-            for i, phrase in zip(part, items, strict=True):
-                # Keep an individual translation for possessive phrases and
-                # established names when the list only changes capitalization.
-                if "의 " not in source[i] and results[i].casefold() != phrase.casefold():
-                    results[i] = phrase
-    for i, text in enumerate(source):
-        # Common landmarks with Korean numeric compounds are often decoded as
-        # names instead of a count of stories.
-        pagoda = re.fullmatch(r"([일이삼사오육칠팔구십]|\d{1,2})\s*층\s*(석)?탑", text.strip())
-        if pagoda:
-            digit, stone = pagoda.groups()
-            count = int(digit) if digit.isdigit() else "영일이삼사오육칠팔구십".index(digit)
-            results[i] = f"{count}-Story " + ("Stone " if stone else "") + "Pagoda"
-    return results
-
-
-def translate(lines, target, source=None):
-    import ctranslate2
-    import sentencepiece
-    if target not in {"en", "ko", "ja", "zh"} or source not in {None, "en", "ko", "ja", "zh"}:
-        raise ValueError("Invalid language")
-    output = list(lines)
-    languages = [source or language(text) for text in lines]
-    for old, new in [("ko", "en"), ("ja", "en"), ("zh", "en"), ("en", target)]:
-        if old == new:
-            continue
-        indices = [i for i, value in enumerate(languages) if value == old and value != target]
-        if not indices:
-            continue
-        root = MODELS / (old + "_" + new)
-        tokenizer = sentencepiece.SentencePieceProcessor(model_file=str(root / "sentencepiece.model"))
-        engine = ctranslate2.Translator(str(root / "model"), device="cpu", compute_type="int8", intra_threads=4)
-        def infer(items):
-            tokens = tokenizer.encode(items, out_type=str)
-            results = engine.translate_batch(tokens, beam_size=4, max_batch_size=16, max_decoding_length=384,
-                                             no_repeat_ngram_size=4)
-            return [tokenizer.decode(result.hypotheses[0]).strip() for result in results]
-
-        items = [output[i] for i in indices]
-        texts = infer(items)
-        if old == "ko":
-            texts = short_titles(items, texts, infer)
-        for i, text in zip(indices, texts, strict=True):
-            output[i] = text
-            if not output[i] or len(output[i]) > 300:
-                raise ValueError("Invalid translation length")
-            languages[i] = new
-    return output
-
-
 def speech(lines, voice):
     import soundfile
     from supertonic import TTS
@@ -197,10 +123,7 @@ def faces(source, ranges):
 if __name__ == "__main__":
     request = json.loads(Path("request.json").read_text(encoding="utf-8"))
     task = sys.argv[1]
-    if task == "translate":
-        translated = translate(request["lines"], request["target"], request.get("source"))
-        Path("translated.json").write_text(json.dumps(translated), encoding="utf-8")
-    elif task == "narrate":
+    if task == "narrate":
         narrate(request["lines"], request.get("voice", "F1"))
     elif task == "faces":
         faces(sys.argv[2], request["ranges"])
